@@ -234,7 +234,7 @@ export async function drainBroadcast(env,{limit=6,paceMs=BROADCAST_INTERVAL_MS,r
       updated=await getBroadcast(env,j.id);
     }
     if(!probePaused) await notify(env,updated);
-    return {ok:true,processed,...(probePaused?{last_error:errorSummary(updated.reason)}:{}),done:updated.status==='completed',paused:updated.status!=='running'&&updated.status!=='completed',remaining:remaining(updated),sent:updated.sent,messages_sent:updated.messages_sent,failed:updated.failed,uncertain:updated.uncertain};
+    return {ok:true,processed,...(probePaused?{last_error:errorSummary(updated.reason)}:{}),done:updated.status==='completed',paused:updated.status!=='running'&&updated.status!=='completed',remaining:remaining(updated),sent:updated.sent,blocked:updated.blocked,skipped:updated.skipped,messages_sent:updated.messages_sent,failed:updated.failed,uncertain:updated.uncertain};
   } finally {
     await env.DB.prepare('UPDATE telegram_broadcasts SET lease=NULL,lease_until=0 WHERE id=? AND lease=?').bind(j.id,token).run();
   }

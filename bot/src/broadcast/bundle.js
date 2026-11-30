@@ -50,7 +50,7 @@ export async function attemptRecipient(env,job,row,{isRunning,pace,intervalMs,ma
     }
     if(body.membership_unavailable || body.error_code===429) return finish({stop:true,retryAfter:Number(body.parameters?.retry_after)||15});
     if(body.membership_required) {blockPending('skipped');return finish();}
-    if(/bot was blocked|user is deactivated|bot can.t initiate conversation/i.test(body.description||'')) {blockPending('blocked');return finish();}
+    if(/USER_IS_BLOCKED|BOT_(?:IS_)?BLOCKED|INPUT_USER_DEACTIVATED|USER_DEACTIVATED|USER_IS_BOT|bot was blocked|user is deactivated|bot can.t initiate conversation|bot can.t send messages to bots/i.test(body.description||'')) {blockPending('blocked');return finish();}
     if(!body.ok && [400,403].includes(body.error_code)) {
       // A missing destination must not pause an otherwise valid source for everybody.
       const destination=await inspectChat(env,row.chat_id);

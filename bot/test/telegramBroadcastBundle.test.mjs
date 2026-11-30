@@ -149,3 +149,14 @@ await test('controlled paused attempt captures the exact rejection and leaves th
   override=async method=>method==='forwardMessages'?json({ok:false,error_code:400,description:'Bad Request: SOME_EXACT_ERROR'}):null;
   const r=await drainBroadcast(e,{probePaused:true,paceMs:0});assert.equal(r.last_error,'Bad Request: SOME_EXACT_ERROR');assert.equal(r.remaining,2);assert.equal((await getBroadcast(e,j.id)).status,'paused');assert.equal(deliveries().length,1);
 });
+await test('real wrapped USER_IS_BLOCKED rejection skips one destination and continues the audience',async()=>{
+  const e=env([11,12]);const j=await bundle(e,[f(1),f(2),f(3)]);await confirmBroadcast(e,j.id,OWNER,3);
+  override=async(method,body)=>method==='forwardMessages'&&body.chat_id==='11'?json({ok:false,error_code:400,description:'Bad Request: failed to send message #1 with the error message "USER_IS_BLOCKED"'}):null;
+  await drainBroadcast(e,{paceMs:0});const result=await getBroadcast(e,j.id);assert.equal(result.status,'completed');assert.equal(result.blocked,1);assert.equal(result.sent,1);assert.equal(result.messages_sent,3);assert.equal(calls.filter(c=>c.method==='getChat').length,0);
+});
+await test('controlled repair skips the confirmed blocked recipient while keeping all other users paused',async()=>{
+  const e=env([11,12]);const j=await bundle(e,[f(1),f(2),f(3)]);await confirmBroadcast(e,j.id,OWNER,3);e.DB.raw.prepare("UPDATE telegram_broadcasts SET status='paused',reason='USER_IS_BLOCKED',notified=1 WHERE id=?").run(j.id);
+  override=async(method,body)=>method==='forwardMessages'&&body.chat_id==='11'?json({ok:false,error_code:400,description:'Bad Request: failed to send message #1 with the error message "USER_IS_BLOCKED"'}):null;
+  const probe=await drainBroadcast(e,{probePaused:true,paceMs:0});assert.equal(probe.blocked,1);assert.equal(probe.remaining,1);assert.equal(probe.messages_sent,0);assert.equal((await getBroadcast(e,j.id)).status,'paused');assert.equal(deliveries().length,1);
+  await changeBroadcast(e,j.id,OWNER,'resume');await drainBroadcast(e,{paceMs:0});assert.equal(deliveries().filter(c=>c.body.chat_id==='11').length,1);assert.equal((await getBroadcast(e,j.id)).sent,1);
+});
