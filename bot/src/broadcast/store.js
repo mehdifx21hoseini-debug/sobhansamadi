@@ -1,3 +1,4 @@
+import { errorSummary } from './recipient.js';
 import { messagesFor, messageCount, groupable, initParts, summarize, attemptRecipient } from './bundle.js';
 import { defineSchema, addMissingColumns } from '../schemaGate.js';
 import { memberFetch } from '../channelMembership.js';
@@ -185,13 +186,16 @@ async function notify(env,j) {
     if(b.ok) await env.DB.prepare('UPDATE telegram_broadcasts SET notified=1 WHERE id=?').bind(j.id).run();
   } catch { /* /broadcast_status remains the authoritative report. */ }
 }
-export async function drainBroadcast(env,{limit=6,paceMs=BROADCAST_INTERVAL_MS,requestLimit=Infinity}={}) {
+export async function drainBroadcast(env,{limit=6,paceMs=BROADCAST_INTERVAL_MS,requestLimit=Infinity,probePaused=false}={}) {
   await ensureBroadcastSchema(env);
   const now=Date.now(), token=crypto.randomUUID();
+  const expectedStatus=probePaused?'paused':'running';
+  const guard=probePaused?" AND total>0 AND reason<>''":"";
   const j=await env.DB.prepare(`UPDATE telegram_broadcasts SET lease=?,lease_until=?
-    WHERE id=(SELECT id FROM telegram_broadcasts WHERE status='running' AND lease_until<? ORDER BY created_at LIMIT 1)
-    AND status='running' AND lease_until<? RETURNING *`).bind(token,now+300000,now,now).first();
+    WHERE id=(SELECT id FROM telegram_broadcasts WHERE status=?${guard} AND lease_until<? ORDER BY created_at LIMIT 1)
+    AND status=? AND lease_until<? RETURNING *`).bind(token,now+300000,expectedStatus,now,expectedStatus,now).first();
   if(!j) {
+    if(probePaused)return{ok:true,idle:true};
     const active=await env.DB.prepare("SELECT id FROM telegram_broadcasts WHERE status='running' LIMIT 1").first();
     return active ? {ok:true,retry_after:3} : {ok:true,idle:true};
   }
@@ -209,12 +213,12 @@ export async function drainBroadcast(env,{limit=6,paceMs=BROADCAST_INTERVAL_MS,r
       const messages=messagesFor(j);
       const cap=groupable(messages)?6:Math.min(6,Math.max(1,Math.floor(9/messages.length)));
       try {
-        for(const row of rows.filter(r=>r.status==='pending').slice(0,Math.min(cap,limit))) {
-          const running=async()=> (await env.DB.prepare('SELECT status FROM telegram_broadcasts WHERE id=? AND lease=?').bind(j.id,token).first())?.status==='running';
+        for(const row of rows.filter(r=>r.status==='pending').slice(0,Math.min(cap,probePaused?1:limit))) {
+          const running=async()=> (await env.DB.prepare('SELECT status FROM telegram_broadcasts WHERE id=? AND lease=?').bind(j.id,token).first())?.status===expectedStatus;
           if(!(await running())) break;
           initParts(row,j);row.status='sending';await persist(env,j,chunk,rows);
           let first=true;
-          const outcome=await attemptRecipient(env,j,row,{isRunning:async()=>{if(first){first=false;return true;}return running();},pace:paceBroadcast,intervalMs:paceMs,maxRequests:requestLimit});
+          const outcome=await attemptRecipient(env,j,row,{isRunning:async()=>{if(first){first=false;return true;}return running();},pace:paceBroadcast,intervalMs:paceMs,maxRequests:probePaused?1:requestLimit});
           await persist(env,j,chunk,rows);processed++;
           if(outcome.retryAfter) await cooldown(env,j,outcome.retryAfter);
           if(outcome.pauseReason) await env.DB.prepare(`UPDATE telegram_broadcasts SET status='paused',reason=? WHERE id=? AND lease=?`).bind(outcome.pauseReason,j.id,token).run();
@@ -229,8 +233,8 @@ export async function drainBroadcast(env,{limit=6,paceMs=BROADCAST_INTERVAL_MS,r
       await env.DB.prepare(`UPDATE telegram_broadcasts SET status='completed' WHERE id=? AND lease=? AND status='running'`).bind(j.id,token).run();
       updated=await getBroadcast(env,j.id);
     }
-    await notify(env,updated);
-    return {ok:true,processed,done:updated.status==='completed',paused:updated.status!=='running'&&updated.status!=='completed',remaining:remaining(updated),sent:updated.sent,messages_sent:updated.messages_sent,failed:updated.failed,uncertain:updated.uncertain};
+    if(!probePaused) await notify(env,updated);
+    return {ok:true,processed,...(probePaused?{last_error:errorSummary(updated.reason)}:{}),done:updated.status==='completed',paused:updated.status!=='running'&&updated.status!=='completed',remaining:remaining(updated),sent:updated.sent,messages_sent:updated.messages_sent,failed:updated.failed,uncertain:updated.uncertain};
   } finally {
     await env.DB.prepare('UPDATE telegram_broadcasts SET lease=NULL,lease_until=0 WHERE id=? AND lease=?').bind(j.id,token).run();
   }

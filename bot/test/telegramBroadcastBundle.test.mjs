@@ -134,3 +134,18 @@ await test('resume resets ETA sampling so a long pause cannot inflate remaining 
   e.DB.raw.prepare("UPDATE telegram_broadcasts SET status='paused',sent=50,skipped=3,total=20604,started_at=? WHERE id=?").run(Date.now()-3600000,j.id);
   await changeBroadcast(e,j.id,OWNER,'resume');const resumed=await getBroadcast(e,j.id);assert.equal(resumed.estimate_base,53);assert.ok(resumed.started_at>Date.now()-1000);assert.doesNotMatch(report(resumed),/برآورد فعلی باقی‌مانده/);
 });
+await test('paused diagnostic attempt advances at most one approved recipient and never resumes the queue',async()=>{
+  const e=env([11,12,13]);const j=await bundle(e,[f(1),f(2),f(3)]);await confirmBroadcast(e,j.id,OWNER,3);
+  e.DB.raw.prepare("UPDATE telegram_broadcasts SET status='paused',reason='automatic source rejection',notified=1 WHERE id=?").run(j.id);
+  const r=await drainBroadcast(e,{probePaused:true,paceMs:0,limit:6});const result=await getBroadcast(e,j.id);
+  assert.equal(r.processed,1);assert.equal(result.status,'paused');assert.equal(result.sent,1);assert.equal(result.messages_sent,3);assert.equal(deliveries().length,1);assert.equal(result.notified,1);
+});
+await test('paused diagnostic attempt cannot start a draft or override a manual pause',async()=>{
+  const e=env([11]);const j=await bundle(e,[f(1),f(2),f(3)]);assert.equal((await drainBroadcast(e,{probePaused:true,paceMs:0})).idle,true);
+  await confirmBroadcast(e,j.id,OWNER,3);await changeBroadcast(e,j.id,OWNER,'pause');assert.equal((await drainBroadcast(e,{probePaused:true,paceMs:0})).idle,true);assert.equal(deliveries().length,0);
+});
+await test('controlled paused attempt captures the exact rejection and leaves the recipient pending',async()=>{
+  const e=env([11,12]);const j=await bundle(e,[f(1),f(2),f(3)]);await confirmBroadcast(e,j.id,OWNER,3);e.DB.raw.prepare("UPDATE telegram_broadcasts SET status='paused',reason='automatic source rejection' WHERE id=?").run(j.id);
+  override=async method=>method==='forwardMessages'?json({ok:false,error_code:400,description:'Bad Request: SOME_EXACT_ERROR'}):null;
+  const r=await drainBroadcast(e,{probePaused:true,paceMs:0});assert.equal(r.last_error,'Bad Request: SOME_EXACT_ERROR');assert.equal(r.remaining,2);assert.equal((await getBroadcast(e,j.id)).status,'paused');assert.equal(deliveries().length,1);
+});

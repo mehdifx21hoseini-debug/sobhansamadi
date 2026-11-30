@@ -141,7 +141,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-118";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-119";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -333,7 +333,7 @@ async function handleAdmin(request, url, env) {
   }
   if (url.pathname === "/admin/telegram-broadcast-drain") {
     if(request.method!=="POST") return json({ok:false,error:"POST required"},405);
-    return json(await drainBroadcast(env));
+    return json(await drainBroadcast(env,url.searchParams.get("paused-probe")==="1"?{probePaused:true,limit:1,requestLimit:1}:{}));
   }
 
   if (url.pathname.startsWith("/admin/ai/")) {
