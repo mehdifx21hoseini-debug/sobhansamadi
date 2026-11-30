@@ -1,0 +1,66 @@
+import { memberFetch } from '../channelMembership.js';
+
+export const MAX_MESSAGES=3;
+export function messagesFor(job) {
+  if(job.kind==='bundle') return JSON.parse(job.payload).messages;
+  if(job.kind==='text') return [{kind:'text',payload:JSON.parse(job.payload)}];
+  return [{kind:'forward',source_chat:job.source_chat,source_message:job.source_message}];
+}
+export const messageCount=job=>messagesFor(job).length;
+export function groupable(messages) {
+  return messages.length>1 && messages.every((m,i)=>m.kind==='forward' && m.source_chat===messages[0].source_chat && (!i || m.source_message>messages[i-1].source_message));
+}
+export async function sendEntry(env,message,chatId) {
+  const text=message.kind==='text';
+  return send(env,text?'sendMessage':'forwardMessage',text?{...message.payload,chat_id:chatId}:{chat_id:chatId,from_chat_id:message.source_chat,message_id:message.source_message});
+}
+async function send(env,method,payload) {
+  const response=await memberFetch(env,`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,{
+    method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),body:JSON.stringify(payload),
+  });
+  return response.json();
+}
+export function initParts(row,job) {
+  if(!row.parts) row.parts=messagesFor(job).map((_,i)=>({status:i===0 && ['sent','skipped','blocked','failed','uncertain'].includes(row.status)?row.status:'pending',message_id:i===0?row.message_id||null:null}));
+}
+export function summarize(row) {
+  if(row.parts.some(p=>p.status==='pending')) row.status='pending';
+  else row.status=['uncertain','failed','blocked','skipped'].find(s=>row.parts.some(p=>p.status===s))||'sent';
+  row.message_id=row.parts[0]?.message_id||null;
+}
+// Each user receives the complete ordered bundle before the next user starts.
+// Outcomes persist per user, avoiding one pair of D1 writes per message.
+export async function attemptRecipient(env,job,row,{isRunning,pace,intervalMs,maxRequests=Infinity}) {
+  const messages=messagesFor(job);
+  const finish=(extra={})=>{summarize(row);return extra;};
+  const blockPending=status=>{for(const part of row.parts)if(part.status==='pending')part.status=status;};
+  const grouped=groupable(messages)&&row.parts.every(p=>p.status==='pending');
+  const requests=grouped?[{group:true,indices:messages.map((_,i)=>i)}]:messages.map((_,i)=>({group:false,indices:[i]})).filter(r=>row.parts[r.indices[0]].status==='pending');
+  for(const request of requests.slice(0,maxRequests)) {
+    if(!(await isRunning())) return finish({stop:true});
+    const started=Date.now();let body;
+    try {
+      body=request.group
+        ?await send(env,'forwardMessages',{chat_id:row.chat_id,from_chat_id:messages[0].source_chat,message_ids:messages.map(m=>m.source_message)})
+        :await sendEntry(env,messages[request.indices[0]],row.chat_id);
+    } catch {
+      for(const index of request.indices)row.parts[index].status='uncertain';
+      return finish({stop:true});
+    }
+    if(body.membership_unavailable || body.error_code===429) return finish({stop:true,retryAfter:Number(body.parameters?.retry_after)||15});
+    if(body.membership_required) {blockPending('skipped');return finish();}
+    if(/bot was blocked|user is deactivated|bot can.t initiate conversation/i.test(body.description||'')) {blockPending('blocked');return finish();}
+    if(!body.ok && [400,403].includes(body.error_code)) return finish({stop:true,pauseReason:'یکی از پیام‌های مجموعه قابل ارسال نیست؛ متن یا دسترسی به پست کانال را بررسی کنید.'});
+    const ids=request.group && Array.isArray(body.result)?body.result:body.result?.message_id?[body.result]:[];
+    for(let n=0;n<request.indices.length;n++) {
+      const id=ids[n]?.message_id;
+      row.parts[request.indices[n]]={status:body.ok&&id?'sent':'uncertain',message_id:id||null};
+    }
+    // forwardMessages may skip unavailable sources. Keep uncertainty; never resend the set.
+    if(request.group && ids.length!==request.indices.length) row.ambiguous_positions=true;
+    if(intervalMs>0) await pace(started,intervalMs*request.indices.length);
+    if(request.group && ids.length!==request.indices.length) return finish({stop:true,pauseReason:'تعداد پیام‌های فورواردشده با مجموعه برابر نیست؛ ممکن است یک پست حذف یا محدود شده باشد. پیش از ادامه بررسی کنید.'});
+    if(!body.ok || !ids.length) return finish({stop:true});
+  }
+  return finish();
+}

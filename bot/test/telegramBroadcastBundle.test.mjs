@@ -1,0 +1,111 @@
+import test,{beforeEach} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {ensureBroadcastSchema,collectMessage,confirmBroadcast,drainBroadcast,getBroadcast,changeBroadcast,report} from '../src/broadcast/store.js';
+import {messagesFor,groupable} from '../src/broadcast/bundle.js';
+import {broadcastCommand,broadcastInput,broadcastCallback} from '../src/broadcast/admin.js';
+import {EXECUTION} from '../src/broadcast/adapter.js';
+const OWNER='6923823275';let calls,override;
+const json=x=>new Response(JSON.stringify(x));
+beforeEach(()=>{
+  calls=[];override=null;
+  globalThis.fetch=async(url,init={})=>{
+    const method=String(url).split('/').pop(),body=JSON.parse(init.body||'{}');calls.push({method,body});
+    if(override){const r=await override(method,body);if(r)return r;}
+    if(method==='getChatMember')return json({ok:true,result:{status:'member'}});
+    if(method==='forwardMessages')return json({ok:true,result:body.message_ids.map((_,i)=>({message_id:100+i}))});
+    return json({ok:true,result:{message_id:100}});
+  };
+});
+function env(users=[11,12,13]){
+  const raw=new DatabaseSync(':memory:');raw.exec('CREATE TABLE user_state(telegram_user_id TEXT PRIMARY KEY,blocked_at TEXT);CREATE TABLE bot_config(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);');
+  users.forEach(id=>raw.prepare('INSERT INTO user_state VALUES (?,NULL)').run(String(id)));
+  const DB={raw,prepare(sql){let args=[];return{bind(...a){args=a;return this},async run(){return{meta:{changes:Number(raw.prepare(sql).run(...args).changes)}}},async first(){return raw.prepare(sql).get(...args)||null},async all(){return{results:raw.prepare(sql).all(...args)}}}},async batch(st){raw.exec('BEGIN');try{const out=[];for(const q of st)out.push(await q.run());raw.exec('COMMIT');return out;}catch(e){raw.exec('ROLLBACK');throw e;}}};
+  return{DB,BOT_TOKEN:'123456:unit'};
+}
+function context(e){const replies=[],tasks=[];return{env:e,from:{id:Number(OWNER)},chat:{id:Number(OWNER),type:'private'},replies,tasks,update:{[EXECUTION]:{waitUntil:p=>tasks.push(p)}},reply:async(...args)=>replies.push(args),answerCallbackQuery:async()=>{},editMessageReplyMarkup:async()=>{},api:{getMe:async()=>({id:9}),getChat:async()=>({id:-100123,type:'channel'}),getChatMember:async()=>({status:'administrator'}),forwardMessage:async()=>({message_id:88})}};}
+async function bundle(e,sources){const c=context(e);await broadcastCommand(c);let j;for(let i=0;i<sources.length;i++)j=await collectMessage(e,OWNER,sources[i],i+1);return j;}
+const f=id=>({from_chat_id:'-100123',message_id:id});
+const deliveries=()=>calls.filter(c=>['forwardMessage','forwardMessages','sendMessage'].includes(c.method)&&String(c.body.chat_id)!==OWNER);
+await test('three Telegram inputs share a draft; no audience send; fourth input is rejected',async()=>{
+  const e=env(),c=context(e);await broadcastCommand(c);
+  for(let i=0;i<3;i++){c.message={message_id:i+1,forward_origin:{type:'channel',chat:{id:-100123},message_id:1848+i}};await broadcastInput(c,()=>assert.fail('must collect'));}
+  const jobs=e.DB.raw.prepare('SELECT * FROM telegram_broadcasts').all();assert.equal(jobs.length,1);assert.equal(messagesFor(jobs[0]).length,3);assert.equal(jobs[0].status,'draft');assert.equal(deliveries().length,0);
+  c.message={message_id:4,text:'پیام چهارم'};await broadcastInput(c,()=>{});assert.equal(messagesFor(await getBroadcast(e,jobs[0].id)).length,3);assert.ok(c.replies.at(-1)[0].includes('سه پیام دریافت شده'));
+});
+await test('arrival order follows Telegram input IDs, duplicate webhook input does not duplicate a part',async()=>{
+  const e=env();const c=context(e);await broadcastCommand(c);
+  const a=await collectMessage(e,OWNER,f(3),30);await collectMessage(e,OWNER,f(1),10);await collectMessage(e,OWNER,f(2),20);await collectMessage(e,OWNER,f(2),20);
+  assert.deepEqual(messagesFor(await getBroadcast(e,a.id)).map(m=>m.source_message),[1,2,3]);
+});
+await test('old one-message confirmation cannot approve a three-message draft',async()=>{
+  const e=env();const j=await bundle(e,[f(1),f(2),f(3)]);
+  assert.equal((await confirmBroadcast(e,j.id,OWNER,1)).started,false);
+  const c=context(e);c.callbackQuery={data:`BC:send:${j.id}:1`};await broadcastCallback(c,()=>{});
+  assert.equal((await getBroadcast(e,j.id)).status,'draft');assert.equal(deliveries().length,0);assert.ok(c.replies.at(-1)[0].includes('پیام دیگری اضافه'));
+});
+await test('same-channel ascending posts use one forwardMessages request per recipient',async()=>{
+  const e=env();const j=await bundle(e,[f(1848),f(1849),f(1850)]);await confirmBroadcast(e,j.id,OWNER,3);
+  const result=await drainBroadcast(e,{paceMs:0});assert.equal(result.done,true);
+  assert.equal(deliveries().length,3);assert.ok(deliveries().every(c=>c.method==='forwardMessages'&&JSON.stringify(c.body.message_ids)==='[1848,1849,1850]'));
+  const stored=await getBroadcast(e,j.id);assert.equal(stored.sent,3);assert.equal(stored.messages_sent,9);assert.equal(stored.messages_uncertain,0);
+});
+await test('mixed text and forwards are delivered in order per user, without mixing users',async()=>{
+  const e=env([11,12]);const j=await bundle(e,[{text:'اول'},f(2),{text:'سوم'}]);await confirmBroadcast(e,j.id,OWNER,3);await drainBroadcast(e,{paceMs:0});
+  assert.deepEqual(deliveries().map(c=>[c.body.chat_id,c.method,c.body.text||c.body.message_id]),[['11','sendMessage','اول'],['11','forwardMessage',2],['11','sendMessage','سوم'],['12','sendMessage','اول'],['12','forwardMessage',2],['12','sendMessage','سوم']]);
+  assert.equal((await getBroadcast(e,j.id)).messages_sent,6);
+});
+await test('nonascending source IDs keep the requested order via individual forwards',async()=>{
+  const e=env([11]);const j=await bundle(e,[f(9),f(3),f(7)]);assert.equal(groupable(messagesFor(j)),false);await confirmBroadcast(e,j.id,OWNER,3);await drainBroadcast(e,{paceMs:0});
+  assert.deepEqual(deliveries().map(c=>c.body.message_id),[9,3,7]);
+});
+await test('429 on the second part resumes from that part without repeating the first',async()=>{
+  const e=env([11]);const j=await bundle(e,[{text:'اول'},f(2),{text:'سوم'}]);await confirmBroadcast(e,j.id,OWNER,3);
+  override=async method=>method==='forwardMessage'?json({ok:false,error_code:429,parameters:{retry_after:10}}):null;
+  await drainBroadcast(e,{paceMs:0});let row=await getBroadcast(e,j.id);assert.equal(row.sent,0);assert.equal(row.messages_sent,1);
+  e.DB.raw.exec("UPDATE telegram_broadcasts SET cooldown_until=0;DELETE FROM bot_config WHERE key='econ_telegram_cooldown_until'");override=null;
+  await drainBroadcast(e,{paceMs:0});row=await getBroadcast(e,j.id);assert.equal(row.sent,1);assert.equal(row.messages_sent,3);
+  assert.equal(deliveries().filter(c=>c.body.text==='اول').length,1);
+});
+await test('pausing after the first part preserves it and resumes only remaining parts',async()=>{
+  const e=env([11]);const j=await bundle(e,[{text:'اول'},f(2),{text:'سوم'}]);await confirmBroadcast(e,j.id,OWNER,3);
+  override=async(method,body)=>{if(method==='sendMessage'&&body.text==='اول')e.DB.raw.exec("UPDATE telegram_broadcasts SET status='paused'");return null;};
+  await drainBroadcast(e,{paceMs:0});assert.equal(deliveries().length,1);override=null;await changeBroadcast(e,j.id,OWNER,'resume');await drainBroadcast(e,{paceMs:0});assert.equal(deliveries().length,3);
+});
+await test('stale in-flight bundle is reported uncertain and not automatically resent',async()=>{
+  const e=env([11]);const j=await bundle(e,[{text:'اول'},f(2),{text:'سوم'}]);await confirmBroadcast(e,j.id,OWNER,3);
+  const chunk=e.DB.raw.prepare('SELECT * FROM telegram_broadcast_chunks').get();const rows=JSON.parse(chunk.payload);rows[0].status='sending';rows[0].parts=[{status:'sent',message_id:1},{status:'pending',message_id:null},{status:'pending',message_id:null}];
+  e.DB.raw.prepare('UPDATE telegram_broadcast_chunks SET payload=?').run(JSON.stringify(rows));await drainBroadcast(e,{paceMs:0});
+  const result=await getBroadcast(e,j.id);assert.equal(result.uncertain,1);assert.equal(result.messages_sent,1);assert.equal(result.messages_uncertain,2);assert.equal(deliveries().length,0);
+});
+await test('partially skipped group pauses the campaign instead of repeating or silently losing posts',async()=>{
+  const e=env([11,12]);const j=await bundle(e,[f(1),f(2),f(3)]);await confirmBroadcast(e,j.id,OWNER,3);
+  override=async method=>method==='forwardMessages'?json({ok:true,result:[{message_id:1},{message_id:2}]}):null;
+  await drainBroadcast(e,{paceMs:0});const result=await getBroadcast(e,j.id);assert.equal(result.status,'paused');assert.equal(result.messages_sent,2);assert.equal(result.messages_uncertain,1);assert.equal(deliveries().length,1);
+});
+await test('both grouped and mixed bundles fit a fresh-isolate 50-query budget',async()=>{
+  for(const sources of [[f(1),f(2),f(3)],[{text:'اول'},f(2),{text:'سوم'}]]){
+    const e=env([11,12,13,14,15,16]);const j=await bundle(e,sources);await confirmBroadcast(e,j.id,OWNER,3);e.DB={...e.DB};const prepare=e.DB.prepare;let queries=0;
+    e.DB.prepare=sql=>{const q=prepare(sql);for(const k of ['run','first','all']){const original=q[k];q[k]=async function(...args){queries++;assert.ok(queries<=50,'queries='+queries);return original.apply(this,args);};}return q;};
+    await drainBroadcast(e,{paceMs:0});assert.ok(queries<=50);
+  }
+});
+await test('confirmed mixed bundle starts one request in background and then resumes that user first',async()=>{
+  const e=env([11,12]);const j=await bundle(e,[{text:'اول'},f(2),{text:'سوم'}]);const c=context(e);c.callbackQuery={data:`BC:send:${j.id}:3`};
+  await broadcastCallback(c,()=>{});await Promise.all(c.tasks);assert.equal(deliveries().length,1);assert.equal(deliveries()[0].body.text,'اول');
+  await drainBroadcast(e,{paceMs:0});assert.deepEqual(deliveries().map(c=>c.body.chat_id),['11','11','11','12','12','12']);assert.equal((await getBroadcast(e,j.id)).messages_sent,6);
+});
+await test('membership is checked again between individual parts and a leaver gets no later parts',async()=>{
+  const e=env([11]);const j=await bundle(e,[{text:'اول'},f(2),{text:'سوم'}]);await confirmBroadcast(e,j.id,OWNER,3);let checks=0;
+  override=async(method,body)=>{if(method==='getChatMember'&&body.user_id==='11'){checks++;return json({ok:true,result:{status:checks===1?'member':'left'}});}return null;};
+  await drainBroadcast(e,{paceMs:0});const result=await getBroadcast(e,j.id);assert.equal(deliveries().length,1);assert.equal(result.messages_sent,1);assert.equal(result.skipped,1);
+});
+await test('report estimates remaining time only after enough real progress',async()=>{
+  const e=env();const j=await bundle(e,[f(1),f(2),f(3)]);
+  const data={...j,status:'running',total:100,sent:20,skipped:0,blocked:0,failed:0,uncertain:0,messages_sent:60,started_at:Date.now()-120000};
+  assert.match(report(data),/برآورد فعلی باقی‌مانده/);assert.doesNotMatch(report({...data,sent:1}),/برآورد فعلی باقی‌مانده/);
+});
+await test('aggregate production diagnostics can confirm a staged three-message set without exposing content',async()=>{
+  const {default:worker}=await import('../src/worker.js');const e=env();await bundle(e,[f(1),f(2),f(3)]);e.ADMIN_KEY='test-admin-key';
+  const r=await worker.fetch(new Request('https://bot.test/admin/telegram-broadcast',{headers:{'x-admin-key':'test-admin-key'}}),e);const body=await r.json();assert.deepEqual(body.draft_message_counts,[{messages:3,count:1}]);assert.equal(body.max_messages,3);assert.equal(body.bundle_order,'per-recipient');assert.ok(!JSON.stringify(body).includes('source_chat'));
+});

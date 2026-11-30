@@ -140,7 +140,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-116";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-117";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -326,7 +326,8 @@ async function handleAdmin(request, url, env) {
   if (url.pathname === "/admin/telegram-broadcast") {
     await ensureBroadcastSchema(env);
     const row = await env.DB.prepare("SELECT status,COUNT(*) AS count FROM telegram_broadcasts GROUP BY status").all();
-    return json({ok:true,build:BUILD,status:row.results||[],pending:await broadcastPending(env),supported_modes:["text","forward"],pacing_ms:BROADCAST_INTERVAL_MS,dispatch_configured:!!env.GITHUB_DISPATCH_TOKEN});
+    const drafts=await env.DB.prepare("SELECT CASE WHEN kind='bundle' THEN json_array_length(payload,'$.messages') ELSE 1 END AS messages,COUNT(*) AS count FROM telegram_broadcasts WHERE status='draft' GROUP BY messages").all();
+    return json({ok:true,build:BUILD,status:row.results||[],draft_message_counts:drafts.results||[],pending:await broadcastPending(env),supported_modes:["text","forward","bundle"],max_messages:3,bundle_order:"per-recipient",pacing_ms:BROADCAST_INTERVAL_MS,dispatch_configured:!!env.GITHUB_DISPATCH_TOKEN});
   }
   if (url.pathname === "/admin/telegram-broadcast-drain") {
     if(request.method!=="POST") return json({ok:false,error:"POST required"},405);
