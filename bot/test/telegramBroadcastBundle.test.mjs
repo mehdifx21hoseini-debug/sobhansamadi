@@ -109,3 +109,28 @@ await test('aggregate production diagnostics can confirm a staged three-message 
   const {default:worker}=await import('../src/worker.js');const e=env();await bundle(e,[f(1),f(2),f(3)]);e.ADMIN_KEY='test-admin-key';
   const r=await worker.fetch(new Request('https://bot.test/admin/telegram-broadcast',{headers:{'x-admin-key':'test-admin-key'}}),e);const body=await r.json();assert.deepEqual(body.draft_message_counts,[{messages:3,count:1}]);assert.equal(body.max_messages,3);assert.equal(body.bundle_order,'per-recipient');assert.ok(!JSON.stringify(body).includes('source_chat'));
 });
+await test('one unavailable destination is skipped without pausing valid posts for everyone',async()=>{
+  const e=env([11,12]);const j=await bundle(e,[f(1),f(2),f(3)]);await confirmBroadcast(e,j.id,OWNER,3);
+  override=async(method,body)=>((method==='forwardMessages'||method==='getChat')&&body.chat_id==='11')?json({ok:false,error_code:400,description:'Bad Request: chat not found'}):null;
+  await drainBroadcast(e,{paceMs:0});const result=await getBroadcast(e,j.id);assert.equal(result.status,'completed');assert.equal(result.blocked,1);assert.equal(result.sent,1);assert.equal(result.messages_sent,3);
+});
+await test('source rejection still pauses when destination exists, retaining the actual Telegram error',async()=>{
+  const e=env([11,12]);const j=await bundle(e,[f(1),f(2),f(3)]);await confirmBroadcast(e,j.id,OWNER,3);
+  override=async method=>method==='forwardMessages'?json({ok:false,error_code:400,description:'Bad Request: message to forward not found'}):null;
+  await drainBroadcast(e,{paceMs:0});const result=await getBroadcast(e,j.id);assert.equal(result.status,'paused');assert.equal(result.blocked,0);assert.match(result.reason,/message to forward not found/);
+});
+await test('recipient lookup outage retains pending work instead of skipping users',async()=>{
+  const e=env([11]);const j=await bundle(e,[f(1),f(2),f(3)]);await confirmBroadcast(e,j.id,OWNER,3);
+  override=async(method)=>method==='forwardMessages'?json({ok:false,error_code:400,description:'Bad Request: chat not found'}):method==='getChat'?json({ok:false,error_code:429,parameters:{retry_after:30}}):null;
+  await drainBroadcast(e,{paceMs:0});const result=await getBroadcast(e,j.id);assert.equal(result.status,'running');assert.equal(result.blocked,0);assert.equal(result.sent,0);assert.ok(result.cooldown_until>Date.now());
+});
+await test('diagnostics read paused destination and source availability without delivering content',async()=>{
+  const {diagnoseBroadcast}=await import('../src/broadcast/diagnose.js');const e=env([11]);const j=await bundle(e,[f(1),f(2),f(3)]);await confirmBroadcast(e,j.id,OWNER,3);await changeBroadcast(e,j.id,OWNER,'pause');
+  override=async(method,body)=>method==='getChat'&&body.chat_id==='11'?json({ok:false,error_code:400,description:'Bad Request: chat not found'}):null;
+  const diagnosis=await diagnoseBroadcast(e);assert.equal(diagnosis.next_recipient_unavailable,true);assert.equal(diagnosis.source_chats[0].ok,true);assert.equal(deliveries().length,0);assert.ok(!JSON.stringify(diagnosis).includes('chat_id'));assert.equal((await getBroadcast(e,j.id)).status,'paused');
+});
+await test('resume resets ETA sampling so a long pause cannot inflate remaining time',async()=>{
+  const e=env();const j=await bundle(e,[f(1),f(2),f(3)]);await confirmBroadcast(e,j.id,OWNER,3);
+  e.DB.raw.prepare("UPDATE telegram_broadcasts SET status='paused',sent=50,skipped=3,total=20604,started_at=? WHERE id=?").run(Date.now()-3600000,j.id);
+  await changeBroadcast(e,j.id,OWNER,'resume');const resumed=await getBroadcast(e,j.id);assert.equal(resumed.estimate_base,53);assert.ok(resumed.started_at>Date.now()-1000);assert.doesNotMatch(report(resumed),/برآورد فعلی باقی‌مانده/);
+});
