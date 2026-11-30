@@ -51,7 +51,7 @@ await test('same-channel ascending posts use one forwardMessages request per rec
   const stored=await getBroadcast(e,j.id);assert.equal(stored.sent,3);assert.equal(stored.messages_sent,9);assert.equal(stored.messages_uncertain,0);
 });
 await test('mixed text and forwards are delivered in order per user, without mixing users',async()=>{
-  const e=env([11,12]);const j=await bundle(e,[{text:'اول'},f(2),{text:'سوم'}]);await confirmBroadcast(e,j.id,OWNER,3);await drainBroadcast(e,{paceMs:0});
+  const e=env([11,12]);const j=await bundle(e,[{text:'اول'},f(2),{text:'سوم'}]);await confirmBroadcast(e,j.id,OWNER,3);await drainBroadcast(e,{paceMs:0});await drainBroadcast(e,{paceMs:0});
   assert.deepEqual(deliveries().map(c=>[c.body.chat_id,c.method,c.body.text||c.body.message_id]),[['11','sendMessage','اول'],['11','forwardMessage',2],['11','sendMessage','سوم'],['12','sendMessage','اول'],['12','forwardMessage',2],['12','sendMessage','سوم']]);
   assert.equal((await getBroadcast(e,j.id)).messages_sent,6);
 });
@@ -93,7 +93,7 @@ await test('both grouped and mixed bundles fit a fresh-isolate 50-query budget',
 await test('confirmed mixed bundle starts one request in background and then resumes that user first',async()=>{
   const e=env([11,12]);const j=await bundle(e,[{text:'اول'},f(2),{text:'سوم'}]);const c=context(e);c.callbackQuery={data:`BC:send:${j.id}:3`};
   await broadcastCallback(c,()=>{});await Promise.all(c.tasks);assert.equal(deliveries().length,1);assert.equal(deliveries()[0].body.text,'اول');
-  await drainBroadcast(e,{paceMs:0});assert.deepEqual(deliveries().map(c=>c.body.chat_id),['11','11','11','12','12','12']);assert.equal((await getBroadcast(e,j.id)).messages_sent,6);
+  await drainBroadcast(e,{paceMs:0});await drainBroadcast(e,{paceMs:0});assert.deepEqual(deliveries().map(c=>c.body.chat_id),['11','11','11','12','12','12']);assert.equal((await getBroadcast(e,j.id)).messages_sent,6);
 });
 await test('membership is checked again between individual parts and a leaver gets no later parts',async()=>{
   const e=env([11]);const j=await bundle(e,[{text:'اول'},f(2),{text:'سوم'}]);await confirmBroadcast(e,j.id,OWNER,3);let checks=0;

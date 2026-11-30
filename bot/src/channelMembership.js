@@ -47,7 +47,7 @@ export async function requireChannelMembership(env, userId) {
 
 // All direct Bot API deliveries, including multipart certificates and admin previews.
 // Membership prompts are deliberately sent only by sendMembershipPrompt below.
-export async function memberFetch(env, url, init = {}) {
+export async function memberFetch(env, url, init = {}, beforeDelivery = null) {
   const method = new URL(String(url)).pathname.split("/").pop();
   if (deliversContent(method)) {
     let payload;
@@ -64,6 +64,17 @@ export async function memberFetch(env, url, init = {}) {
         membership_required: !unavailable, membership_unavailable: unavailable,
         parameters: { retry_after: result.retryAfter || 0 } }),
         { status: unavailable ? 503 : 403, headers: { "Content-Type": "application/json" } });
+    }
+    if(beforeDelivery) {
+      const control=await beforeDelivery();
+      if(control?.ok===false)return new Response(JSON.stringify(control),{status:409,headers:{"Content-Type":"application/json"}});
+      if(control?.recheck_membership) {
+        const fresh=await checkChannelMembership(env,payload.chat_id);
+        if(!fresh.member) {
+          const unavailable=fresh.reason==='unavailable';
+          return new Response(JSON.stringify({ok:false,error_code:unavailable?503:403,membership_required:!unavailable,membership_unavailable:unavailable,parameters:{retry_after:fresh.retryAfter||0}}),{status:unavailable?503:403,headers:{'Content-Type':'application/json'}});
+        }
+      }
     }
   }
   return fetch(url, init);

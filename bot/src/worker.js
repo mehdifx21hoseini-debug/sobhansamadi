@@ -1,6 +1,6 @@
 import { diagnoseBroadcast } from './broadcast/diagnose.js';
 import { telegramAdapter } from './broadcast/adapter.js';
-import { drainBroadcast, broadcastPending, ensureBroadcastSchema, BROADCAST_INTERVAL_MS } from './broadcast/store.js';
+import { drainBroadcast, broadcastPending, ensureBroadcastSchema, BROADCAST_INTERVAL_MS, enableParallelBroadcast } from './broadcast/store.js';
 import { checkChannelMembership } from "./channelMembership.js";
 import { marketCloseNotice, MARKET_CLOSE_APPROVAL_FLAG, EARLY_CLOSE_DATE, EARLY_CLOSES, closeTimeInTehran } from "./econ/marketClosures.js";
 import { memberFetch } from "./channelMembership.js";
@@ -141,7 +141,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-120";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-121";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -324,16 +324,24 @@ async function handleAdmin(request, url, env) {
     );
   }
 
+  if (url.pathname === "/admin/telegram-broadcast-fast-enable") {
+    if(request.method!=="POST")return json({ok:false,error:"POST required"},405);
+    const result=await enableParallelBroadcast(env);
+    if(result.enabled)result.dispatch=await dispatchWorkflow(env,"telegram-broadcast-fast.yml");
+    return json({build:BUILD,...result});
+  }
   if (url.pathname === "/admin/telegram-broadcast") {
     if(url.searchParams.get("diagnose")==="1") return json({ok:true,build:BUILD,diagnosis:await diagnoseBroadcast(env)});
     await ensureBroadcastSchema(env);
     const row = await env.DB.prepare("SELECT status,COUNT(*) AS count FROM telegram_broadcasts GROUP BY status").all();
     const drafts=await env.DB.prepare("SELECT CASE WHEN kind='bundle' THEN json_array_length(payload,'$.messages') ELSE 1 END AS messages,COUNT(*) AS count FROM telegram_broadcasts WHERE status='draft' GROUP BY messages").all();
-    return json({ok:true,build:BUILD,status:row.results||[],draft_message_counts:drafts.results||[],pending:await broadcastPending(env),supported_modes:["text","forward","bundle"],max_messages:3,bundle_order:"per-recipient",pacing_ms:BROADCAST_INTERVAL_MS,dispatch_configured:!!env.GITHUB_DISPATCH_TOKEN});
+    const progress=await env.DB.prepare("SELECT total,sent,skipped,blocked,failed,uncertain,messages_sent,fast_mode,started_at,estimate_base,cooldown_until FROM telegram_broadcasts WHERE status IN ('running','paused')").all();
+    return json({ok:true,build:BUILD,sampled_at:Date.now(),progress:progress.results||[],status:row.results||[],draft_message_counts:drafts.results||[],pending:await broadcastPending(env),supported_modes:["text","forward","bundle"],max_messages:3,bundle_order:"per-recipient",pacing_ms:BROADCAST_INTERVAL_MS,dispatch_configured:!!env.GITHUB_DISPATCH_TOKEN});
   }
   if (url.pathname === "/admin/telegram-broadcast-drain") {
     if(request.method!=="POST") return json({ok:false,error:"POST required"},405);
-    return json(await drainBroadcast(env,url.searchParams.get("paused-probe")==="1"?{probePaused:true,limit:1,requestLimit:1}:{}));
+    if(!url.searchParams.has("shards")&&url.searchParams.get("paused-probe")!=="1")return json({ok:true,idle:true,delegated:true});
+    return json(await drainBroadcast(env,url.searchParams.get("paused-probe")==="1"?{probePaused:true,limit:1,requestLimit:1}:{shards:url.searchParams.get("shards"),shard:url.searchParams.get("shard"),concurrency:url.searchParams.get("parallel")}));
   }
 
   if (url.pathname.startsWith("/admin/ai/")) {
@@ -1922,6 +1930,7 @@ export default {
     // دیپلوی نشده»، «متغیر ست نشده»، «Cron اجرا نمی‌شود» و «n8n جواب
     // نمی‌دهد» حدس زد. این‌ها همان چهار حالت را از هم جدا می‌کنند.
     if (
+      url.pathname === "/admin/telegram-broadcast-fast-enable" ||
       url.pathname === "/admin/telegram-broadcast" ||
       url.pathname === "/admin/telegram-broadcast-drain" ||
       url.pathname === "/admin/status" ||
@@ -2261,7 +2270,7 @@ export default {
       const lane = [
         ["همگانی تلگرام", async () => {
           if(!(await broadcastPending(env))) return {idle:true};
-          await dispatchWorkflow(env,"telegram-broadcast.yml");
+          await dispatchWorkflow(env,"telegram-broadcast-fast.yml");
           const r=await drainBroadcast(env);
           return {...r,chunk_sent:r.processed||0,stopped:!!r.paused};
         }],

@@ -1,3 +1,4 @@
+import { drainParallel } from './parallel.js';
 import { errorSummary } from './recipient.js';
 import { messagesFor, messageCount, groupable, initParts, summarize, attemptRecipient } from './bundle.js';
 import { defineSchema, addMissingColumns } from '../schemaGate.js';
@@ -24,6 +25,10 @@ const ddl = [
   `CREATE TABLE IF NOT EXISTS telegram_broadcast_sessions (owner_id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
 ];
 const migrations = [
+  "ALTER TABLE telegram_broadcasts ADD COLUMN fast_mode INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE telegram_broadcasts ADD COLUMN rate_next_at INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE telegram_broadcast_chunks ADD COLUMN lease TEXT",
+  "ALTER TABLE telegram_broadcast_chunks ADD COLUMN lease_until INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE telegram_broadcasts ADD COLUMN kind TEXT NOT NULL DEFAULT 'forward'",
   "ALTER TABLE telegram_broadcasts ADD COLUMN payload TEXT",
   "ALTER TABLE telegram_broadcasts ADD COLUMN messages_sent INTEGER NOT NULL DEFAULT 0",
@@ -115,7 +120,7 @@ export async function confirmBroadcast(env,id,owner,expectedCount=1) {
   await ensureBroadcastSchema(env);
   // D1 batch is a transaction. Only the first confirmation snapshots recipients.
   const result = await env.DB.batch([
-    env.DB.prepare(`UPDATE telegram_broadcasts SET status='running',started_at=? WHERE id=? AND owner_id=? AND status='draft'
+    env.DB.prepare(`UPDATE telegram_broadcasts SET status='running',fast_mode=1,started_at=? WHERE id=? AND owner_id=? AND status='draft'
       AND CASE WHEN kind='bundle' THEN json_array_length(payload,'$.messages') ELSE 1 END=?
       AND NOT EXISTS (SELECT 1 FROM telegram_broadcasts WHERE status IN ('running','paused'))`).bind(Date.now(),id,String(owner),expectedCount),
     env.DB.prepare(`INSERT OR IGNORE INTO telegram_broadcast_chunks (broadcast_id,chunk_no,payload)
@@ -131,7 +136,7 @@ export async function changeBroadcast(env,id,owner,action) {
   const transitions = { pause: ['paused','running'], resume: ['running','paused'], cancel: ['cancelled',null] };
   const t=transitions[action]; if(!t) return false;
   const resume=action==='resume';
-  const sql=t[1] ? `UPDATE telegram_broadcasts SET status=?,notified=0,reason=''${resume?',started_at=?,estimate_base=sent+skipped+blocked+failed+uncertain':''} WHERE id=? AND owner_id=? AND status=?`
+  const sql=t[1] ? `UPDATE telegram_broadcasts SET status=?,notified=0,reason=''${resume?',fast_mode=1,started_at=?,estimate_base=sent+skipped+blocked+failed+uncertain':''} WHERE id=? AND owner_id=? AND status=?`
     : `UPDATE telegram_broadcasts SET status=? WHERE id=? AND owner_id=? AND status IN ('draft','running','paused')`;
   await env.DB.prepare(sql).bind(...[t[0],...(resume?[Date.now()]:[]),id,String(owner),...(t[1]?[t[1]]:[])]).run();
   return getBroadcast(env,id);
@@ -155,6 +160,9 @@ function counts(rows) {
     messages_uncertain:rows.reduce((sum,row)=>sum+(row.parts?row.parts.filter(p=>p.status==='uncertain').length:row.status==='uncertain'?1:0),0)};
 }
 async function persist(env,j,chunk,rows) {
+  if(j.useChunkLease) {
+    await env.DB.prepare('UPDATE telegram_broadcast_chunks SET payload=? WHERE broadcast_id=? AND chunk_no=? AND lease=?').bind(JSON.stringify(rows),j.id,chunk.chunk_no,j.lease).run();return;
+  }
   await env.DB.prepare(`UPDATE telegram_broadcast_chunks SET payload=? WHERE broadcast_id=? AND chunk_no=?
     AND EXISTS (SELECT 1 FROM telegram_broadcasts WHERE id=? AND lease=?)`)
     .bind(JSON.stringify(rows),j.id,chunk.chunk_no,j.id,j.lease).run();
@@ -162,6 +170,12 @@ async function persist(env,j,chunk,rows) {
 async function account(env,j,chunk,rows) {
   const before=JSON.parse(chunk.accounted), after=counts(rows);
   const done=rows.every(r=>terminal.includes(r.status));
+  if(j.useChunkLease) {
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE telegram_broadcast_chunks SET payload=?,accounted=?${done?',done=1':''} WHERE broadcast_id=? AND chunk_no=? AND lease=?`).bind(JSON.stringify(rows),JSON.stringify(after),j.id,chunk.chunk_no,j.lease),
+      env.DB.prepare(`UPDATE telegram_broadcasts SET ${counters.map(k=>`${k}=${k}+?`).join(',')} WHERE id=? AND EXISTS (SELECT 1 FROM telegram_broadcast_chunks WHERE broadcast_id=? AND chunk_no=? AND lease=?)`).bind(...counters.map(k=>after[k]-(before[k]||0)),j.id,j.id,chunk.chunk_no,j.lease),
+    ]);return;
+  }
   await env.DB.batch([
     env.DB.prepare(`UPDATE telegram_broadcast_chunks SET payload=?,accounted=?${done?',done=1':''} WHERE broadcast_id=? AND chunk_no=?
       AND EXISTS (SELECT 1 FROM telegram_broadcasts WHERE id=? AND lease=?)`)
@@ -172,9 +186,11 @@ async function account(env,j,chunk,rows) {
 }
 async function cooldown(env,j,seconds) {
   const until=Date.now()+Math.max(5,seconds)*1000;
-  await env.DB.prepare('UPDATE telegram_broadcasts SET cooldown_until=? WHERE id=? AND lease=?').bind(until,j.id,j.lease).run();
-  // Share actual Telegram flood waits with the economic sender.
-  await writeConfig(env,'econ_telegram_cooldown_until',String(until));
+  if(j.useChunkLease) {
+    await env.DB.prepare('UPDATE telegram_broadcasts SET cooldown_until=MAX(cooldown_until,?) WHERE id=? AND EXISTS(SELECT 1 FROM telegram_broadcast_chunks WHERE broadcast_id=? AND lease=?)').bind(until,j.id,j.id,j.lease).run();
+  } else await env.DB.prepare('UPDATE telegram_broadcasts SET cooldown_until=MAX(cooldown_until,?) WHERE id=? AND lease=?').bind(until,j.id,j.lease).run();
+  await env.DB.prepare(`INSERT INTO bot_config(key,value,updated_at) VALUES('econ_telegram_cooldown_until',?,?)
+    ON CONFLICT(key) DO UPDATE SET value=CAST(MAX(CAST(bot_config.value AS INTEGER),CAST(excluded.value AS INTEGER)) AS TEXT),updated_at=excluded.updated_at`).bind(String(until),new Date().toISOString()).run();
 }
 async function notify(env,j) {
   if(j.notified || !['completed','paused'].includes(j.status)) return;
@@ -186,11 +202,22 @@ async function notify(env,j) {
     if(b.ok) await env.DB.prepare('UPDATE telegram_broadcasts SET notified=1 WHERE id=?').bind(j.id).run();
   } catch { /* /broadcast_status remains the authoritative report. */ }
 }
-export async function drainBroadcast(env,{limit=6,paceMs=BROADCAST_INTERVAL_MS,requestLimit=Infinity,probePaused=false}={}) {
+export async function drainBroadcast(env,options={}) {
+  if(!options.probePaused)return drainParallel(env,options,{ensureBroadcastSchema,readConfig,persist,account,cooldown,getBroadcast,remaining,notify});
+  return drainSerialProbe(env,options);
+}
+export async function enableParallelBroadcast(env) {
+  await ensureBroadcastSchema(env);
+  const result=await env.DB.prepare(`UPDATE telegram_broadcasts SET fast_mode=1,rate_next_at=0,started_at=?,estimate_base=sent+blocked+skipped+failed+uncertain
+    WHERE status='running' AND fast_mode=0 AND lease_until<?`).bind(Date.now(),Date.now()).run();
+  const row=await env.DB.prepare("SELECT fast_mode,lease_until FROM telegram_broadcasts WHERE status='running' LIMIT 1").first();
+  return{ok:true,activated:Number(result.meta?.changes)>0,enabled:!!row?.fast_mode,legacy_busy:!!row&&row.lease_until>Date.now()};
+}
+async function drainSerialProbe(env,{limit=6,paceMs=BROADCAST_INTERVAL_MS,requestLimit=Infinity,probePaused=false}={}) {
   await ensureBroadcastSchema(env);
   const now=Date.now(), token=crypto.randomUUID();
   const expectedStatus=probePaused?'paused':'running';
-  const guard=probePaused?" AND total>0 AND reason<>''":"";
+  const guard=probePaused?" AND total>0 AND reason<>'' AND NOT EXISTS(SELECT 1 FROM telegram_broadcast_chunks c WHERE c.broadcast_id=telegram_broadcasts.id AND c.lease_until>"+now+")":"";
   const j=await env.DB.prepare(`UPDATE telegram_broadcasts SET lease=?,lease_until=?
     WHERE id=(SELECT id FROM telegram_broadcasts WHERE status=?${guard} AND lease_until<? ORDER BY created_at LIMIT 1)
     AND status=? AND lease_until<? RETURNING *`).bind(token,now+300000,expectedStatus,now,expectedStatus,now).first();

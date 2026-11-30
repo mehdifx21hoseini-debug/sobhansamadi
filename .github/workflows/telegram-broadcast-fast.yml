@@ -1,0 +1,21 @@
+name: Telegram Broadcast Parallel
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: telegram-broadcast-fast
+  cancel-in-progress: false
+jobs:
+  drain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+      - name: Drain eight shards with shared Telegram pacing
+        env:
+          WORKER_ADMIN_KEY: ${{ secrets.WORKER_ADMIN_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 scripts/telegram-broadcast-fast.py
