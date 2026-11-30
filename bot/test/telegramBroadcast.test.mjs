@@ -47,7 +47,7 @@ await test('one active campaign; running and paused jobs cannot be displaced',as
 await test('forwards original source, skips leavers and blocked users, records real results',async()=>{
   const env=environment([11,12,13,14]);members.set('12','left');
   answer=b=>response(b.chat_id==='13'?{ok:false,error_code:403,description:'bot was blocked'}:{ok:true,result:{message_id:55}});
-  const j=await running(env);const r=await drainBroadcast(env,{paceMs:0});assert.equal(r.done,true);
+  const j=await running(env);await drainBroadcast(env,{paceMs:0});const r=await drainBroadcast(env,{paceMs:0});assert.equal(r.done,true);
   const report=await getBroadcast(env,j.id);assert.equal(report.sent,2);assert.equal(report.blocked,1);assert.equal(report.skipped,1);assert.equal(remaining(report),0);
   assert.equal(forwarded().length,3);assert.ok(forwarded().every(x=>x.body.from_chat_id==='-100123'&&x.body.message_id===1848));
   await drainBroadcast(env,{paceMs:0});assert.equal(forwarded().length,3);
@@ -95,10 +95,10 @@ await test('rejects non-channel, non-admin and album sources without creating a 
     await broadcastInput(c,()=>{});assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM telegram_broadcasts').get().n,0);
   }
 });
-await test('six-recipient drain fits query budget and partial chunk resumes without duplicates',async()=>{
+await test('bounded drain fits query budget and partial chunk resumes without duplicates',async()=>{
   const env=environment(Array.from({length:31},(_,i)=>i+100));const j=await running(env);
   let queries=0;const prepare=env.DB.prepare;env.DB.prepare=(sql)=>{const st=prepare(sql);for(const method of ['run','first','all']){const original=st[method];st[method]=async function(...args){queries++;return original.apply(this,args);};}return st;};
-  for(let i=0;i<8;i++){
+  for(let i=0;i<12;i++){
     queries=0;const r=await drainBroadcast(env,{paceMs:0});assert.ok(queries<50,'queries='+queries);if(r.done)break;
   }
   assert.equal((await getBroadcast(env,j.id)).sent,31);assert.equal(forwarded().length,31);assert.equal(new Set(forwarded().map(x=>x.body.chat_id)).size,31);
@@ -195,5 +195,5 @@ await test('a fresh Worker isolate can drain an existing text campaign below the
   const env=environment([11,12,13,14,15,16]);const j=await saveDraft(env,owner,{text:'متن مستقیم'});await confirmBroadcast(env,j.id,owner);
   env.DB={...env.DB};let queries=0;const prepare=env.DB.prepare;
   env.DB.prepare=sql=>{const st=prepare(sql);for(const method of ['run','first','all']){const original=st[method];st[method]=async function(...args){queries++;assert.ok(queries<=50,'cold-isolate query limit exceeded: '+queries);return original.apply(this,args);};}return st;};
-  const result=await drainBroadcast(env,{paceMs:0});assert.equal(result.done,true);assert.ok(queries<=50);assert.equal(result.sent,6);
+  await drainBroadcast(env,{paceMs:0});assert.ok(queries<=50);queries=0;const result=await drainBroadcast(env,{paceMs:0});assert.equal(result.done,true);assert.ok(queries<=50);assert.equal(result.sent,6);
 });

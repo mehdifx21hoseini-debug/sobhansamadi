@@ -3,7 +3,7 @@ import json, os, subprocess, time
 BASE = 'https://sobhansamadi.mehdifx21hoseini.workers.dev'
 def request():
     key=os.environ['WORKER_ADMIN_KEY']
-    config='url = '+json.dumps(BASE+'/admin/telegram-broadcast-drain')+'\nheader = '+json.dumps('x-admin-key: '+key)+'\nrequest = "POST"\nsilent\nshow-error\nmax-time = 240\n'
+    config='url = '+json.dumps(BASE+'/admin/telegram-broadcast-drain?shards=1&shard=0&parallel=1')+'\nheader = '+json.dumps('x-admin-key: '+key)+'\nrequest = "POST"\nsilent\nshow-error\nmax-time = 240\n'
     result=subprocess.run(['curl','--config','-','--fail-with-body'],input=config,text=True,capture_output=True)
     if result.returncode: raise RuntimeError('Worker request failed')
     return json.loads(result.stdout)

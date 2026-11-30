@@ -96,7 +96,7 @@ export async function broadcastCallback(ctx,next) {
     await ctx.reply('✅ تأیید ثبت شد؛ ارسال مجموعه به‌ترتیب برای هر کاربر شروع می‌شود. گزارش و توقف: /broadcast_status');
     const start = async () => {
       // Start one recipient immediately; dispatch still runs if that request fails.
-      const [launch] = await Promise.allSettled([dispatchWorkflow(ctx.env,'telegram-broadcast.yml'),drainBroadcast(ctx.env,{limit:1,requestLimit:1})]);
+      const [launch] = await Promise.allSettled([dispatchWorkflow(ctx.env,'telegram-broadcast-fast.yml'),drainBroadcast(ctx.env,{limit:1,requestLimit:1})]);
       const launched=launch.status==='fulfilled'?launch.value:{ok:false};
       if(!launched.ok) await ctx.reply('صف ذخیره شد؛ راه‌اندازی ارسال سریع فعلاً پاسخ نداد. ادامهٔ ارسال از زمان‌بند پشتیبان پیگیری می‌شود. وضعیت: /broadcast_status');
     };
@@ -107,7 +107,7 @@ export async function broadcastCallback(ctx,next) {
   }
   if(['pause','resume','cancel'].includes(action)) {
     j=await changeBroadcast(ctx.env,id,ctx.from.id,action);
-    if(action==='resume' && j.status==='running') await dispatchWorkflow(ctx.env,'telegram-broadcast.yml');
+    if(action==='resume' && j.status==='running') await dispatchWorkflow(ctx.env,'telegram-broadcast-fast.yml');
   }
-  await ctx.reply(report(j)+(action==='pause'?'\nممکن است یک درخواستِ در حال ارسال تکمیل شود؛ فوروارد گروهی می‌تواند شامل هر سه پیام باشد.':''),{reply_markup:buttons(j)});
+  await ctx.reply(report(j)+(action==='pause'?'\nممکن است درخواست‌های در حال ارسال تکمیل شوند؛ هر فوروارد گروهی می‌تواند شامل هر سه پیام باشد.':''),{reply_markup:buttons(j)});
 }
