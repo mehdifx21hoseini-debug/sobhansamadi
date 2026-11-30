@@ -1,3 +1,4 @@
+import { broadcastCommand, broadcastStatus, broadcastCancel, broadcastInput, broadcastCallback } from './broadcast/admin.js';
 import { deliversContent, requireChannelMembership } from "./channelMembership.js";
 import { Bot } from "grammy";
 import { handleStart, handleHelp } from "./commands/start.js";
@@ -250,6 +251,12 @@ export function createBot(token, env, botInfo, build = "?") {
   });
 
 
+
+  bot.command("broadcast", broadcastCommand);
+  bot.command("broadcast_status", broadcastStatus);
+  bot.command("broadcast_cancel", broadcastCancel);
+  bot.use(broadcastCallback);
+  bot.use(broadcastInput);
 
   bot.command("start", handleStart);
   bot.command("help", handleHelp);
