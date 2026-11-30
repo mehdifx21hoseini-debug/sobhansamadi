@@ -17,6 +17,12 @@ name: Ops Probe
 on:
   workflow_dispatch:
     inputs:
+      method:
+        description: "HTTP method (POST only for explicitly authorized operations)"
+        required: true
+        type: choice
+        default: GET
+        options: [GET, POST]
       path:
         description: "مسیر روی ورکر، با / شروع شود (مثلاً /admin/webhook)"
         required: true
@@ -30,16 +36,19 @@ jobs:
         env:
           ADMIN_KEY: ${{ secrets.WORKER_ADMIN_KEY }}
           BASE: https://sobhansamadi.mehdifx21hoseini.workers.dev
+          PROBE_PATH: ${{ inputs.path }}
+          PROBE_METHOD: ${{ inputs.method }}
         run: |
           set -e
-          case "${{ inputs.path }}" in
+          case "$PROBE_PATH" in
             /*) ;;
             *) echo "::error::مسیر باید با / شروع شود"; exit 1 ;;
           esac
           test -n "$ADMIN_KEY" || { echo "::error::WORKER_ADMIN_KEY تنظیم نشده"; exit 1; }
 
-          CODE=$(curl -sS -o body.txt -w '%{http_code}' \
-            -H "x-admin-key: $ADMIN_KEY" "$BASE${{ inputs.path }}")
+          case "$PROBE_METHOD" in GET|POST) ;; *) echo "Invalid HTTP method"; exit 1 ;; esac
+          CODE=$(curl -sS --max-time 240 -X "$PROBE_METHOD" -o body.txt -w '%{http_code}' \
+            -H "x-admin-key: $ADMIN_KEY" "$BASE$PROBE_PATH")
           echo "کد وضعیت: $CODE"
           echo "--- پاسخ ---"
           # هر رشته‌ای به شکل «عدد:حروف» می‌تواند توکن ربات باشد.
