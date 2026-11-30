@@ -118,7 +118,7 @@ await test('public callers cannot inspect or drain broadcast queue; authorized G
     const r=await worker.fetch(new Request('https://bot.test/admin/'+path,{method}),env);assert.equal(r.status,401);
   }
   const status=await worker.fetch(new Request('https://bot.test/admin/telegram-broadcast',{headers:{'x-admin-key':'test-admin-key'}}),env);
-  assert.equal(status.status,200);assert.equal((await status.json()).pending,true);
+  assert.equal(status.status,200);const info=await status.json();assert.equal(info.pending,true);assert.deepEqual(info.supported_modes,['text','forward']);assert.equal(info.pacing_ms,50);
   const r=await worker.fetch(new Request('https://bot.test/admin/telegram-broadcast-drain',{headers:{'x-admin-key':'test-admin-key'}}),env);assert.equal(r.status,405);
   assert.equal(forwarded().length,0);assert.equal((await getBroadcast(env,j.id)).sent,0);
 });
@@ -126,4 +126,72 @@ await test('Cloudflare adapter injects only its trusted execution context',async
   const {telegramAdapter,EXECUTION}=await import('../src/broadcast/adapter.js');const execution={waitUntil(){}};
   const a=telegramAdapter(new Request('https://test',{method:'POST',body:JSON.stringify({update_id:1,__executionContext:'forged'})}),execution);
   const update=await a.update;assert.equal(update[EXECUTION],execution);a.end();assert.equal((await a.handlerReturn).status,200);
+});
+await test('direct text preview preserves exact Unicode, entities and links; draft never sends to audience',async()=>{
+  const env=environment();const c=ctx(env);await broadcastCommand(c);
+  const text='سلام 🌹\n\nمتن <b>بدون تبدیل</b> و لینک https://example.org/a?b=1&c=2';
+  const entities=[{type:'bold',offset:0,length:4}];
+  c.message={text,entities,link_preview_options:{is_disabled:true}};
+  await broadcastInput(c,()=>assert.fail('direct text must be handled'));
+  const row=env.DB.raw.prepare('SELECT * FROM telegram_broadcasts').get();assert.equal(row.kind,'text');
+  assert.equal(row.status,'draft');assert.deepEqual(JSON.parse(row.payload),{text,entities,link_preview_options:{is_disabled:true}});
+  const deliveries=calls.filter(x=>x.method==='sendMessage');assert.equal(deliveries.length,1);assert.equal(deliveries[0].body.chat_id,owner);
+  assert.equal(deliveries[0].body.text,text);assert.deepEqual(deliveries[0].body.entities,entities);assert.equal(deliveries[0].body.parse_mode,undefined);
+  assert.equal(forwarded().length,0);await drainBroadcast(env,{paceMs:0});assert.equal(calls.filter(x=>x.method==='sendMessage').length,1);
+  c.message.text='changed after preview';await confirmBroadcast(env,row.id,owner);await drainBroadcast(env,{paceMs:0});
+  const sent=calls.filter(x=>x.method==='sendMessage'&&x.body.chat_id!==owner);
+  assert.equal(sent.length,3);assert.ok(sent.every(x=>x.body.text===text&&JSON.stringify(x.body.entities)===JSON.stringify(entities)));
+  assert.equal((await getBroadcast(env,row.id)).sent,3);assert.equal(forwarded().length,0);
+});
+await test('explicit text mode sends a Telegram post URL as literal text without accessing a channel',async()=>{
+  const env=environment([11]);const c=ctx(env);await broadcastCommand(c);
+  c.callbackQuery={data:'BC:mode:text'};await broadcastCallback(c,()=>{});
+  c.message={text:'https://t.me/sobhanforex/1848'};c.api.getChat=()=>assert.fail('text mode must not read channel');
+  await broadcastInput(c,()=>{});const j=env.DB.raw.prepare('SELECT * FROM telegram_broadcasts').get();
+  assert.equal(j.kind,'text');assert.equal(JSON.parse(j.payload).text,c.message.text);
+});
+await test('explicit forward mode rejects arbitrary text; non-owner cannot set a broadcast mode',async()=>{
+  const env=environment();const c=ctx(env);await broadcastCommand(c);
+  c.callbackQuery={data:'BC:mode:forward'};await broadcastCallback(c,()=>{});c.message={text:'متن معمولی'};
+  await broadcastInput(c,()=>{});assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM telegram_broadcasts').get().n,0);
+  const other=ctx(env,'9');other.callbackQuery={data:'BC:mode:text'};await broadcastCallback(other,()=>{});
+  assert.equal(env.DB.raw.prepare("SELECT * FROM telegram_broadcast_sessions WHERE owner_id='9'").get(),undefined);
+});
+await test('direct text still requires membership; unavailable verification retains pending work',async()=>{
+  const env=environment([11,12]);const j=await saveDraft(env,owner,{text:'اعلان مستقیم'});await confirmBroadcast(env,j.id,owner);
+  members.set('11','left');const original=globalThis.fetch;
+  globalThis.fetch=async(url,init)=>{
+    const body=JSON.parse(init?.body||'{}');
+    if(String(url).endsWith('/getChatMember')&&body.user_id==='12')return response({ok:false,error_code:429,parameters:{retry_after:20}},429);
+    return original(url,init);
+  };
+  const result=await drainBroadcast(env,{paceMs:0});assert.equal(result.done,false);
+  const stored=await getBroadcast(env,j.id);assert.equal(stored.skipped,1);assert.equal(stored.sent,0);assert.equal(remaining(stored),1);
+  assert.equal(calls.filter(x=>x.method==='sendMessage').length,0);
+});
+await test('existing forward jobs and mode-less sessions migrate without losing their content',async()=>{
+  const env=environment([11]);
+  env.DB.raw.exec(`CREATE TABLE telegram_broadcasts (
+    id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,source_chat TEXT NOT NULL,source_message INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft',total INTEGER NOT NULL DEFAULT 0,sent INTEGER NOT NULL DEFAULT 0,
+    skipped INTEGER NOT NULL DEFAULT 0,blocked INTEGER NOT NULL DEFAULT 0,failed INTEGER NOT NULL DEFAULT 0,
+    uncertain INTEGER NOT NULL DEFAULT 0,cooldown_until INTEGER NOT NULL DEFAULT 0,lease TEXT,lease_until INTEGER NOT NULL DEFAULT 0,
+    notified INTEGER NOT NULL DEFAULT 0,reason TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL);
+    CREATE TABLE telegram_broadcast_sessions (owner_id TEXT PRIMARY KEY,expires_at INTEGER NOT NULL);
+    INSERT INTO telegram_broadcasts(id,owner_id,source_chat,source_message,created_at) VALUES('legacy','${owner}','-100123',1848,0);
+    INSERT INTO telegram_broadcast_sessions VALUES('${owner}',9999999999999);`);
+  await ensureBroadcastSchema(env);const legacy=await getBroadcast(env,'legacy');assert.equal(legacy.kind,'forward');assert.equal(legacy.payload,null);
+  assert.equal(env.DB.raw.prepare('SELECT mode FROM telegram_broadcast_sessions').get().mode,'auto');
+  await confirmBroadcast(env,'legacy',owner);await drainBroadcast(env,{paceMs:0});assert.equal(forwarded().length,1);assert.equal(forwarded()[0].body.message_id,1848);
+});
+await test('pacing counts elapsed API/database time instead of adding another fixed sleep',async()=>{
+  const {paceBroadcast}=await import('../src/broadcast/store.js');const sleeps=[];
+  await paceBroadcast(1000,50,{now:()=>1080,sleep:async ms=>sleeps.push(ms)});assert.deepEqual(sleeps,[]);
+  await paceBroadcast(1000,50,{now:()=>1020,sleep:async ms=>sleeps.push(ms)});assert.deepEqual(sleeps,[30]);
+});
+await test('a fresh Worker isolate can drain an existing text campaign below the D1 query ceiling',async()=>{
+  const env=environment([11,12,13,14,15,16]);const j=await saveDraft(env,owner,{text:'متن مستقیم'});await confirmBroadcast(env,j.id,owner);
+  env.DB={...env.DB};let queries=0;const prepare=env.DB.prepare;
+  env.DB.prepare=sql=>{const st=prepare(sql);for(const method of ['run','first','all']){const original=st[method];st[method]=async function(...args){queries++;assert.ok(queries<=50,'cold-isolate query limit exceeded: '+queries);return original.apply(this,args);};}return st;};
+  const result=await drainBroadcast(env,{paceMs:0});assert.equal(result.done,true);assert.ok(queries<=50);assert.equal(result.sent,6);
 });

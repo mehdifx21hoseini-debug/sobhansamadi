@@ -22,7 +22,8 @@ def main():
         if r.get('idle') or r.get('paused') or r.get('done'):
             print('Queue idle, paused, or complete. Remaining:',r.get('remaining',0),'Sent:',r.get('sent',0),'Uncertain:',r.get('uncertain',0))
             return
-        wait=max(.2,float(r.get('retry_after',0))+1 if r.get('retry_after') else .2)
+        # The Worker paces actual work. Do not add a second fixed delay per batch.
+        wait=float(r['retry_after'])+1 if r.get('retry_after') else (0 if r.get('processed') else .2)
         while wait>0 and time.monotonic()<end:
             step=min(45,wait);time.sleep(step);wait-=step
     # A bounded job hands off safely; the database lease prevents overlapping sends.

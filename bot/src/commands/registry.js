@@ -14,7 +14,7 @@ export const PUBLIC_COMMANDS = [
 
 export const ADMIN_COMMANDS = [
   ...PUBLIC_COMMANDS,
-  { command: "broadcast", description: "📣 ارسال پست کانال برای کاربران ربات" },
+  { command: "broadcast", description: "📣 ارسال متن یا پست برای کاربران ربات" },
   { command: "broadcast_status", description: "📊 گزارش و توقف ارسال همگانی" },
   { command: "broadcast_cancel", description: "انصراف از انتخاب پست همگانی" },
   { command: "edit", description: "✏️ ویرایش متن و عکس بخش‌ها" },
