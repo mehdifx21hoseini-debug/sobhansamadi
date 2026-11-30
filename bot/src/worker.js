@@ -1,3 +1,5 @@
+import { telegramAdapter } from './broadcast/adapter.js';
+import { drainBroadcast, broadcastPending, ensureBroadcastSchema } from './broadcast/store.js';
 import { checkChannelMembership } from "./channelMembership.js";
 import { marketCloseNotice, MARKET_CLOSE_APPROVAL_FLAG, EARLY_CLOSE_DATE, EARLY_CLOSES, closeTimeInTehran } from "./econ/marketClosures.js";
 import { memberFetch } from "./channelMembership.js";
@@ -138,7 +140,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-114";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-115";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -199,10 +201,10 @@ async function ensureChannelPostsAllowed(bot) {
 let cachedHandler = null;
 let cachedHandlerToken = "";
 
-async function handleTelegramUpdate(request, env) {
+async function handleTelegramUpdate(request, env, execution) {
   try {
     if (cachedHandler && cachedHandlerToken === env.BOT_TOKEN) {
-      return await cachedHandler(request);
+      return await cachedHandler(request, execution);
     }
     const bot = createBot(env.BOT_TOKEN, env, cachedBotInfo, BUILD);
     if (!cachedBotInfo) {
@@ -220,10 +222,10 @@ async function handleTelegramUpdate(request, env) {
         console.error("بررسی allowed_updates شکست خورد:", err && err.message)
       );
     }
-    const handler = webhookCallback(bot, "cloudflare-mod");
+    const handler = webhookCallback(bot, telegramAdapter);
     cachedHandler = handler;
     cachedHandlerToken = env.BOT_TOKEN;
-    return await handler(request);
+    return await handler(request, execution);
   } catch (err) {
     console.error("پردازش آپدیت شکست خورد:", err && (err.stack || err.message));
     return new Response("ok", { status: 200 });
@@ -319,6 +321,16 @@ async function handleAdmin(request, url, env) {
       },
       401
     );
+  }
+
+  if (url.pathname === "/admin/telegram-broadcast") {
+    await ensureBroadcastSchema(env);
+    const row = await env.DB.prepare("SELECT status,COUNT(*) AS count FROM telegram_broadcasts GROUP BY status").all();
+    return json({ok:true,build:BUILD,status:row.results||[],pending:await broadcastPending(env),dispatch_configured:!!env.GITHUB_DISPATCH_TOKEN});
+  }
+  if (url.pathname === "/admin/telegram-broadcast-drain") {
+    if(request.method!=="POST") return json({ok:false,error:"POST required"},405);
+    return json(await drainBroadcast(env));
   }
 
   if (url.pathname.startsWith("/admin/ai/")) {
@@ -1890,7 +1902,7 @@ function laneSent(r) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, execution) {
     if (!env.BOT_TOKEN) {
       return new Response("BOT_TOKEN تنظیم نشده است (به‌عنوان secret در Cloudflare ست کنید)", {
         status: 500,
@@ -1907,6 +1919,8 @@ export default {
     // دیپلوی نشده»، «متغیر ست نشده»، «Cron اجرا نمی‌شود» و «n8n جواب
     // نمی‌دهد» حدس زد. این‌ها همان چهار حالت را از هم جدا می‌کنند.
     if (
+      url.pathname === "/admin/telegram-broadcast" ||
+      url.pathname === "/admin/telegram-broadcast-drain" ||
       url.pathname === "/admin/status" ||
       url.pathname === "/admin/sync" ||
       url.pathname === "/admin/ff-probe" ||
@@ -2083,11 +2097,11 @@ export default {
       if (!env.WEBHOOK_SECRET || given !== env.WEBHOOK_SECRET) {
         return new Response("unauthorized", { status: 401 });
       }
-      return handleTelegramUpdate(request, env);
+      return handleTelegramUpdate(request, env, execution);
     }
 
     if (url.pathname === `/webhook/${env.BOT_TOKEN}`) {
-      return handleTelegramUpdate(request, env);
+      return handleTelegramUpdate(request, env, execution);
     }
 
     return new Response("not found", { status: 404 });
@@ -2197,6 +2211,7 @@ export default {
     }
 
     if (cron === ALERT_CRON) {
+
       // خواندنِ عددهای واقعی، سرِ وقت.
       //
       // این کار زمان‌بندیِ خودش را در گیت‌هاب دارد، ولی زمان‌بندِ گیت‌هاب
@@ -2241,6 +2256,12 @@ export default {
       // هشدار اول است چون تنها پیامی است که دیر رسیدنش یعنی بی‌فایده.
       // چرایِ شکلِ خودِ هشدار بالای alertTick نوشته شده.
       const lane = [
+        ["همگانی تلگرام", async () => {
+          if(!(await broadcastPending(env))) return {idle:true};
+          await dispatchWorkflow(env,"telegram-broadcast.yml");
+          const r=await drainBroadcast(env);
+          return {...r,chunk_sent:r.processed||0,stopped:!!r.paused};
+        }],
         ["هشدار قبل از خبر", () => alertTick(env)],
         ["اطلاعیه", () => drainNotice(env)],
         ["ادامه‌ی خلاصه", () => drainDailyDigest(env)],

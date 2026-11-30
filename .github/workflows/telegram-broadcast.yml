@@ -1,0 +1,21 @@
+name: Telegram Broadcast
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: telegram-broadcast
+  cancel-in-progress: false
+jobs:
+  drain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+      - name: Continue confirmed Telegram broadcasts
+        env:
+          WORKER_ADMIN_KEY: ${{ secrets.WORKER_ADMIN_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 scripts/telegram-broadcast.py
