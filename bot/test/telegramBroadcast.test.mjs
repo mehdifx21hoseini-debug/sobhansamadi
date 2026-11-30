@@ -1,3 +1,4 @@
+import { messagesFor } from '../src/broadcast/bundle.js';
 import test,{beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -20,7 +21,8 @@ beforeEach(()=>{
   globalThis.fetch=async(url,init={})=>{
     const method=String(url).split('/').pop();const b=JSON.parse(init.body||'{}');calls.push({method,body:b});
     if(method==='getChatMember')return response({ok:true,result:{status:members.get(String(b.user_id))||'member'}});
-    if(method==='forwardMessage'&&answer)return answer(b);
+    if((method==='forwardMessage'||method==='forwardMessages')&&answer)return answer(b);
+    if(method==='forwardMessages')return response({ok:true,result:b.message_ids.map((_,i)=>({message_id:42+i}))});
     return response({ok:true,result:{message_id:42}});
   };
 });
@@ -118,7 +120,7 @@ await test('public callers cannot inspect or drain broadcast queue; authorized G
     const r=await worker.fetch(new Request('https://bot.test/admin/'+path,{method}),env);assert.equal(r.status,401);
   }
   const status=await worker.fetch(new Request('https://bot.test/admin/telegram-broadcast',{headers:{'x-admin-key':'test-admin-key'}}),env);
-  assert.equal(status.status,200);const info=await status.json();assert.equal(info.pending,true);assert.deepEqual(info.supported_modes,['text','forward']);assert.equal(info.pacing_ms,50);
+  assert.equal(status.status,200);const info=await status.json();assert.equal(info.pending,true);assert.deepEqual(info.supported_modes,['text','forward','bundle']);assert.equal(info.pacing_ms,50);
   const r=await worker.fetch(new Request('https://bot.test/admin/telegram-broadcast-drain',{headers:{'x-admin-key':'test-admin-key'}}),env);assert.equal(r.status,405);
   assert.equal(forwarded().length,0);assert.equal((await getBroadcast(env,j.id)).sent,0);
 });
@@ -133,8 +135,8 @@ await test('direct text preview preserves exact Unicode, entities and links; dra
   const entities=[{type:'bold',offset:0,length:4}];
   c.message={text,entities,link_preview_options:{is_disabled:true}};
   await broadcastInput(c,()=>assert.fail('direct text must be handled'));
-  const row=env.DB.raw.prepare('SELECT * FROM telegram_broadcasts').get();assert.equal(row.kind,'text');
-  assert.equal(row.status,'draft');assert.deepEqual(JSON.parse(row.payload),{text,entities,link_preview_options:{is_disabled:true}});
+  const row=env.DB.raw.prepare('SELECT * FROM telegram_broadcasts').get();assert.equal(row.kind,'bundle');
+  assert.equal(row.status,'draft');assert.deepEqual(messagesFor(row)[0].payload,{text,entities,link_preview_options:{is_disabled:true}});
   const deliveries=calls.filter(x=>x.method==='sendMessage');assert.equal(deliveries.length,1);assert.equal(deliveries[0].body.chat_id,owner);
   assert.equal(deliveries[0].body.text,text);assert.deepEqual(deliveries[0].body.entities,entities);assert.equal(deliveries[0].body.parse_mode,undefined);
   assert.equal(forwarded().length,0);await drainBroadcast(env,{paceMs:0});assert.equal(calls.filter(x=>x.method==='sendMessage').length,1);
@@ -148,7 +150,7 @@ await test('explicit text mode sends a Telegram post URL as literal text without
   c.callbackQuery={data:'BC:mode:text'};await broadcastCallback(c,()=>{});
   c.message={text:'https://t.me/sobhanforex/1848'};c.api.getChat=()=>assert.fail('text mode must not read channel');
   await broadcastInput(c,()=>{});const j=env.DB.raw.prepare('SELECT * FROM telegram_broadcasts').get();
-  assert.equal(j.kind,'text');assert.equal(JSON.parse(j.payload).text,c.message.text);
+  assert.equal(j.kind,'bundle');assert.equal(messagesFor(j)[0].payload.text,c.message.text);
 });
 await test('explicit forward mode rejects arbitrary text; non-owner cannot set a broadcast mode',async()=>{
   const env=environment();const c=ctx(env);await broadcastCommand(c);
