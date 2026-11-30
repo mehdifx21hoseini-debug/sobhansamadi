@@ -1,3 +1,4 @@
+import { inspectChat,destinationUnavailable } from './recipient.js';
 import { memberFetch } from '../channelMembership.js';
 
 export const MAX_MESSAGES=3;
@@ -50,7 +51,15 @@ export async function attemptRecipient(env,job,row,{isRunning,pace,intervalMs,ma
     if(body.membership_unavailable || body.error_code===429) return finish({stop:true,retryAfter:Number(body.parameters?.retry_after)||15});
     if(body.membership_required) {blockPending('skipped');return finish();}
     if(/bot was blocked|user is deactivated|bot can.t initiate conversation/i.test(body.description||'')) {blockPending('blocked');return finish();}
-    if(!body.ok && [400,403].includes(body.error_code)) return finish({stop:true,pauseReason:'یکی از پیام‌های مجموعه قابل ارسال نیست؛ متن یا دسترسی به پست کانال را بررسی کنید.'});
+    if(!body.ok && [400,403].includes(body.error_code)) {
+      // A missing destination must not pause an otherwise valid source for everybody.
+      const destination=await inspectChat(env,row.chat_id);
+      if(destinationUnavailable(destination)) {blockPending('blocked');return finish();}
+      if(destination.unavailable || destination.error_code===429 || destination.error_code>=500)
+        return finish({stop:true,retryAfter:destination.retry_after||15});
+      const detail=String(body.description||'').replace(/\b\d{6,}:[A-Za-z0-9_-]{20,}/g,'[redacted]').slice(0,180);
+      return finish({stop:true,pauseReason:`ارسال یکی از پیام‌ها پذیرفته نشد (کد ${body.error_code}). شرح تلگرام: ${detail}`});
+    }
     const ids=request.group && Array.isArray(body.result)?body.result:body.result?.message_id?[body.result]:[];
     for(let n=0;n<request.indices.length;n++) {
       const id=ids[n]?.message_id;

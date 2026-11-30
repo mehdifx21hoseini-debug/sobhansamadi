@@ -27,6 +27,7 @@ const migrations = [
   "ALTER TABLE telegram_broadcasts ADD COLUMN payload TEXT",
   "ALTER TABLE telegram_broadcasts ADD COLUMN messages_sent INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE telegram_broadcasts ADD COLUMN messages_uncertain INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE telegram_broadcasts ADD COLUMN estimate_base INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE telegram_broadcasts ADD COLUMN started_at INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE telegram_broadcast_sessions ADD COLUMN draft_id TEXT",
   "ALTER TABLE telegram_broadcast_sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'",
@@ -128,9 +129,10 @@ export async function confirmBroadcast(env,id,owner,expectedCount=1) {
 export async function changeBroadcast(env,id,owner,action) {
   const transitions = { pause: ['paused','running'], resume: ['running','paused'], cancel: ['cancelled',null] };
   const t=transitions[action]; if(!t) return false;
-  const sql=t[1] ? `UPDATE telegram_broadcasts SET status=?,notified=0,reason='' WHERE id=? AND owner_id=? AND status=?`
+  const resume=action==='resume';
+  const sql=t[1] ? `UPDATE telegram_broadcasts SET status=?,notified=0,reason=''${resume?',started_at=?,estimate_base=sent+skipped+blocked+failed+uncertain':''} WHERE id=? AND owner_id=? AND status=?`
     : `UPDATE telegram_broadcasts SET status=? WHERE id=? AND owner_id=? AND status IN ('draft','running','paused')`;
-  await env.DB.prepare(sql).bind(...[t[0],id,String(owner),...(t[1]?[t[1]]:[])]).run();
+  await env.DB.prepare(sql).bind(...[t[0],...(resume?[Date.now()]:[]),id,String(owner),...(t[1]?[t[1]]:[])]).run();
   return getBroadcast(env,id);
 }
 export const remaining = j => Math.max(0,j.total-j.sent-j.skipped-j.blocked-j.failed-j.uncertain);
@@ -138,7 +140,7 @@ export function report(j) {
   const labels={ draft:'منتظر تأیید',running:'در حال ارسال',paused:'متوقف',completed:'پایان‌یافته',cancelled:'لغوشده' };
   if(j.status==='draft') return `وضعیت: منتظر تأیید نهایی\nتعداد پیام‌های مجموعه: ${messageCount(j)}\nهنوز هیچ ارسال همگانی‌ای شروع نشده است.`;
   const wait=Math.ceil((j.cooldown_until-Date.now())/1000);
-  const n=messageCount(j), processed=j.total-remaining(j), elapsed=(Date.now()-(j.started_at||Date.now()))/1000;
+  const n=messageCount(j), processed=Math.max(0,j.total-remaining(j)-(j.estimate_base||0)), elapsed=(Date.now()-(j.started_at||Date.now()))/1000;
   const estimate=j.status==='running' && elapsed>=60 && processed>=20 ? `\nبرآورد فعلی باقی‌مانده: حدود ${Math.ceil(remaining(j)*elapsed/processed/60)} دقیقه` : '';
   return (n>1?`تعداد پیام‌های مجموعه: ${n}\nپیام‌های ارسال‌شده: ${j.messages_sent||0}\nپیام‌های با پاسخ نامشخص: ${j.messages_uncertain||0}\n`: '')+`وضعیت: ${labels[j.status] || j.status}\nکل گیرندگان: ${j.total}\nارسال موفق: ${j.sent}\nبدون عضویت کانال: ${j.skipped}\nبلاک یا چت غیرفعال: ${j.blocked}\nناموفق: ${j.failed}\nنیازمند بررسی (پاسخ نامشخص): ${j.uncertain}\nباقی‌مانده: ${remaining(j)}`
     +estimate+(j.reason?'\n'+j.reason:'')+(wait>0?`\nمکث موقت تلگرام/ارتباط: حدود ${wait} ثانیه`:'');

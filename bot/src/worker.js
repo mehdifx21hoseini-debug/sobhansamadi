@@ -1,3 +1,4 @@
+import { diagnoseBroadcast } from './broadcast/diagnose.js';
 import { telegramAdapter } from './broadcast/adapter.js';
 import { drainBroadcast, broadcastPending, ensureBroadcastSchema, BROADCAST_INTERVAL_MS } from './broadcast/store.js';
 import { checkChannelMembership } from "./channelMembership.js";
@@ -140,7 +141,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-117";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-118";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -324,6 +325,7 @@ async function handleAdmin(request, url, env) {
   }
 
   if (url.pathname === "/admin/telegram-broadcast") {
+    if(url.searchParams.get("diagnose")==="1") return json({ok:true,build:BUILD,diagnosis:await diagnoseBroadcast(env)});
     await ensureBroadcastSchema(env);
     const row = await env.DB.prepare("SELECT status,COUNT(*) AS count FROM telegram_broadcasts GROUP BY status").all();
     const drafts=await env.DB.prepare("SELECT CASE WHEN kind='bundle' THEN json_array_length(payload,'$.messages') ELSE 1 END AS messages,COUNT(*) AS count FROM telegram_broadcasts WHERE status='draft' GROUP BY messages").all();

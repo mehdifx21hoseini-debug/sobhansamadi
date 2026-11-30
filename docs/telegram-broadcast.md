@@ -31,3 +31,10 @@ The forward/text mode fields are additive migrations. Existing channel drafts, a
 
 
 Grouped/mixed collection tests cover three-input staging, fourth-input rejection, stale confirmation, per-user ordering, grouped forwarding, reversed-ID fallback, partial flood-wait resumption, membership rechecks, pause/resume, crash ambiguity and cold-isolate query ceilings.
+
+
+## Recipient-versus-source error diagnosis
+
+For an otherwise unclassified Telegram400/403rejection, the sender performs a non-delivering `getChat` lookup on the destination. A confirmed missing/unavailable destination is counted blocked and the queue continues. An unavailable/429lookup retains pending work and backs off. If the destination exists, the campaign pauses with the actual Telegram rejection for owner review. This prevents a single stale recipient from falsely stopping valid posts for the entire audience, while avoiding a blind skip of every user when a source is inaccessible.
+
+Authenticated `GET /admin/telegram-broadcast?diagnose=1` performs read-only destination/source availability and membership checks for the next pending recipient. It returns aggregate progress and error statuses, omitting recipient/source IDs, names and message text. It never resumes a job or delivers content. On resume, ETA sampling resets against the newly processed-recipient baseline, excluding the elapsed pause from its duration calculation.
