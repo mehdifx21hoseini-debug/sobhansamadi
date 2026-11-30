@@ -1,6 +1,8 @@
-import { defineSchema } from '../schemaGate.js';
+import { defineSchema, addMissingColumns } from '../schemaGate.js';
 import { memberFetch } from '../channelMembership.js';
 import { readConfig, writeConfig } from '../content/channel.js';
+
+export const BROADCAST_INTERVAL_MS = 50;
 
 const ddl = [
   `CREATE TABLE IF NOT EXISTS telegram_broadcasts (
@@ -19,9 +21,36 @@ const ddl = [
   `CREATE INDEX IF NOT EXISTS telegram_broadcast_pending ON telegram_broadcast_chunks (broadcast_id,done,chunk_no)`,
   `CREATE TABLE IF NOT EXISTS telegram_broadcast_sessions (owner_id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
 ];
-export const ensureBroadcastSchema = defineSchema('telegram_broadcast', ddl, async env => {
+const migrations = [
+  "ALTER TABLE telegram_broadcasts ADD COLUMN kind TEXT NOT NULL DEFAULT 'forward'",
+  "ALTER TABLE telegram_broadcasts ADD COLUMN payload TEXT",
+  "ALTER TABLE telegram_broadcast_sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'",
+];
+export const ensureBroadcastSchema = defineSchema('telegram_broadcast', [...ddl,...migrations], async env => {
   for (const sql of ddl) await env.DB.prepare(sql).run();
+  await addMissingColumns(env,migrations);
 });
+export function textPayload(message) {
+  if(typeof message.text!=='string' || !message.text.length) throw new Error('Broadcast text is empty');
+  const payload={text:message.text};
+  if(Array.isArray(message.entities) && message.entities.length) payload.entities=message.entities;
+  if(message.link_preview_options) payload.link_preview_options=message.link_preview_options;
+  return payload;
+}
+export async function deliverBroadcast(env,job,chatId) {
+  const text=job.kind==='text';
+  const payload=text?{...JSON.parse(job.payload),chat_id:chatId}
+    :{chat_id:chatId,from_chat_id:job.source_chat,message_id:job.source_message};
+  const response=await memberFetch(env,`https://api.telegram.org/bot${env.BOT_TOKEN}/${text?'sendMessage':'forwardMessage'}`,{
+    method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),body:JSON.stringify(payload),
+  });
+  return response.json();
+}
+// API and D1 latency count toward pacing, instead of adding a fixed sleep afterwards.
+export async function paceBroadcast(startedAt,intervalMs,{now=Date.now,sleep=delay}={}) {
+  const left=intervalMs-(now()-startedAt);
+  if(left>0) await sleep(left);
+}
 export async function getBroadcast(env,id) {
   await ensureBroadcastSchema(env);
   return env.DB.prepare('SELECT * FROM telegram_broadcasts WHERE id=?').bind(id).first();
@@ -33,8 +62,9 @@ export async function latestBroadcast(env,owner) {
 export async function saveDraft(env,owner,source) {
   await ensureBroadcastSchema(env);
   const id = crypto.randomUUID().replaceAll('-','');
-  await env.DB.prepare(`INSERT INTO telegram_broadcasts (id,owner_id,source_chat,source_message,created_at) VALUES (?,?,?,?,?)`)
-    .bind(id,String(owner),String(source.from_chat_id),source.message_id,Date.now()).run();
+  const direct=typeof source.text==='string';
+  await env.DB.prepare(`INSERT INTO telegram_broadcasts (id,owner_id,source_chat,source_message,created_at,kind,payload) VALUES (?,?,?,?,?,?,?)`)
+    .bind(id,String(owner),direct?'':String(source.from_chat_id),direct?0:source.message_id,Date.now(),direct?'text':'forward',direct?JSON.stringify(textPayload(source)):null).run();
   return getBroadcast(env,id);
 }
 export async function confirmBroadcast(env,id,owner) {
@@ -103,7 +133,7 @@ async function notify(env,j) {
     if(b.ok) await env.DB.prepare('UPDATE telegram_broadcasts SET notified=1 WHERE id=?').bind(j.id).run();
   } catch { /* /broadcast_status remains the authoritative report. */ }
 }
-export async function drainBroadcast(env,{limit=6,paceMs=100}={}) {
+export async function drainBroadcast(env,{limit=6,paceMs=BROADCAST_INTERVAL_MS}={}) {
   await ensureBroadcastSchema(env);
   const now=Date.now(), token=crypto.randomUUID();
   const j=await env.DB.prepare(`UPDATE telegram_broadcasts SET lease=?,lease_until=?
@@ -125,15 +155,13 @@ export async function drainBroadcast(env,{limit=6,paceMs=100}={}) {
       for(const row of rows) if(row.status==='sending') row.status='uncertain';
       try {
         for(const row of rows.filter(r=>r.status==='pending').slice(0,Math.min(6,limit))) {
+          const startedAt=Date.now();
           const live=await env.DB.prepare('SELECT status FROM telegram_broadcasts WHERE id=? AND lease=?').bind(j.id,token).first();
           if(live?.status!=='running') break;
           row.status='sending';await persist(env,j,chunk,rows);
           let body;
           try {
-            const r=await memberFetch(env,`https://api.telegram.org/bot${env.BOT_TOKEN}/forwardMessage`,{
-              method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),
-              body:JSON.stringify({chat_id:row.chat_id,from_chat_id:j.source_chat,message_id:j.source_message}) });
-            body=await r.json();
+            body=await deliverBroadcast(env,j,row.chat_id);
           } catch {
             row.status='uncertain';await persist(env,j,chunk,rows);processed++;break;
           }
@@ -146,11 +174,12 @@ export async function drainBroadcast(env,{limit=6,paceMs=100}={}) {
           else if(/bot was blocked|user is deactivated|chat not found|bot can.t initiate conversation/i.test(body.description||'')) row.status='blocked';
           else if(body.error_code===400 || body.error_code===403) {
             row.status='pending';await persist(env,j,chunk,rows);
-            await env.DB.prepare(`UPDATE telegram_broadcasts SET status='paused',reason='پست منبع قابل فوروارد نیست؛ پیش از ادامه، دسترسی و وجود پست را بررسی کنید.' WHERE id=? AND lease=?`).bind(j.id,token).run();
+            const reason=j.kind==='text'?'ارسال متن پذیرفته نشد؛ متن و قالب‌بندی آن را بررسی کنید.':'پست منبع قابل فوروارد نیست؛ پیش از ادامه، دسترسی و وجود پست را بررسی کنید.';
+            await env.DB.prepare(`UPDATE telegram_broadcasts SET status='paused',reason=? WHERE id=? AND lease=?`).bind(reason,j.id,token).run();
             break;
           } else row.status='uncertain';
           await persist(env,j,chunk,rows);processed++;
-          if(paceMs>0) await delay(paceMs);
+          if(paceMs>0) await paceBroadcast(startedAt,paceMs);
         }
       } finally {
         await account(env,j,chunk,rows);
