@@ -45,7 +45,7 @@ beforeEach(() => {
     return json({ ok: true, result: { message_id: 1, chat: { id: Number(body.chat_id), type: 'private' }, date: 0 } });
   };
 });
-const deliveries = () => calls.filter(x => x.method !== 'getChatMember');
+const deliveries = () => calls.filter(x => /^(send|copyMessage|copyMessages|forwardMessage|forwardMessages|editMessage)/.test(x.method));
 
 await test('every supported membership status and no positive membership cache', async () => {
   const env = environment();
@@ -140,4 +140,13 @@ await test('scheduled broadcast skips non-members without marking them blocked o
   const b=await batchProgress(env,'notice','2026-11-24-bep20-video');
   assert.equal(b.sent,0);assert.equal(b.membership_skipped,1);assert.equal(b.blocked,0);assert.equal(deliveries().length,0);
   assert.equal(env.DB.raw.prepare("SELECT blocked_at FROM user_state WHERE telegram_user_id='42'").get().blocked_at,null);
+});
+
+await test('invalid private recipient is permanent while channel outages remain retryable',async()=>{
+  const env=environment();let methods=[];
+  globalThis.fetch=async(url)=>{const method=String(url).split('/').pop();methods.push(method);return json({ok:false,description:'Bad Request: chat not found'},400);};
+  const response=await memberFetch(env,`https://api.telegram.org/bot${TOKEN}/sendMessage`,{body:JSON.stringify({chat_id:42,text:'test'})});
+  const result=await response.json();assert.equal(result.recipient_unavailable,true);assert.equal(result.membership_unavailable,false);assert.deepEqual(methods,['getChatMember','getChat']);
+  methods=[];globalThis.fetch=async(url)=>{const method=String(url).split('/').pop();methods.push(method);return method==='getChatMember'?json({ok:false,description:'Forbidden'},403):json({ok:true,result:{id:42,type:'private'}});};
+  assert.equal((await checkChannelMembership(env,42)).reason,'unavailable');assert.deepEqual(methods,['getChatMember','getChat']);
 });

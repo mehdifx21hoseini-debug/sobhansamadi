@@ -18,6 +18,16 @@ export async function checkChannelMembership(env, userId) {
     });
     const body = await response.json();
     if (!response.ok || !body || body.ok !== true || !body.result) {
+      const description=String(body?.description||'');
+      let invalid=[400,403].includes(Number(body?.error_code||response.status)) && /user not found|user_id_invalid|peer_id_invalid|participant_id_invalid|user_is_blocked|user.deactivated|bot was blocked/i.test(description);
+      if(!invalid && [400,403].includes(Number(body?.error_code||response.status))) {
+        try {
+          const chat=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat",{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),body:JSON.stringify({chat_id:String(userId)})});
+          const data=await chat.json();
+          invalid=!data.ok && [400,403].includes(Number(data.error_code||chat.status)) && /chat not found|user not found|user.deactivated|bot was blocked/i.test(String(data.description||''));
+        }catch{/* Unknown errors remain fail-closed and retryable. */}
+      }
+      if(invalid)return{member:false,reason:'invalid_user',joinUrl:target.joinUrl};
       return { member: false, reason: "unavailable", joinUrl: target.joinUrl,
         retryAfter: Math.max(0, Number(body?.parameters?.retry_after) || 0) };
     }
@@ -61,7 +71,7 @@ export async function memberFetch(env, url, init = {}, beforeDelivery = null) {
       const unavailable = result.reason === "unavailable";
       return new Response(JSON.stringify({ ok: false, error_code: unavailable ? 503 : 403,
         description: unavailable ? "Membership verification unavailable" : "Channel membership required",
-        membership_required: !unavailable, membership_unavailable: unavailable,
+        recipient_unavailable:result.reason==='invalid_user', membership_required: !unavailable, membership_unavailable: unavailable,
         parameters: { retry_after: result.retryAfter || 0 } }),
         { status: unavailable ? 503 : 403, headers: { "Content-Type": "application/json" } });
     }
@@ -72,7 +82,7 @@ export async function memberFetch(env, url, init = {}, beforeDelivery = null) {
         const fresh=await checkChannelMembership(env,payload.chat_id);
         if(!fresh.member) {
           const unavailable=fresh.reason==='unavailable';
-          return new Response(JSON.stringify({ok:false,error_code:unavailable?503:403,membership_required:!unavailable,membership_unavailable:unavailable,parameters:{retry_after:fresh.retryAfter||0}}),{status:unavailable?503:403,headers:{'Content-Type':'application/json'}});
+          return new Response(JSON.stringify({ok:false,error_code:unavailable?503:403,recipient_unavailable:fresh.reason==='invalid_user',membership_required:!unavailable,membership_unavailable:unavailable,parameters:{retry_after:fresh.retryAfter||0}}),{status:unavailable?503:403,headers:{'Content-Type':'application/json'}});
         }
       }
     }

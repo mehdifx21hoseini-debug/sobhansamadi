@@ -10,6 +10,7 @@ import {
   relativeTimeFa,
   toPersianDigits,
 } from "./format.js";
+import { businessDate } from "./dayClock.js";
 import { holidayLabel } from "./holidayNames.js";
 import { currencyLabel, currencyFlag } from "./currencies.js";
 import { makeLabelHelpers, mdCell, wrapName } from "./labels.js";
@@ -17,8 +18,8 @@ import { ALERT_LEVELS, DEFAULT_LEVELS } from "./levels.js";
 
 // همان فیلتر و مرتب‌سازی که هر دو نمای متن و markdown از آن استفاده
 // می‌کنند، تا دو نسخه هرگز از هم جدا نیفتند.
-function todaysEvents(events) {
-  const today = new Date().toISOString().slice(0, 10);
+function todaysEvents(events, now = new Date()) {
+  const today = businessDate(now);
   return events
     .filter((e) => e.date === today && e.importance !== "low")
     .sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99"));
@@ -104,7 +105,7 @@ function multiOf(list) {
 }
 
 function weekEventsOf(events) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = businessDate();
   const todayD = new Date(today + "T00:00:00Z");
   const weekEnd = new Date(todayD.getTime() + 7 * 86400000);
   return events
@@ -126,11 +127,11 @@ function weekEventsOf(events) {
 // ساده برای مسیرهایی که همان را می‌خواهند، و markdown برای همان چیزی که
 // کاربر واقعاً می‌دید.
 
-export function buildTodayText(events) {
-  const nowIso = new Date().toISOString();
-  const today = nowIso.slice(0, 10);
+export function buildTodayText(events, now = new Date()) {
+  const nowIso = now.toISOString();
+  const today = businessDate(now);
 
-  const todays = capByImportance(todaysEvents(events), TODAY_CAP);
+  const todays = capByImportance(todaysEvents(events, now), TODAY_CAP);
 
   let text = RLM + "🇺🇸 اخبار مهم اقتصادی امروز (دلار)\n" + RLM + "📅 " + formatJalaliDate(today) + "\n\n";
 
@@ -192,7 +193,7 @@ export function buildWeekText(events) {
 }
 
 export function buildNextEventText(events) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = businessDate();
 
   // این نما فقط high/medium را نشان می‌دهد و برخلاف دو نمای دیگر، برای
   // low هیچ ایموجی پیش‌فرضی ندارد - این تفاوت در نسخه‌ی n8n هم بود.
@@ -507,17 +508,17 @@ export function buildAlertMarkdown(events, labels) {
   return markdown;
 }
 
-export function buildTodayMarkdown(events, labels, holidays, reservedChars = 0) {
+export function buildTodayMarkdown(events, labels, holidays, reservedChars = 0, now = new Date(), options = {}) {
   const { enShort, enFull, faName, usdRead } = makeLabelHelpers(labels);
-  const nowIso = new Date().toISOString();
-  const today = nowIso.slice(0, 10);
+  const nowIso = now.toISOString();
+  const today = businessDate(now);
   const helpers = { enShort, enFull, faName, usdRead };
   const eventRow = (e) => eventDetails(e, helpers, { source: true });
   // این نما تا امروز هیچ سقفی نداشت. با جدول مسئله‌ای نبود - ردیف کوتاه
   // بود - ولی ردیفِ تاشو دو برابر جا می‌گیرد و یک روزِ شلوغِ چندارزی
   // می‌تواند پیام را از سقفِ تلگرام رد کند، که یعنی کاربر هیچ نبیند.
   const todays = fitByBudget(
-    capByImportance(todaysEvents(events), TODAY_CAP),
+    capByImportance(todaysEvents(events, now), TODAY_CAP),
     eventRow,
     Math.max(0, TEXT_BUDGET - reservedChars)
   );
@@ -585,7 +586,7 @@ export function buildTodayMarkdown(events, labels, holidays, reservedChars = 0) 
     markdown += "\n";
   }
 
-  if (todays.length > 0) {
+  if (!options.scheduled && todays.length > 0) {
     const upcoming = todays.filter((e) => e.time && e.status === "upcoming");
     if (upcoming.length > 0) {
       const nextEvent = upcoming[0];
@@ -595,7 +596,15 @@ export function buildTodayMarkdown(events, labels, holidays, reservedChars = 0) 
   }
   markdown += usdReadBlock(todays);
   const lastUpdated = todays.length > 0 ? todays[0].last_updated : nowIso;
-  markdown += RLM + "ℹ️ آخرین بروزرسانی: " + relativeTimeFa(lastUpdated);
+  const updatedAt = options.scheduled ? new Date(lastUpdated) : null;
+  const updatedLabel = options.scheduled
+    ? new Intl.DateTimeFormat("fa-IR", {
+        timeZone: "Asia/Tehran",
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).format(Number.isNaN(updatedAt.getTime()) ? now : updatedAt) + " (به وقت تهران)"
+    : relativeTimeFa(lastUpdated);
+  markdown += RLM + "ℹ️ آخرین بروزرسانی: " + updatedLabel;
   return markdown;
 }
 
@@ -618,7 +627,7 @@ export function buildWeekMarkdown(events, labels, holidays) {
   // آخرین رویداد. اگر از روی رویدادها ساخته می‌شد، تعطیلیِ پنجشنبه در
   // هفته‌ای که آخرین خبرش سه‌شنبه است بیرون می‌افتاد.
   const weekDates = weekEvents.map((e) => e.date).filter(Boolean).sort();
-  const from = new Date().toISOString().slice(0, 10);
+  const from = businessDate();
   const to = new Date(new Date(from + "T00:00:00Z").getTime() + 7 * 86400000)
     .toISOString()
     .slice(0, 10);
@@ -689,7 +698,7 @@ export function buildWeekMarkdown(events, labels, holidays) {
 }
 
 export function buildHolidaysMarkdown(holidays) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = businessDate();
   const upcoming = (holidays || [])
     .filter((h) => h.date && h.date >= today)
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -739,7 +748,7 @@ export function buildHolidaysMarkdown(holidays) {
  * عددی اختراع می‌شود، چون عدد اصلاً از مدل نمی‌آید.
  */
 export function buildExplainPlan(events, holidays, labels) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = businessDate();
   const holiday = holidayOn(holidays, today);
 
   // فقط مهم و متوسط. رویدادهای کم‌اهمیت متن را بلند می‌کردند بی‌آنکه
@@ -874,6 +883,6 @@ export function formatAiAnswer(answer) {
 // سرصفحه‌ی ثابت. چون خودمان می‌سازیم، تاریخ همیشه درست و یکسان است و به
 // اینکه مدل یادش بماند تاریخ بنویسد وابسته نیست.
 export function buildAiHeader() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = businessDate();
   return "🤖 <b>تحلیل اخبار اقتصادی امروز</b>\n📅 " + formatJalaliDate(today) + "\n\n";
 }

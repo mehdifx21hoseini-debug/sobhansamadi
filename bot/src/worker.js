@@ -1,3 +1,7 @@
+import {morningWatchdog,readMorningStatus} from './econ/watchdog.js';
+import {businessDate,digestWindow} from './econ/dayClock.js';
+import {readPreparedDigest} from './econ/preparedDigest.js';
+import {prepareDailyDigest,buildDigest} from './econ/sender.js';
 import { diagnoseBroadcast } from './broadcast/diagnose.js';
 import { telegramAdapter } from './broadcast/adapter.js';
 import { drainBroadcast, broadcastPending, ensureBroadcastSchema, BROADCAST_INTERVAL_MS, enableParallelBroadcast } from './broadcast/store.js';
@@ -141,7 +145,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-121";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-122";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -583,17 +587,23 @@ async function handleAdmin(request, url, env) {
    * روی دفترِ ارسال کار می‌کند، پس کسی پیامِ دوم نمی‌گیرد.
    */
   if (url.pathname === "/admin/econ-digest") {
-    const force = url.searchParams.get("force") === "1";
-    // shard/shards: کدام تکه از فهرست. چند صداکننده‌ی هم‌زمان بدونِ این،
-    // هر کدام همان ۴۵ نفرِ اولِ صف را برمی‌دارند و پنج‌تا از شش‌تا دستِ
-    // خالی برمی‌گردند.
-    const of = Number(url.searchParams.get("shards")) || 0;
-    const index = Number(url.searchParams.get("shard")) || 0;
-    const shard = of > 1 ? { of, index } : null;
-    const r = force
-      ? await runDailyDigest(env, new Date(), shard)
-      : await drainDailyDigest(env, new Date(), shard);
-    return json({ ok: true, build: BUILD, ...r });
+    const date=url.searchParams.get('date')||businessDate();
+    const gate=digestWindow(new Date(),date);
+    if(!gate.allowed)return json({ok:true,build:BUILD,skipped:gate.reason,expired:gate.reason.startsWith('expired'),business_date:date,done:false});
+    const of=Number(url.searchParams.get('shards'))||0,index=Number(url.searchParams.get('shard'))||0;
+    const shard=of>1?{of,index}:null;
+    return json({ok:true,build:BUILD,...await runDailyDigest(env,new Date(),shard,{date})});
+  }
+  if(url.pathname==='/admin/econ-morning') {
+    const date=url.searchParams.get('date')||businessDate();
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T04:00:00Z'))||new Date(date+'T04:00:00Z').toISOString().slice(0,10)!==date)return json({ok:false,error:'Invalid date'},400);
+    const prepared=await readPreparedDigest(env,date);
+    const preview=url.searchParams.get('preview')==='1'?await buildDigest(env,new Date(date+'T04:00:00Z')):undefined;
+    return json({ok:true,build:BUILD,date,window:digestWindow(new Date(),date),state:await readMorningStatus(env,date),prepared:prepared?{date:prepared.date,hash:prepared.hash,prepared_at:prepared.prepared_at}:null,preview});
+  }
+  if(url.pathname==='/admin/econ-maintenance') {
+    if(request.method!=='POST')return json({ok:false,error:'POST required'},405);
+    return json({ok:true,build:BUILD,result:await maintainMorning(env)});
   }
 
   /**
@@ -944,15 +954,11 @@ async function handleAdmin(request, url, env) {
    * اگر امروز تعطیل نباشد بی‌درنگ برمی‌گردد، پس ورک‌فلو می‌تواند هر روز
    * صدایش بزند بدونِ اینکه لازم باشد خودش تقویم را بشناسد.
    */
-  if (url.pathname === "/admin/econ-holiday") {
-    const force = url.searchParams.get("force") === "1";
-    const of = Number(url.searchParams.get("shards")) || 0;
-    const index = Number(url.searchParams.get("shard")) || 0;
-    const shard = of > 1 ? { of, index } : null;
-    const r = force
-      ? await runHolidayNotice(env, new Date(), shard)
-      : await drainHolidayNotice(env, new Date(), shard);
-    return json({ ok: true, build: BUILD, ...r });
+  if(url.pathname==='/admin/econ-holiday') {
+    const date=url.searchParams.get('date')||businessDate(),gate=digestWindow(new Date(),date);
+    if(!gate.allowed)return json({ok:true,build:BUILD,skipped:gate.reason,expired:gate.reason.startsWith('expired'),business_date:date,done:false});
+    const of=Number(url.searchParams.get('shards'))||0,index=Number(url.searchParams.get('shard'))||0;
+    return json({ok:true,build:BUILD,business_date:date,...await runHolidayNotice(env,new Date(),of>1?{of,index}:null)});
   }
 
   // اطلاعیه‌ی موردی: وضعیت، و کلیدِ روشن/خاموش.
@@ -1656,7 +1662,7 @@ async function handleAdmin(request, url, env) {
   }
 
   if (url.pathname === "/admin/econ-dispatch") {
-    const r = await dispatchWorkflow(env, "econ-digest.yml");
+    const r = await dispatchWorkflow(env, "econ-digest.yml", {date:businessDate()});
     return json({ ok: true, build: BUILD, dispatch: r });
   }
 
@@ -1912,6 +1918,16 @@ function laneSent(r) {
   return n > 0 || !!r.stopped;
 }
 
+async function notifyMorningOwner(env,text) {
+  try {
+    const response=await memberFetch(env,`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),body:JSON.stringify({chat_id:OWNER_ID,text})});
+    return (await response.json()).ok===true;
+  }catch{return false;}
+}
+async function maintainMorning(env,now=new Date()) {
+  return morningWatchdog(env,now,{prepare:prepareDailyDigest,progress:(e,date)=>batchProgress(e,'digest',date),dispatch:dispatchWorkflow,notify:notifyMorningOwner,dispatchCalendar:true});
+}
+
 export default {
   async fetch(request, env, execution) {
     if (!env.BOT_TOKEN) {
@@ -1936,6 +1952,8 @@ export default {
       url.pathname === "/admin/status" ||
       url.pathname === "/admin/sync" ||
       url.pathname === "/admin/ff-probe" ||
+      url.pathname === "/admin/econ-morning" ||
+      url.pathname === "/admin/econ-maintenance" ||
       url.pathname === "/admin/econ-sender" ||
       url.pathname === "/admin/econ-digest" ||
       url.pathname === "/admin/econ-holiday" ||
@@ -2134,39 +2152,8 @@ export default {
     // خلاصه‌ی ۷:۳۰ صبح تهران. کران کلادفلر همیشه UTC است، پس ۴:۰۰ UTC
     // دقیقاً ۷:۳۰ تهران است - و چون ایران تغییر ساعت تابستانی ندارد،
     // این تساوی تمام سال برقرار می‌ماند.
-    if (cron === DIGEST_CRON) {
-      ctx.waitUntil(
-        runDailyDigest(env)
-          .then((n) => console.log("خلاصه‌ی روزانه:", JSON.stringify(n)))
-          .catch((err) => console.error("خلاصه‌ی روزانه شکست خورد:", err && err.message))
-      );
-      // و همین‌جا به گیت‌هاب می‌گوییم شروع کن.
-      //
-      // بدونِ این، زمان‌بندِ خودِ گیت‌هاب تصمیم می‌گرفت کی اجرا کند و سه
-      // روز پیاپی حدود چهار ساعت دیر کرد: خلاصه‌ای که باید ۷:۳۰ می‌رفت،
-      // ظهر می‌رسید. اجرای دستی ظرف چند ثانیه شروع می‌شود، پس زمان‌بندی
-      // را کرانِ کلادفلر تعیین می‌کند که دقیق است.
-      //
-      // شکستش مسیر را نمی‌بندد: زمان‌بندِ گیت‌هاب هنوز سرِ جایش است و
-      // همان کار را دیرتر انجام می‌دهد.
-      ctx.waitUntil(
-        dispatchWorkflow(env, "econ-digest.yml")
-          .then((r) => console.log("شروعِ ورک‌فلوی خلاصه:", JSON.stringify(r)))
-          .catch((err) => console.error("شروعِ ورک‌فلو شکست خورد:", err && err.message))
-      );
-
-      // اگر امروز تعطیلیِ بانکی باشد، اعلانش هم همین‌جا شروع می‌شود -
-      // بلافاصله بعد از خلاصه. روزهای عادی هیچ کاری نمی‌کند.
-      ctx.waitUntil(
-        runHolidayNotice(env)
-          .then((n) => console.log("اعلان تعطیلی:", JSON.stringify(n)))
-          .catch((err) => console.error("اعلان تعطیلی شکست خورد:", err && err.message))
-      );
-      ctx.waitUntil(
-        pruneSentLog(env).catch((err) =>
-          console.error("پاک‌سازی دفتر ارسال شکست خورد:", err && err.message)
-        )
-      );
+    if(cron===DIGEST_CRON) {
+      ctx.waitUntil(maintainMorning(env).catch(err=>console.error('Morning maintenance failed:',err?.message)));
       return;
     }
 
@@ -2184,6 +2171,7 @@ export default {
     // که کاربر می‌تواند انتخاب کند پنج دقیقه است، و دفترِ ارسال جلوی
     // تکرار را می‌گیرد، پس فاصله‌ی کوتاه‌تر فقط بارِ بی‌مورد است.
     if (cron === INGEST_CRON) {
+      if(new Date(event.scheduledTime||Date.now()).getUTCHours()===2)ctx.waitUntil(pruneSentLog(env).catch(err=>console.error("Sent log cleanup failed:",err?.message)));
       // تقویم را خودمان شروع می‌کنیم، نه زمان‌بندِ گیت‌هاب.
       //
       // ff-calendar.yml کرانِ ساعتیِ خودش را دارد، ولی زمان‌بندِ گیت‌هاب
@@ -2246,7 +2234,7 @@ export default {
       // دورِ دومِ خلاصه‌ی صبح، ۹:۰۰ تهران. توضیح در digestRetry.js.
       if (isDigestRetrySlot(new Date(event.scheduledTime || Date.now()))) {
         ctx.waitUntil(
-          dispatchWorkflow(env, "econ-digest.yml")
+          dispatchWorkflow(env, "econ-digest.yml", {date:businessDate()})
             .then((r) => console.log("دورِ دومِ خلاصه:", JSON.stringify(r)))
             .catch((err) => console.error("دورِ دومِ خلاصه شکست خورد:", err && err.message))
         );
@@ -2268,12 +2256,7 @@ export default {
       // هشدار اول است چون تنها پیامی است که دیر رسیدنش یعنی بی‌فایده.
       // چرایِ شکلِ خودِ هشدار بالای alertTick نوشته شده.
       const lane = [
-        ["همگانی تلگرام", async () => {
-          if(!(await broadcastPending(env))) return {idle:true};
-          await dispatchWorkflow(env,"telegram-broadcast-fast.yml");
-          const r=await drainBroadcast(env);
-          return {...r,chunk_sent:r.processed||0,stopped:!!r.paused};
-        }],
+        ["نگهبان خلاصه",()=>maintainMorning(env)],
         ["هشدار قبل از خبر", () => alertTick(env)],
         ["اطلاعیه", () => drainNotice(env)],
         ["ادامه‌ی خلاصه", () => drainDailyDigest(env)],
@@ -2284,6 +2267,13 @@ export default {
           () => ensureCrmSchema(env).then(() => drainPendingBroadcasts(env, telegramSender(env))),
         ],
         ["اعلام نتیجه", () => runResultSweep(env)],
+        ["همگانی تلگرام", async () => {
+          if(!(await broadcastPending(env))) return {idle:true};
+          await dispatchWorkflow(env,"telegram-broadcast-fast.yml");
+          const r=await drainBroadcast(env);
+          return {chunk_sent:r.processed||0,stopped:!!r.paused,retry_after:r.retry_after};
+        }],
+
       ];
       ctx.waitUntil(
         (async () => {

@@ -68,7 +68,7 @@ jobs:
           # دور برای هر کارگر. سقف با حاشیه‌ی زیاد گذاشته شده تا فهرست
           # بتواند چند برابر شود و این عدد دست نخورد.
           # Fresh membership checks reduce each delivery batch to 12 recipients.
-          MAX=100
+          MAX=200
 
           drain_one() {
             w="$1"

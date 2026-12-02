@@ -23,7 +23,7 @@ const API = "https://api.github.com";
  *   هرگز throw نمی‌کند: این یک بهبودِ زمان‌بندی است، نه مسیرِ اصلی. اگر
  *   شکست بخورد، زمان‌بندِ خودِ گیت‌هاب همان کار را دیرتر انجام می‌دهد.
  */
-export async function dispatchWorkflow(env, workflowFile) {
+export async function dispatchWorkflow(env, workflowFile, inputs = null) {
   const token = env && env.GITHUB_DISPATCH_TOKEN;
   // نبودنِ توکن خطا نیست: تا وقتی گذاشته نشده، مسیرِ قدیمی کار می‌کند.
   if (!token) return { ok: false, skipped: "GITHUB_DISPATCH_TOKEN" };
@@ -46,7 +46,7 @@ export async function dispatchWorkflow(env, workflowFile) {
         "Content-Type": "application/json",
       },
       signal: AbortSignal.timeout(10000),
-      body: JSON.stringify({ ref }),
+      body: JSON.stringify(inputs ? {ref,inputs} : {ref}),
     });
     // پاسخِ موفق ۲۰۴ و بی‌بدنه است.
     if (res.status === 204) return { ok: true, status: 204 };

@@ -34,7 +34,8 @@ async function running(e,mixed=false){
 const delivered=()=>calls.filter(c=>c.method==='forwardMessages');
 await test('two recipients overlap while serialized snapshots retain every outcome',async()=>{
   const e=env(4),j=await running(e);const result=await drainBroadcast(e,{concurrency:2,paceMs:0});
-  assert.equal(peak,2);assert.equal(result.done,true);assert.equal(result.sent,4);assert.equal(result.messages_sent,12);
+  assert.equal(peak,2);assert.equal(result.done,false);assert.equal(result.sent,3);assert.equal(result.messages_sent,9);
+  const final=await drainBroadcast(e,{concurrency:2,paceMs:0});assert.equal(final.done,true);assert.equal(final.sent,4);assert.equal(final.messages_sent,12);assert.equal(delivered().length,4);assert.equal(new Set(delivered().map(c=>c.body.chat_id)).size,4);
   const rows=JSON.parse(e.DB.raw.prepare('SELECT payload FROM telegram_broadcast_chunks').get().payload);assert.ok(rows.every(r=>r.status==='sent'&&r.parts.length===3&&r.parts.every(p=>p.status==='sent')));
 });
 await test('eight shards plus a legacy client never repeat historical or newly delivered recipients',async()=>{
@@ -50,19 +51,20 @@ await test('eight shards plus a legacy client never repeat historical or newly d
 });
 await test('two requests for one shard cannot own the same chunk',async()=>{
   const e=env(4);await running(e);const results=await Promise.all([drainBroadcast(e,{concurrency:2,paceMs:0}),drainBroadcast(e,{concurrency:2,paceMs:0})]);
-  assert.equal(delivered().length,4);assert.equal(new Set(delivered().map(c=>c.body.chat_id)).size,4);assert.ok(results.some(r=>r.retry_after===1));
+  assert.equal(delivered().length,3);assert.equal(new Set(delivered().map(c=>c.body.chat_id)).size,3);assert.ok(results.some(r=>r.retry_after===1));
+  await drainBroadcast(e,{concurrency:2,paceMs:0});assert.equal(delivered().length,4);assert.equal(new Set(delivered().map(c=>c.body.chat_id)).size,4);
 });
 await test('activation waits for old serial lease and does not reset an already active rate clock',async()=>{
   const e=env(),j=await running(e);e.DB.raw.prepare('UPDATE telegram_broadcasts SET fast_mode=0,lease_until=? WHERE id=?').run(Date.now()+10000,j.id);
   assert.equal((await enableParallelBroadcast(e)).enabled,false);assert.equal((await drainBroadcast(e,{paceMs:0})).handoff,true);assert.equal(delivered().length,0);
   e.DB.raw.exec('UPDATE telegram_broadcasts SET lease_until=0');assert.equal((await enableParallelBroadcast(e)).activated,true);
-  e.DB.raw.exec('UPDATE telegram_broadcasts SET rate_next_at=9999999999999');assert.equal((await enableParallelBroadcast(e)).activated,false);assert.equal((await getBroadcast(e,j.id)).rate_next_at,9999999999999);
+  e.DB.raw.exec("INSERT INTO bot_config(key,value) VALUES('telegram_delivery_next_at','9999999999999')");assert.equal((await enableParallelBroadcast(e)).activated,false);assert.equal(Number(e.DB.raw.prepare("SELECT value FROM bot_config WHERE key='telegram_delivery_next_at'").get().value),9999999999999);
 });
 await test('all workers reserve one atomic rate clock using full three-message cost',async()=>{
-  const e=env(),j=await running(e),initial=Date.now()+120;e.DB.raw.prepare('UPDATE telegram_broadcasts SET rate_next_at=?').run(initial);
+  const e=env(),j=await running(e),initial=Date.now()+120;e.DB.raw.prepare("INSERT INTO bot_config(key,value) VALUES('telegram_delivery_next_at',?)").run(String(initial));
   e.DB.raw.prepare('UPDATE telegram_broadcast_chunks SET lease=?,lease_until=?').run('slot-owner',Date.now()+10000);
   const result=await Promise.all(Array.from({length:4},()=>deliveryGate(e,{...j,lease:'slot-owner'},{chunk_no:0},3,10,{readConfig:async()=>0})));
-  assert.ok(result.every(r=>r===null));assert.equal((await getBroadcast(e,j.id)).rate_next_at,initial+120);
+  assert.ok(result.every(r=>r===null));assert.equal(Number(e.DB.raw.prepare("SELECT value FROM bot_config WHERE key='telegram_delivery_next_at'").get().value),initial+120);
 });
 await test('long flood wait wins over a shorter concurrent wait and pending users remain untouched',async()=>{
   const e=env(4),j=await running(e);let count=0,release;const barrier=new Promise(r=>{release=r});
@@ -83,22 +85,22 @@ await test('pause while another operation waits for its slot prevents that deliv
 });
 await test('nonmembers consume no send slot and never receive a grouped forward',async()=>{
   const e=env(2),j=await running(e);override=async(method,body)=>method==='getChatMember'&&body.user_id==='10001'?json({ok:true,result:{status:'left'}}):null;
-  queries=[];await drainBroadcast(e,{concurrency:2,paceMs:0});assert.equal(delivered().length,1);assert.equal((await getBroadcast(e,j.id)).skipped,1);assert.equal(queries.filter(q=>q.includes('SET rate_next_at=MAX')).length,1);
+  queries=[];await drainBroadcast(e,{concurrency:2,paceMs:0});assert.equal(delivered().length,1);assert.equal((await getBroadcast(e,j.id)).skipped,1);assert.equal(queries.filter(q=>q.includes("VALUES('telegram_delivery_next_at'")).length,1);
 });
 await test('parallel grouped and mixed batches respect the cold-isolate D1 query ceiling',async()=>{
   for(const mixed of [false,true]){
     const e=env(4);await running(e,mixed);e.DB={...e.DB};queries=[];const result=await drainBroadcast(e,{concurrency:2,paceMs:0});
-    assert.ok(queries.length<=50,`mixed=${mixed},queries=${queries.length}`);assert.equal(result.sent,mixed?1:4);
+    assert.ok(queries.length<=50,`mixed=${mixed},queries=${queries.length}`);assert.equal(result.sent,mixed?1:3);
   }
 });
 await test('membership is checked again after a long reserved-slot wait',async()=>{
-  const e=env(1),j=await running(e);e.DB.raw.prepare('UPDATE telegram_broadcasts SET rate_next_at=?').run(Date.now()+300);let checks=0;
+  const e=env(1),j=await running(e);e.DB.raw.prepare("INSERT INTO bot_config(key,value) VALUES('telegram_delivery_next_at',?)").run(String(Date.now()+300));let checks=0;
   override=async(method,body)=>method==='getChatMember'&&body.user_id==='10000'?json({ok:true,result:{status:++checks===1?'member':'left'}}):null;
   await drainBroadcast(e,{concurrency:2,paceMs:0});assert.equal(checks,2);assert.equal(delivered().length,0);assert.equal((await getBroadcast(e,j.id)).skipped,1);
 });
 await test('cold grouped batch with long slot waits still fits the D1 query ceiling',async()=>{
-  const e=env(4);await running(e);e.DB={...e.DB};e.DB.raw.prepare('UPDATE telegram_broadcasts SET rate_next_at=?').run(Date.now()+300);queries=[];
-  const result=await drainBroadcast(e,{concurrency:2,paceMs:0});assert.ok(queries.length<=50,'queries='+queries.length);assert.equal(result.sent,4);
+  const e=env(4);await running(e);e.DB={...e.DB};e.DB.raw.prepare("INSERT INTO bot_config(key,value) VALUES('telegram_delivery_next_at',?)").run(String(Date.now()+300));queries=[];
+  const result=await drainBroadcast(e,{concurrency:2,paceMs:0});assert.ok(queries.length<=50,'queries='+queries.length);assert.equal(result.sent,3);
 });
 await test('operator activation is authenticated and cannot arm drafts or resume a manual pause',async()=>{
   const {default:worker}=await import('../src/worker.js');const e=env(1);e.ADMIN_KEY='test-admin';await ensureBroadcastSchema(e);

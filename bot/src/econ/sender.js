@@ -1,3 +1,6 @@
+import {economicDeliveryGate,reserveNewsPriority,extendTelegramCooldown} from '../deliveryCoordinator.js';
+import {businessDate,businessTime,dayOffsetFrom,digestWindow} from './dayClock.js';
+import {prepareDigestPayload} from './preparedDigest.js';
 import { memberFetch } from "../channelMembership.js";
 import { marketCloseNotice, MARKET_CLOSE_APPROVAL_FLAG } from "./marketClosures.js";
 // فرستنده‌ی تقویم اقتصادی - همان سه پیامی که تا امروز n8n می‌فرستاد،
@@ -229,7 +232,7 @@ async function unclaimMany(env, kind, pairs) {
  * تکرارِ ۴۲۹ و پیام‌های چندتکه باز می‌ماند.
  */
 // Each delivery now also verifies channel membership; leave room for checks and retries.
-const SEND_BUDGET = 12;
+const SEND_BUDGET = 6;
 
 /**
  * بلندترین فاصله‌ای که کاربر می‌تواند برای هشدار انتخاب کند.
@@ -409,7 +412,7 @@ async function tg(env, method, payload, attempt = 0) {
     headers: { "Content-Type": "application/json" },
     signal: AbortSignal.timeout(15000),
     body: JSON.stringify(payload),
-  });
+  },()=>economicDeliveryGate(env));
   if (res.ok) return { ok: true };
   // ۴۲۹ یعنی «زیادی سریع» - مثلاً پیامِ دوم به همان نفر در همان ثانیه.
   // تلگرام می‌گوید چند ثانیه صبر کن؛ صبر می‌کنیم و دوباره می‌فرستیم.
@@ -432,22 +435,24 @@ async function tg(env, method, payload, attempt = 0) {
       await new Promise((k) => setTimeout(k, wait * 1000 + 100));
       return tg(env, method, payload, attempt + 1);
     }
-    await writeConfig(env, "econ_telegram_cooldown_until", String(Date.now() + Math.max(wait, 3) * 1000)).catch(() => {});
+    await extendTelegramCooldown(env,wait).catch(() => {});
     const e = new Error("flood: retry_after " + wait);
     e.retryAfter = wait;
     throw e;
   }
   let body = null;
   try { body = await res.json(); } catch { /* no JSON */ }
+  if(body?.broadcast_retry_after){const error=new Error('Delivery cooldown');error.retryAfter=body.broadcast_retry_after;throw error;}
+  if(body?.recipient_unavailable)return{ok:false,blocked:true,detail:'Recipient unavailable'};
   if (body?.membership_required) return { ok: false, blocked: false, notMember: true, detail: "Channel membership required" };
   if (body?.membership_unavailable) {
     const error = new Error("Channel membership verification unavailable");
     error.retryAfter = Number(body.parameters?.retry_after) || 0;
-    if (error.retryAfter) await writeConfig(env, "econ_telegram_cooldown_until", String(Date.now() + error.retryAfter * 1000)).catch(() => {});
+    if (error.retryAfter) await extendTelegramCooldown(env,error.retryAfter).catch(() => {});
     throw error;
   }
   const detail = String(res.status) + (body?.description ? " " + body.description : "");
-  return { ok: false, blocked: res.status === 403, detail };
+  return { ok: false, blocked: res.status === 403 || /USER_IS_BLOCKED|USER_DEACTIVATED|bot was blocked|user is deactivated/i.test(String(body?.description||'')), detail };
 }
 
 // ─── ۱) خلاصه‌ی روزانه ──────────────────────────────────────────────
@@ -470,12 +475,12 @@ const AI_BUTTON = {
 export async function buildDigest(env, now = new Date()) {
   const day = tehranWeekday(now);
   if (day === "Sat" || day === "Sun") {
-    return { text: WEEKEND_TEXT[day], weekend: true };
+    return { text: WEEKEND_TEXT[day], weekend: true,business_date:businessDate(now) };
   }
   // فقط سه روز، نه کلِ جدول. خلاصه به رویدادهای «امروز» نگاه می‌کند و
   // یک روز حاشیه‌ی دو طرف، اختلافِ تاریخِ نیویورک و UTC را می‌پوشاند.
   const [events, labels, holidays] = await Promise.all([
-    readEventsRange(env, dayOffset(-1), dayOffset(1)),
+    readEventsRange(env, dayOffsetFrom(businessDate(now),-1), dayOffsetFrom(businessDate(now),1)),
     readLabels(env),
     readHolidays(env).catch(() => []),
   ]);
@@ -489,8 +494,8 @@ export async function buildDigest(env, now = new Date()) {
   const usdOnly = filterByCurrencies(events, DEFAULT_CURRENCIES);
   const scheduledNotice = marketCloseNotice(digestRef(now));
   const notice = scheduledNotice && String(await readConfig(env, MARKET_CLOSE_APPROVAL_FLAG).catch(() => "")).toLowerCase() === "on" ? scheduledNotice : "";
-  const news = buildTodayMarkdown(usdOnly, labels, holidays, notice ? notice.length + 128 : 0);
-  return { markdown: notice ? notice + "\n\n" + news : news, weekend: false };
+  const news = buildTodayMarkdown(usdOnly, labels, holidays, notice ? notice.length + 128 : 0,now,{scheduled:true});
+  return { markdown: notice ? notice + "\n\n" + news : news, weekend: false,business_date:businessDate(now) };
 }
 
 // کلیدی که می‌گوید خلاصه‌ی کدام روز کامل رفته است. یک ردیفِ تنظیمات،
@@ -1317,7 +1322,7 @@ async function batchRound(env, kind, ref, shard, now, makeBuild, budget = SEND_B
 async function sendRound(env, kind, ref, shard, now, makeBuild, perUser = 1, options = {}) {
   // پیامِ چندتکه یعنی چند درخواست به تلگرام برای هر نفر؛ تعدادِ نفرها در
   // هر دور به همان نسبت کم می‌شود تا از سقفِ subrequest رد نشود.
-  const budget = Math.max(1, Math.floor(SEND_BUDGET / Math.max(1, perUser)));
+  const budget = Math.min(options.maxRecipients||SEND_BUDGET,Math.max(1, Math.floor(SEND_BUDGET / Math.max(1, perUser))));
   if ((await snapshotOn(env)) && (await batchOn(env))) {
     // شاردبندیِ دیگری جز شش نمی‌تواند برگه‌های شارد را شریک شود؛ چنین
     // صداکننده‌ای مثلِ کارگرِ بی‌شارد از هر شش برگه برمی‌دارد. به مسیرِ
@@ -1325,7 +1330,7 @@ async function sendRound(env, kind, ref, shard, now, makeBuild, perUser = 1, opt
     // دیده می‌شود.
     const bshard = shard && Math.floor(shard.of) === BATCH_SHARDS ? shard : null;
     const r = await batchRound(env, kind, ref, bshard, now.getTime(), makeBuild, budget, options).catch((err) => {
-      if (options.noFallback || (err && err.name === "SnapshotReadError")) throw err;
+      if (kind==="digest" || options.noFallback || (err && err.name === "SnapshotReadError")) throw err;
       console.error("ارسالِ دسته‌ای شکست خورد، مسیرِ قبلی:", err && err.message);
       return null;
     });
@@ -1354,19 +1359,11 @@ async function sendRound(env, kind, ref, shard, now, makeBuild, perUser = 1, opt
   return { stats, chunk: pending.length, stopped };
 }
 
-export function digestRef(now = new Date()) {
-  // کلیدِ یکتاییِ خلاصه، تاریخِ تهران است نه UTC - وگرنه اجرای ۴:۳۰
-  // بامداد UTC و روزِ تقویمیِ کاربر با هم جور در نمی‌آمدند.
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran" }).format(now);
+export function digestRef(now=new Date()){return businessDate(now);}
+export function tehranHhmm(now=new Date()){return businessTime(now);}
+export async function prepareDailyDigest(env,now=new Date()) {
+  return prepareDigestPayload(env,businessDate(now),()=>buildDigest(env,now));
 }
-
-/** ساعتِ تهران به شکلِ "HH:MM" - برای مقایسه‌ی رشته‌ای. */
-export function tehranHhmm(now = new Date()) {
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Tehran", hour: "2-digit", minute: "2-digit", hour12: false,
-  }).format(now);
-}
-
 // ساعتی که خلاصه زودتر از آن نباید حرکت کند.
 //
 // ─── باگی که این را لازم کرد ──────────────────────────────────────
@@ -1410,7 +1407,7 @@ const DIGEST_OPENS_AT = "07:30";
 // است: اگر روزی کرانِ کلادفلر بیفتد و تنها اجرای باقی‌مانده همان
 // اجرای عقب‌افتاده‌ی گیت‌هاب باشد، بستنِ پنجره یعنی آن روز خلاصه برای
 // **هیچ‌کس** نرود - که از دیر رسیدن بدتر است.
-const DIGEST_CLOSES_AT = "11:00";
+const DIGEST_CLOSES_AT = "10:00";
 
 /**
  * خلاصه‌ی روزانه - تکه‌تکه و قابلِ ادامه.
@@ -1425,16 +1422,19 @@ const DIGEST_CLOSES_AT = "11:00";
  * فهرست تمام شود. با پلنِ پولی سقف هزار می‌شود و کلِ فهرست در دو سه
  * اجرا تمام می‌شود.
  */
-export async function runDailyDigest(env, now = new Date(), shard = null) {
+export async function runDailyDigest(env, now = new Date(), shard = null, options={}) {
+  const gate=digestWindow(now,options.date||businessDate(now));
+  if(!gate.allowed)return{skipped:gate.reason,business_date:gate.date,expired:gate.reason.startsWith('expired'),done:false};
   if (!(await senderEnabled(env))) return { skipped: "خاموش" };
   if (!env.BOT_TOKEN) return { skipped: "BOT_TOKEN" };
 
   await ensureSentSchema(env);
   const ref = digestRef(now);
+  await reserveNewsPriority(env);
 
   let digest = null;
   const round = await sendRound(env, "digest", ref, shard, now, async () => {
-    digest = await buildDigest(env, now);
+    digest = await prepareDailyDigest(env, now);
     return () =>
       digest.weekend
         ? // متن آخر هفته دکمه‌ی تحلیل ندارد: خبری برای تحلیل وجود ندارد و
@@ -1444,7 +1444,7 @@ export async function runDailyDigest(env, now = new Date(), shard = null) {
             method: "sendRichMessage",
             payload: { rich_message: { markdown: digest.markdown }, reply_markup: AI_BUTTON },
           };
-  });
+  },1,options);
   if (round.empty) {
     const { swept, throttled } = round;
     // پرچمِ پایان دو شرط دارد. اول اینکه اجرا بی‌تکه باشد: خالی بودنِ یک
@@ -1457,7 +1457,7 @@ export async function runDailyDigest(env, now = new Date(), shard = null) {
     // شده. با done:swept، شاردی که فهرستش تمام شده بود done:false
     // می‌گرفت و ده‌ها دورِ اضافه می‌زد (۶ اکتبر: ~۱۴٫۵ میلیون خواندن در
     // روز). پرچمِ DIGEST_DONE همان معنیِ سخت‌گیر را نگه می‌دارد.
-    return { sent: 0, failed: 0, blocked: 0, done: shard ? true : swept, throttled };
+    return { sent: 0, failed: 0, blocked: 0, done: shard ? true : swept, throttled,business_date:ref };
   }
   const { stats, stopped } = round;
 
@@ -1479,7 +1479,7 @@ export async function runDailyDigest(env, now = new Date(), shard = null) {
   // درِین موازی کار می‌کنند، ممکن است بقیه‌ی فهرست را همان لحظه
   // همکارهایش برداشته باشند و هنوز در حالِ فرستادن باشند. یک دورِ اضافه
   // ارزان است؛ جا ماندنِ چند نفر نه.
-  return { ...stats, weekend: digest ? digest.weekend : undefined, chunk: round.chunk, done: false, throttled: false, stopped };
+  return { ...stats,business_date:ref, weekend: digest ? digest.weekend : undefined, chunk: round.chunk, done: false, throttled: false, stopped };
 }
 
 // ─── ۱ب) اعلانِ تعطیلی بانکی ────────────────────────────────────────
@@ -1545,6 +1545,8 @@ const HOLIDAY_DONE = "econ_holiday_done";
  * بی‌خطر است و لازم نیست جای دیگری تصمیم بگیرد که امروز تعطیل هست یا نه.
  */
 export async function runHolidayNotice(env, now = new Date(), shard = null) {
+  const gate=digestWindow(now);
+  if(!gate.allowed)return{skipped:gate.reason,expired:gate.reason.startsWith('expired'),business_date:gate.date,done:false};
   if (!(await senderEnabled(env))) return { skipped: "خاموش" };
   if (!env.BOT_TOKEN) return { skipped: "BOT_TOKEN" };
 
@@ -1599,7 +1601,8 @@ export async function drainHolidayNotice(env, now = new Date(), shard = null) {
  * یک کوئری روی دو هزار ردیف اجرا می‌شد - همان بی‌احتیاطی که یک بار سقفِ
  * روزانه‌ی D1 را پر کرد.
  */
-export async function drainDailyDigest(env, now = new Date(), shard = null) {
+export async function drainDailyDigest(env, now = new Date(), shard = null,options={}) {
+  if(options.date && options.date!==businessDate(now))return{skipped:"expired-date",expired:true,business_date:options.date};
   if (!(await senderEnabled(env))) return { skipped: "خاموش" };
   // پنجره‌ی امروز. توضیحش کنارِ DIGEST_OPENS_AT و DIGEST_CLOSES_AT است.
   const hhmm = tehranHhmm(now);
@@ -1608,7 +1611,7 @@ export async function drainDailyDigest(env, now = new Date(), shard = null) {
   const ref = digestRef(now);
   const done = await readConfig(env, DIGEST_DONE).catch(() => "");
   if (String(done) === ref) return { skipped: "تمام شده" };
-  return runDailyDigest(env, now, shard);
+  return runDailyDigest(env, now, shard,options);
 }
 
 // ─── ۲) هشدار قبل از خبر ────────────────────────────────────────────
@@ -1847,6 +1850,7 @@ export async function runAlertSweep(env, now = new Date(), shard = null, after =
   // مقایسه با null و نه با truthy: نشانگرِ دورِ اولِ درِین رشته‌ی خالی
   // است، و `!!""` دروغ است - یعنی اولین دورِ هر درِین بی‌صفحه‌بندی
   // می‌افتاد و بی‌نشانگر برمی‌گشت، و حلقه‌ی ورک‌فلو جا نمی‌افتاد.
+  if(!dry && !lowOnly && anyEventWithin(filterByCurrencies(events,DEFAULT_CURRENCIES).filter(e=>e.importance!=='low'),MAX_ALERT_MINUTES))await reserveNewsPriority(env);
   const paged = !!shard || (after !== null && after !== undefined);
   const subs = paged
     ? await listActiveSubscribersPage(env, ALERT_PAGE, shard, after || null)

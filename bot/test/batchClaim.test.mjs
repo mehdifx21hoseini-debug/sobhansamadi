@@ -66,7 +66,7 @@ async function setup(count) {
   DB.raw.exec(`CREATE TABLE user_state (
     telegram_user_id TEXT PRIMARY KEY, current_flow TEXT, current_step TEXT, temp_data TEXT, phone TEXT,
     intro_progress INTEGER DEFAULT 0, source_first_seen TEXT, last_interaction_at TEXT, blocked_at TEXT)`);
-  const env = { DB, BOT_TOKEN: "TEST" };
+  const env = { DB, BOT_TOKEN: "TEST", deliveryTiming: { intervalMs: 0 } };
   await writeConfig(env, "econ_worker_sender", "on");
   const { ensureSubscriberSchema } = await import("../src/econ/subscribers.js");
   await ensureSubscriberSchema(env);
@@ -101,8 +101,8 @@ async function drainAll(env, at = NOW, rounds = 200) {
   ok(new Set(sent).size === 2000, "همه‌ی ۲۰۰۰ نفر پیام گرفتند", new Set(sent).size);
   ok(dupes() === 0, "هیچ‌کس دو بار نگرفت (۶ شارد + ۲ کارگرِ بی‌شارد هم‌زمان)", dupes());
   ok(claimWrites(env, from) === 0, "هیچ UPDATEِ sent_digest زده نشد", claimWrites(env, from));
-  const cfgWrites = env.DB.log.slice(from).filter((q) => /^\s*(UPDATE|INSERT)[^]*bot_config/i.test(q) && /econ_bat_|value = \?/i.test(q)).length;
-  ok(cfgWrites < 2000 / 4, "نوشتنِ برگه‌ها خیلی کمتر از یکی برای هر نفر است", cfgWrites);
+  const cfgWrites = env.DB.log.slice(from).filter((q) => /^\s*(UPDATE|INSERT)[^]*bot_config/i.test(q) && !/telegram_delivery_next_at/.test(q) && /econ_bat_|value = \?/i.test(q)).length;
+  ok(cfgWrites < 2000 / 2, "نوشتنِ برگه‌ها خیلی کمتر از یکی برای هر نفر است", cfgWrites);
 }
 
 // ─── ۲) تلگرام وسطِ دسته قطع می‌شود ────────────────────────────────
