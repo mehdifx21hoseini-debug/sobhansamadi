@@ -64,7 +64,7 @@ async function setup(count, extra = {}) {
   DB.raw.exec(`CREATE TABLE user_state (
     telegram_user_id TEXT PRIMARY KEY, current_flow TEXT, current_step TEXT, temp_data TEXT, phone TEXT,
     intro_progress INTEGER DEFAULT 0, source_first_seen TEXT, last_interaction_at TEXT, blocked_at TEXT)`);
-  const env = { DB, BOT_TOKEN: "TEST", ...extra };
+  const env = { DB, BOT_TOKEN: "TEST", deliveryTiming: { intervalMs: 0 }, ...extra };
   // طرح‌های خودِ برنامه: ستون‌های sent_* و جدول‌های ارسال.
   await writeConfig(env, "econ_worker_sender", "on");
   const { ensureSubscriberSchema } = await import("../src/econ/subscribers.js");
@@ -128,7 +128,7 @@ const touchesUserState = (env, from) => env.DB.log.slice(from).filter((q) => /FR
 {
   const env = await setup(60);
   sent.length = 0;
-  for (let i = 0; i < 6; i++) await runDailyDigest(env, NOW, null);
+  for (let i = 0; i < 12; i++) await runDailyDigest(env, NOW, null);
   ok(new Set(sent).size === 60, "کلِ ۶۰ نفر گرفتند");
   // تازه‌وارد با آیدیِ کوچک‌تر از نشانگر
   env.DB.raw.prepare("INSERT INTO user_state (telegram_user_id) VALUES ('1')").run();
@@ -147,7 +147,7 @@ const touchesUserState = (env, from) => env.DB.log.slice(from).filter((q) => /FR
   env.DB.raw.prepare("UPDATE user_state SET blocked_at = '2026-10-01' WHERE telegram_user_id = '100000'").run();
   env.DB.raw.prepare("INSERT OR REPLACE INTO econ_subscriber (telegram_user_id, chat_id, subscribed, digest_off, created_at, updated_at) VALUES ('100007', '100007', 1, 1, 'x', 'x')").run();
   sent.length = 0;
-  for (let i = 0; i < 8; i++) await runDailyDigest(env, NOW, null);
+  for (let i = 0; i < 12; i++) await runDailyDigest(env, NOW, null);
   ok(!sent.includes("100000") && !sent.includes("100007") && sent.length === 28, "بلاک‌شده و «دیگر نفرست» پیام نمی‌گیرند", sent.length);
 }
 
@@ -156,7 +156,7 @@ const touchesUserState = (env, from) => env.DB.log.slice(from).filter((q) => /FR
   const env = await setup(50);
   await writeConfig(env, "econ_audience_snapshot", "off");
   sent.length = 0;
-  for (let i = 0; i < 8; i++) await runDailyDigest(env, NOW, null);
+  for (let i = 0; i < 12; i++) await runDailyDigest(env, NOW, null);
   ok(new Set(sent).size === 50, "با کلیدِ off همان مسیرِ قدیمی کار می‌کند و همه می‌گیرند");
   ok(!(await readConfig(env, "econ_aud_digest_" + REF)), "و هیچ عکسی ساخته نمی‌شود");
 }
@@ -240,7 +240,7 @@ function DBlock(env) {
   globalThis.fetch = async (url, init) => {
     const membership = memberReply(url); if (membership) return membership;
     calls++;
-    if (calls === 10) throw new Error("network down");
+    if (calls === 4) throw new Error("network down");
     return realFetch(url, init);
   };
   const r = await runDailyDigest(env, NOW, { of: 1, index: 0 });
@@ -250,7 +250,7 @@ function DBlock(env) {
   ok(r.done === false, "و done هم نیست", r);
   // دورِ بعد از همان‌جا ادامه می‌دهد و کسی جا نمی‌ماند.
   const seen = new Set(sent);
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 40; i++) {
     const before = sent.length;
     const rr = await runDailyDigest(env, NOW, { of: 1, index: 0 });
     for (const id of sent.slice(before)) seen.add(id);
@@ -269,7 +269,7 @@ function DBlock(env) {
   env.DB.raw.prepare("INSERT INTO user_state (telegram_user_id) VALUES ('lead-abc')").run();
   sent.length = 0;
   const from = env.DB.log.length;
-  for (let i = 0; i < 6; i++) await runDailyDigest(env, NOW, null);
+  for (let i = 0; i < 12; i++) await runDailyDigest(env, NOW, null);
   const builds = env.DB.log.slice(from).filter((q) => /group_concat/i.test(q)).length;
   ok(builds === 1, "با آیدیِ غیرعددی هم عکس فقط یک بار ساخته می‌شود", builds);
   ok(new Set(sent).size === 60, "هر ۶۰ نفرِ عددی خلاصه می‌گیرند و ردیف‌های غیرعددی کنار می‌مانند", new Set(sent).size);

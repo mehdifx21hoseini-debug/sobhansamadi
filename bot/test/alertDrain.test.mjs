@@ -122,6 +122,11 @@ function fakeDb({ events = [], subs = [], config = {}, failSendAt = -1 } = {}) {
         },
         async first() {
           seen.push({ sql, binds: st._a });
+          if (/INSERT INTO bot_config/i.test(sql) && /telegram_delivery_next_at/.test(sql)) {
+            const key = 'telegram_delivery_next_at';
+            config[key] = String(Math.max(Number(config[key]) || 0, Number(st._a[2])) + Number(st._a[3]));
+            return { value: config[key] };
+          }
           if (/FROM\s+bot_config/i.test(sql)) {
             const key = st._a[0];
             return key in config ? { value: config[key] } : null;
@@ -240,7 +245,7 @@ clearAll();
   const log = [];
   installFetch(log);
   const db = fakeDb({ events: [ev(58)], subs, config: SENDER_ON });
-  const env = { DB: db, BOT_TOKEN: "x" };
+  const env = { DB: db, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } };
 
   const r1 = await runAlertSweep(env, WEEKDAY, null, "");
   ok(r1.page === 120, "دورِ اول یک صفحه‌ی کامل برداشت", r1);
@@ -265,16 +270,16 @@ clearAll();
   const log = [];
   installFetch(log);
   const db = fakeDb({ events: [ev(58)], subs, config: SENDER_ON });
-  const env = { DB: db, BOT_TOKEN: "x" };
+  const env = { DB: db, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } };
 
   const r1 = await runAlertSweep(env, WEEKDAY, null, "");
-  ok(r1.sent === 12, "بودجه با بررسی عضویت، دوازده پیام است", r1);
+  ok(r1.sent === 6, "بودجه با بررسی عضویت، شش پیام است", r1);
   ok(r1.throttled === true, "و دور با بودجه‌ی تمام‌شده می‌ایستد", r1);
   ok(r1.done !== true, "پس «تمام شد» نمی‌گوید", r1);
-  ok(r1.cursor === "2012", "نشانگر روی آخرین نفرِ فرستاده‌شده است، نه جلوتر", r1);
+  ok(r1.cursor === "2006", "نشانگر روی آخرین نفرِ فرستاده‌شده است، نه جلوتر", r1);
 
   const r2 = await runAlertSweep(env, WEEKDAY, null, r1.cursor);
-  ok(r2.sent === 12, "دور دوم از نشانگر قبلی ادامه می‌دهد", r2);
+  ok(r2.sent === 6, "دور دوم از نشانگر قبلی ادامه می‌دهد", r2);
   let final = r2;
   for (let i = 0; i < 10 && !final.done; i++) final = await runAlertSweep(env, WEEKDAY, null, final.cursor);
   ok(new Set(log).size === 50, "در پایان همه پنجاه نفر دقیقاً یک پیام می‌گیرند", log.length);
@@ -292,7 +297,7 @@ clearAll();
   const log = [];
   installFetch(log, 3);
   const db = fakeDb({ events: [ev(58)], subs, config: SENDER_ON });
-  const env = { DB: db, BOT_TOKEN: "x" };
+  const env = { DB: db, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } };
 
   const r = await runAlertSweep(env, WEEKDAY, null, "");
   ok(r.sent === 3, "سه نفر پیش از ترکیدن پیام گرفتند", r);
@@ -308,7 +313,7 @@ clearAll();
   const log = [];
   installFetch(log);
   const db = fakeDb({ events: [ev(58)], subs, config: SENDER_ON });
-  const env = { DB: db, BOT_TOKEN: "x" };
+  const env = { DB: db, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } };
 
   let total = 0;
   for (let w = 0; w < 6; w++) {
@@ -334,7 +339,7 @@ clearAll();
   const log = [];
   installFetch(log);
   const db = fakeDb({ events: [ev(58)], subs, config: SENDER_ON });
-  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x" }, WEEKDAY);
+  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } }, WEEKDAY);
   ok(r.sent === 2, "اجرای بی‌شارد همان‌طور می‌فرستد", r);
   ok(r.cursor === undefined, "و نشانگری برنمی‌گرداند - پس ورک‌فلو اشتباهی ادامه نمی‌دهد", r);
   ok(r.done === undefined, "و «تمام شد» هم نمی‌گوید", r);
@@ -344,7 +349,7 @@ clearAll();
 clearAll();
 {
   const db = fakeDb({ events: [ev(58)], subs: [subscriber(6001, 60)], config: { econ_worker_sender: "off" } });
-  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x" }, WEEKDAY, null, "");
+  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } }, WEEKDAY, null, "");
   ok(r.skipped === "خاموش", "کلیدِ خاموش جلوی درِین را هم می‌گیرد", r);
   ok(r.cursor === undefined, "و نشانگری نمی‌دهد که ورک‌فلو بچرخد", r);
 }
@@ -352,14 +357,14 @@ clearAll();
 {
   // شنبه.
   const db = fakeDb({ events: [ev(58)], subs: [subscriber(6002, 60)], config: SENDER_ON });
-  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x" }, new Date("2026-10-03T12:00:00Z"), null, "");
+  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } }, new Date("2026-10-03T12:00:00Z"), null, "");
   ok(r.skipped === "آخر هفته", "آخر هفته هم همین‌طور", r);
 }
 clearAll();
 {
   // خبر هست ولی شش ساعت دیگر: جدولِ مشترکین نباید لمس شود.
   const db = fakeDb({ events: [ev(360)], subs: [subscriber(6003, 60)], config: SENDER_ON });
-  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x" }, WEEKDAY, null, "");
+  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } }, WEEKDAY, null, "");
   const touched = db.seen.filter((q) => /FROM\s+econ_subscriber/i.test(q.sql)).length;
   ok(touched === 0, "دروازه‌ی «چیزی در راه نیست» پیش از صفحه‌بندی است", touched);
   ok(r.cursor === undefined, "و نشانگری برنمی‌گردد", r);
@@ -380,7 +385,7 @@ clearAll();
   // خبر شش ساعت دیگر است، پس دروازه‌ی «چیزی در راه نیست» بسته است -
   // و اجرای خشک باید از همان دروازه رد شود، وگرنه چیزی را نمی‌سنجد.
   const db = fakeDb({ events: [ev(360)], subs, config: SENDER_ON });
-  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x" }, WEEKDAY, null, "", true);
+  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } }, WEEKDAY, null, "", true);
   ok(r.dry === true, "اجرای خشک خودش را اعلام می‌کند", r);
   ok(r.looked === 10, "و کلِ صفحه را پیمود - پس از دروازه رد شد", r);
   ok(r.cursor === "7010", "نشانگر تا آخرِ صفحه جلو رفت", r);
@@ -397,7 +402,7 @@ clearAll();
   const log = [];
   installFetch(log);
   const db = fakeDb({ events: [ev(58)], subs, config: SENDER_ON });
-  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x" }, WEEKDAY, null, "", true);
+  const r = await runAlertSweep({ DB: db, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } }, WEEKDAY, null, "", true);
   ok(r.would_send === 10, "می‌گوید ده نفر موعدشان بود", r);
   ok(log.length === 0 && db.claimed.size === 0, "ولی باز هم نه پیامی و نه claimی", log.length);
 }
@@ -416,7 +421,7 @@ clearAll();
   const log = [];
   installFetch(log);
   const db = fakeDb({ events: [a, b], subs, config: SENDER_ON });
-  const env = { DB: db, BOT_TOKEN: "x" };
+  const env = { DB: db, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } };
   const r1 = await runAlertSweep(env, WEEKDAY, null, "");
   ok(r1.sent === 2, "هر مشترک یک پیام گرفت", r1);
   ok(r1.events === 4, "و هر پیام هر دو خبر را داشت", r1);
@@ -426,7 +431,7 @@ clearAll();
 
   clearAll();
   const db2 = fakeDb({ events: [a, c], subs: [subscriber(9101, 60)], config: SENDER_ON });
-  const r3 = await runAlertSweep({ DB: db2, BOT_TOKEN: "x" }, WEEKDAY, null, "");
+  const r3 = await runAlertSweep({ DB: db2, BOT_TOKEN: "x", deliveryTiming: { intervalMs: 0 } }, WEEKDAY, null, "");
   ok(r3.sent === 1 && db2.claimed.size === 2,
     "خبرِ لحظه‌ی دیگر ردیفِ جدا می‌گیرد", [...db2.claimed]);
 }

@@ -68,7 +68,7 @@ jobs:
           # رایگان)، و اطلاعیه‌ی دوتکه فقط ۱۵ نفر در هر دور - ۱۷٫۶ هزار نفر
           # یعنی ~۱۹۶ دور برای هر کارگر، درست لبِ سقفِ قبلی.
           # Fresh membership checks reduce each delivery batch to 12 recipients.
-          MAX=600
+          MAX=1200
           ENDPOINT="econ-notice-drain"
 
           # force=1 پرچمِ «امروز تمام شد» را نادیده می‌گیرد. لازم است

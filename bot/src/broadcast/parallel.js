@@ -1,3 +1,4 @@
+import {reserveDelivery,newsPriorityUntil} from '../deliveryCoordinator.js';
 import { messagesFor,groupable,initParts,summarize,attemptRecipient } from './bundle.js';
 
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -9,21 +10,16 @@ export async function deliveryGate(env,job,chunk,cost,intervalMs,h) {
   try {
     const globalUntil=Number(await h.readConfig(env,'econ_telegram_cooldown_until'))||0;
     if(globalUntil>Date.now()) return {ok:false,broadcast_retry_after:Math.ceil((globalUntil-Date.now())/1000)};
-    const now=Date.now();
-    const slot=await env.DB.prepare(`UPDATE telegram_broadcasts SET rate_next_at=MAX(rate_next_at,?)+?
-      WHERE id=? AND status='running' AND fast_mode=1 RETURNING rate_next_at,cooldown_until`)
-      .bind(now,cost*intervalMs,job.id).first();
-    if(!slot)return{ok:false,broadcast_stopped:true};
-    if(slot.cooldown_until>Date.now())return{ok:false,broadcast_retry_after:Math.ceil((slot.cooldown_until-Date.now())/1000)};
-    const wait=slot.rate_next_at-cost*intervalMs-Date.now();
-    if(wait>0)await sleep(wait);
+    const priority=await newsPriorityUntil(env);
+    if(priority>Date.now())return{ok:false,broadcast_deferred:true,retry_after:Math.min(60,Math.ceil((priority-Date.now())/1000))};
+    const slot=await reserveDelivery(env,cost,intervalMs);
     const live=await env.DB.prepare(`SELECT j.status,j.cooldown_until FROM telegram_broadcasts j
       JOIN telegram_broadcast_chunks c ON c.broadcast_id=j.id
       WHERE j.id=? AND c.chunk_no=? AND c.lease=? AND c.lease_until>?`)
       .bind(job.id,chunk.chunk_no,job.lease,Date.now()).first();
     if(!live || live.status!=='running')return{ok:false,broadcast_stopped:true};
     if(live.cooldown_until>Date.now())return{ok:false,broadcast_retry_after:Math.ceil((live.cooldown_until-Date.now())/1000)};
-    return wait>250?{recheck_membership:true}:null;
+    return slot.recheck_membership?{recheck_membership:true}:null;
   } catch {return{ok:false,broadcast_retry_after:5};}
 }
 
@@ -35,6 +31,8 @@ export async function drainParallel(env,options,h) {
   const interval=options.paceMs??50;
   const job=await env.DB.prepare("SELECT * FROM telegram_broadcasts WHERE status='running' ORDER BY created_at LIMIT 1").first();
   if(!job)return{ok:true,idle:true};
+  const priority=await newsPriorityUntil(env);
+  if(priority>Date.now())return{ok:true,deferred:true,retry_after:Math.min(60,Math.ceil((priority-Date.now())/1000))};
   if(!job.fast_mode)return{ok:true,retry_after:5,handoff:true};
   if(job.lease_until>Date.now())return{ok:true,retry_after:3};
   const globalUntil=Number(await h.readConfig(env,'econ_telegram_cooldown_until'))||0;
@@ -70,7 +68,7 @@ export async function drainParallel(env,options,h) {
       initParts(row,j);for(const p of row.parts)if(p.status==='pending')p.status='uncertain';summarize(row);
     }
     const n=messagesFor(j).length;
-    const cap=groupable(messagesFor(j))||n===1?(concurrency===3?3:concurrency>1?4:3):Math.max(1,Math.floor(4/n));
+    const cap=groupable(messagesFor(j))||n===1?3:Math.max(1,Math.floor(4/n));
     const selected=rows.filter(r=>r.status==='pending').slice(0,Math.min(cap,options.limit??6));
     for(let offset=0;offset<selected.length && !stopped;offset+=concurrency) {
       const live=await env.DB.prepare('SELECT status FROM telegram_broadcasts WHERE id=?').bind(j.id).first();
@@ -84,6 +82,7 @@ export async function drainParallel(env,options,h) {
           beforeDelivery:cost=>deliveryGate(env,j,chunk,cost,interval,h),
         });
         await persist();processed++;
+        if(outcome.deferredAfter){stopped=true;retryAfter=Math.max(retryAfter,outcome.deferredAfter);}
         if(outcome.retryAfter){stopped=true;retryAfter=Math.max(retryAfter,outcome.retryAfter);await h.cooldown(env,j,outcome.retryAfter);}
         if(outcome.pauseReason){
           stopped=true;

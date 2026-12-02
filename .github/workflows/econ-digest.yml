@@ -1,43 +1,19 @@
-# Drives the 8 AM Tehran calendar digest to completion.
-#
-# Why this exists: every Telegram message the Worker sends is one
-# subrequest, and the Cloudflare free plan allows roughly 50 of them per
-# invocation. The digest now goes to every bot member — about 8,500
-# people — so no single invocation can come close to finishing it.
-#
-# The ceiling is per invocation, not per day. So each fresh HTTP request
-# to the Worker gets a fresh budget. This job calls the drain endpoint
-# over and over — six calls at a time — until the Worker reports there is
-# nobody left.
-#
-# Running them in parallel is safe: before sending, the Worker writes the
-# recipient into its sent log with an insert that ignores duplicates. Two
-# calls that pick the same person cannot both send; the loser skips.
-#
-# This is the same shape as ff-calendar.yml: GitHub Actions is already the
-# pipe that feeds the Worker its calendar data, because Cloudflare cannot
-# do the job itself. Same reason here, different ceiling.
-#
-# The Worker's own */5 cron still drains too. That is the safety net for
-# the days GitHub delays or disables scheduled runs — slower, but nobody
-# is ever silently skipped.
+# Cloudflare's Tehran-window scheduler dispatches this job. No GitHub schedule:
+# a delayed scheduled job must never start a late or yesterday's digest.
 name: Econ Daily Digest
 
 on:
-  schedule:
-    # 04:00 UTC is 07:30 Tehran, all year: Iran has no daylight saving.
-    # Half an hour before the hour it needs to land, on purpose. GitHub
-    # delays scheduled runs when its queue is busy — one morning it ran
-    # four hours late — so the earlier slot buys back the common delay,
-    # and the Worker's own cron fires at 07:30 sharp regardless.
-    - cron: '0 4 * * *'
   workflow_dispatch:
+    inputs:
+      date:
+        description: 'Tehran business date YYYY-MM-DD (blank means today in Tehran)'
+        required: false
+        type: string
+        default: ''
 
-permissions: {}
+permissions:
+  contents: read
 
-# Two overlapping runs would each send their own chunks. That is not
-# harmful — the sent log stops anyone getting the message twice — but it
-# doubles the calls for no gain.
 concurrency:
   group: econ-digest
   cancel-in-progress: false
@@ -45,135 +21,12 @@ concurrency:
 jobs:
   drain:
     runs-on: ubuntu-latest
-    # ~8,500 people at 45 a call is around 190 calls. Six at a time, each
-    # taking about half a minute, puts the run near twenty minutes. The
-    # limit is set well above that so a growing list does not get cut off
-    # mid-send.
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
-      - name: Drain the digest queue
+      - uses: actions/checkout@v4
+      - name: Drain today's digest within Tehran delivery window
         env:
-          ADMIN_KEY: ${{ secrets.WORKER_ADMIN_KEY }}
+          WORKER_ADMIN_KEY: ${{ secrets.WORKER_ADMIN_KEY }}
           BASE: https://sobhansamadi.mehdifx21hoseini.workers.dev
-        run: |
-          set -u
-          test -n "$ADMIN_KEY" || { echo "::error::WORKER_ADMIN_KEY تنظیم نشده"; exit 1; }
-
-          # Each worker takes its own slice of the list, keyed on the
-          # remainder of the user id. Without that they all grab the same
-          # first 45 people: one sends, five find them already claimed and
-          # come back empty — which is exactly what a real run showed,
-          # ten messages a round instead of forty-five.
-          #
-          # Six in parallel is about 11 messages a second — a third of what
-          # Telegram tolerates, and far enough below it that a slow round
-          # cannot push the average over.
-          WORKERS=6
-          # Enough rounds per worker for well over twice the current list,
-          # so it can grow a long way before this needs touching. A worker
-          # stops the moment the Worker says there is nobody left, so the
-          # cap only matters when something is wrong.
-          # ۸۰ بود. ۹ نوامبر اطلاعیه‌ی دوتکه (متن + ویس) در هر دور فقط ۲۲
-          # نفر را می‌گیرد و ۸۰ دور فقط ~۱۰٫۵ هزار نفر را پوشش داد. کارگر به
-          # محضِ تمام شدنِ فهرست می‌ایستد، پس سقفِ بالاتر فقط وقتی مصرف
-          # می‌شود که واقعاً کار مانده باشد.
-          # ۲۰۰ → ۴۰۰ (۱۱ نوامبر): هر دور حالا ۳۰ پیام است نه ۴۵ (پلنِ
-          # رایگان)، و اطلاعیه‌ی دوتکه فقط ۱۵ نفر در هر دور - ۱۷٫۶ هزار نفر
-          # یعنی ~۱۹۶ دور برای هر کارگر، درست لبِ سقفِ قبلی.
-          # Fresh membership checks reduce each delivery batch to 12 recipients.
-          MAX=600
-
-          # The first call of a run passes force=1: it ignores the
-          # "today is finished" flag. That matters on any day the audience
-          # grows after the flag was set — the day the digest moved from
-          # subscribers to every member, or simply people who joined after
-          # the morning run. It cannot double-send: the sent log still
-          # decides who gets a message.
-          FORCE="force=1"
-
-          # Two things go out in the morning: the digest, always, and a
-          # bank-holiday notice on the few days there is one. Same machine,
-          # same sent log, different endpoint — so the loop below runs once
-          # per endpoint and the holiday pass costs one cheap call on the
-          # ~350 days a year that are not holidays.
-          ENDPOINT="econ-digest"
-
-          drain_one() {
-            w="$1"
-            body="body-$ENDPOINT-$w.json"
-            total=0
-            fails=0
-            for i in $(seq 1 $MAX); do
-              code=$(curl -sS --max-time 120 -o "$body" -w '%{http_code}' \
-                -H "x-admin-key: $ADMIN_KEY" \
-                "$BASE/admin/$ENDPOINT?$FORCE&shards=$WORKERS&shard=$((w - 1))") || code=000
-
-              if [ "$code" != "200" ]; then
-                # A single bad round is not fatal: the next one picks up
-                # exactly where this stopped, because nobody is marked as
-                # sent unless the message actually went out.
-                echo "[$ENDPOINT] کارگر $w دور $i: کد $code - دوباره تلاش می‌شود"
-                fails=$((fails + 1))
-                # شش شکستِ پشتِ هم یعنی ورکر الان جواب نمی‌دهد. ادامه دادن فقط
-                # خواندنِ D1 را بیهوده بالا می‌برد (هر دورِ ناموفق دوباره جدول را
-                # می‌گردد). ادامه‌ی کار با کرانِ پنج‌دقیقه‌ای و جاروی ساعتی است.
-                if [ "$fails" -ge 6 ]; then
-                  echo "$total" > "count-$w.txt"
-                  echo "::warning::کارگر $w بعد از $fails شکستِ پشتِ هم ایستاد - بقیه با کران ادامه می‌یابد."
-                  return 0
-                fi
-                sleep $((5 * fails))
-                continue
-              fi
-              fails=0
-
-              # Never print the body raw: it is JSON from an admin route and
-              # anything token-shaped in it must not reach a public log.
-              # The Worker indents its JSON ("done": true), so match on a
-              # space-stripped copy — patterns without the space silently
-              # never fired, and the loop ran until the job timed out.
-              flat=$(sed -E 's/[0-9]{6,}:[A-Za-z0-9_-]{30,}/<توکن پنهان شد>/g' "$body" | tr -d ' \n')
-              sent=$(echo "$flat" | grep -o '"sent":[0-9]*' | head -1 | cut -d: -f2)
-              sent=${sent:-0}
-              total=$((total + sent))
-              echo "[$ENDPOINT] کارگر $w دور $i: $sent پیام (جمع این کارگر: $total)"
-
-              case "$flat" in
-                # throttled:true هم یعنی «الان کاری نیست».
-                #
-                # بدونِ آن، کارگری که فهرستش تمام شده تا MAX دور ادامه
-                # می‌داد و هر دور یک اسکنِ کاملِ جدولِ کاربران بود -
-                # اندازه‌گیریِ ۶ اکتبر: حدود ۱۴٫۵ میلیون ردیف‌خوانی در
-                # روز، تقریباً تمامِ مصرفِ D1.
-                *'"done":true'*|*'"skipped":'*|*'"throttled":true'*)
-                  echo "$total" > "count-$ENDPOINT-$w.txt"
-                  echo "[$ENDPOINT] کارگر $w تمام کرد - $total پیام در $i دور."
-                  return 0
-                  ;;
-              esac
-
-              sleep 1
-            done
-            echo "$total" > "count-$ENDPOINT-$w.txt"
-            echo "::warning::[$ENDPOINT] کارگر $w بعد از $MAX دور هنوز تمام نکرده."
-          }
-
-          run_pass() {
-            ENDPOINT="$1"
-            for w in $(seq 1 $WORKERS); do
-              drain_one "$w" &
-            done
-            wait
-
-            grand=0
-            for w in $(seq 1 $WORKERS); do
-              n=$(cat "count-$ENDPOINT-$w.txt" 2>/dev/null || echo 0)
-              grand=$((grand + n))
-            done
-            echo "✅ [$ENDPOINT] مجموع این مرحله: $grand پیام"
-          }
-
-          run_pass econ-digest
-          # On an ordinary day this returns "امروز تعطیل نیست" on the first
-          # call and costs nothing.
-          run_pass econ-holiday
+          BUSINESS_DATE: ${{ inputs.date }}
+        run: python3 scripts/econ-digest.py --date "$BUSINESS_DATE"
