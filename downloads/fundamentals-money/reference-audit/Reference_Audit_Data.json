@@ -1,0 +1,1225 @@
+{
+  "review_date": "2026-12-04",
+  "input_markers": 60,
+  "output_markers": 60,
+  "input_sources": 14,
+  "output_sources": 15,
+  "reviewed_slides": 40,
+  "changed_slides": [
+    4,
+    17,
+    18,
+    23,
+    31,
+    39,
+    43,
+    44
+  ],
+  "records": [
+    {
+      "audit_id": 1,
+      "slide": 4,
+      "title": "پیش از پول، نیازها چطور تأمین می‌شد؟",
+      "claim": "تولید برای مصرف، همکاری و مبادله، راه‌های مختلف تأمین نیازها بودند.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۶؛ مثال تخصص و مبادله",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=3"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "تطبیق مفهومی با مدل تخصص و مبادله، نه اثبات روایت تاریخی همهٔ جوامع",
+      "corrected": true
+    },
+    {
+      "audit_id": 2,
+      "slide": 5,
+      "title": "تهاتر چه محدودیت‌هایی داشت؟",
+      "claim": "مبادله وقتی ممکن است که هر طرف کالایی را بخواهد که طرف دیگر عرضه می‌کند.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۴–۶؛ تطابق خواسته‌ها",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=1"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 3,
+      "slide": 6,
+      "title": "پول چیست و چه مسئله‌ای را حل می‌کند؟",
+      "claim": "پول معمولاً واحد سنجش قیمت‌ها و وسیله‌ای برای انتقال قدرت خرید به آینده نیز هست؛ حفظ ارزش واقعی آن به شرایط اقتصادی بستگی دارد.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۵–۶؛ تعریف و پذیرش پول",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=2"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 4,
+      "slide": 7,
+      "title": "پول چه نقش‌هایی دارد؟",
+      "claim": "سه نقش پول را جدا می‌کنیم؛ هر نقش، مسئلهٔ متفاوتی را حل می‌کند.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۵؛ سه نقش پول",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=2"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 5,
+      "slide": 8,
+      "title": "وسیلهٔ مبادله",
+      "claim": "پول وسیله‌ای است که در مبادلات به‌طور عمومی پذیرفته می‌شود و به‌عنوان واسطه در خرید و فروش کالاها و خدمات به کار می‌رود، به‌گونه‌ای که طرفین معامله آن را در ازای کالا یا خدمت می‌پذیرند؛ بدون آنکه نیاز باشد کالا مستقیماً با کالا مبادله شود.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۵؛ نقش‌های پول",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=2"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 6,
+      "slide": 9,
+      "title": "واحد سنجش",
+      "claim": "پول معیار مشترک و استانداردی است که ارزش نسبی کالاها و خدمات با آن بیان، اندازه‌گیری و مقایسه می‌شود؛ به‌گونه‌ای که قیمت همهٔ کالاها بر حسب آن واحد بیان می‌گردد.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۵؛ نقش‌های پول",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=2"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 7,
+      "slide": 10,
+      "title": "ذخیرهٔ ارزش",
+      "claim": "پول امکان نگهداری و انتقال قدرت خرید از زمان حال به آینده را فراهم می‌کند؛ می‌توان بخشی از آن را امروز نگه داشت و بعداً برای خرید کالا یا خدمت به کار برد.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۵؛ نقش‌های پول",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=2"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 8,
+      "slide": 12,
+      "title": "پول کالایی چیست؟",
+      "claim": "پول کالایی، کالایی است که علاوه بر پذیرفته‌شدن در مبادله، کاربرد یا ارزش غیرپولی هم دارد.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۶ و ۱۲؛ تعریف پول کالایی",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=3"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 9,
+      "slide": 17,
+      "title": "از نگهداری طلا تا صدور رسید",
+      "claim": "در برابر سپرده، رسید صادر می‌شد. دارندهٔ رسید می‌توانست طبق تعهد صادرکننده، طلای خود را مطالبه کند.",
+      "references": [
+        1,
+        3
+      ],
+      "location": "[۱] ص. ۸؛ [۳] ص. ۲۱۱؛ نگهداری طلا و تعهد بازپرداخت",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=5",
+        "3": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/1969/the-boe-note-a-short-history.pdf#page=1"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "نمونهٔ انگلستان در دورهٔ مشخص، نه پیدایش همهٔ بانک‌های جهان.",
+      "corrected": true
+    },
+    {
+      "audit_id": 10,
+      "slide": 18,
+      "title": "رسید بانکی چه معنایی داشت؟",
+      "claim": "عبارت «من به شما بدهکارم» همین رابطه را بیان می‌کند. خودِ کاغذ طلا نبود؛ ارزش آن به اعتبار تعهد و امکان بازپرداخت وابسته بود.",
+      "references": [
+        1,
+        3
+      ],
+      "location": "[۱] ص. ۶–۸؛ [۳] ص. ۲۱۱؛ IOU، اعتماد و تعهد بازپرداخت",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=4",
+        "3": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/1969/the-boe-note-a-short-history.pdf#page=1"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "رابطهٔ تعهد و اعتماد؛ کاغذ با طلای فیزیکی یکی نیست.",
+      "corrected": true
+    },
+    {
+      "audit_id": 11,
+      "slide": 19,
+      "title": "رسید چگونه وسیلهٔ پرداخت شد؟",
+      "claim": "وقتی دیگران حاضر شدند رسید معتبر را بپذیرند، دارنده می‌توانست به‌جای پس‌گرفتن و حمل طلا، رسید را در پرداخت منتقل کند. این کار جابه‌جایی ارزش را آسان‌تر می‌کرد.",
+      "references": [
+        3
+      ],
+      "location": "مقدمه؛ انتقال اسناد در پرداخت",
+      "evidence_urls": {
+        "3": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/1969/the-boe-note-a-short-history.pdf#page=1"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 12,
+      "slide": 23,
+      "title": "فعالیت اعتباری بانک یعنی چه؟",
+      "claim": "بانک به فرد یا کسب‌وکاری وام می‌دهد تا امروز بتواند خرید، تولید یا سرمایه‌گذاری کند. وام‌گیرنده متعهد می‌شود مبلغ وام را در آینده، طبق قرارداد، بازپرداخت کند.",
+      "references": [
+        2
+      ],
+      "location": "ص. ۱۶، شکل ۱؛ وام، دارایی و بدهی",
+      "evidence_urls": {
+        "2": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-creation-in-the-modern-economy.pdf#page=3"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "فقط بند اول: وام و تعهد بازپرداخت؛ توضیح وثیقه و ضمانت در بند بعدی به این مرجع نسبت داده نشده است",
+      "corrected": true
+    },
+    {
+      "audit_id": 13,
+      "slide": 24,
+      "title": "چرا هجوم بانکی خطرناک بود؟",
+      "claim": "اگر تعداد زیادی از دارندگان مطالبات هم‌زمان بازپرداخت بخواهند، ذخایر نقدی ممکن است کافی نباشد.",
+      "references": [
+        12
+      ],
+      "location": "بخش علت شکست بانک‌ها",
+      "evidence_urls": {
+        "12": "https://www.bankofengland.co.uk/explainers/why-do-we-regulate-banks"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "فقط جملهٔ اولِ متن بالایی؛ بخش فروش دارایی جداست.",
+      "corrected": false
+    },
+    {
+      "audit_id": 14,
+      "slide": 25,
+      "title": "گسترش بانک‌ها چه مشکلاتی ایجاد کرد؟",
+      "claim": "با افزایش تعداد بانک‌ها، تعهدات و پرداخت‌های آن‌ها به یکدیگر متصل شد. مشکل یک مؤسسه می‌توانست به مؤسسات دیگر سرایت کند.",
+      "references": [
+        12
+      ],
+      "location": "بخش علت شکست بانک‌ها؛ سرایت",
+      "evidence_urls": {
+        "12": "https://www.bankofengland.co.uk/explainers/why-do-we-regulate-banks"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "ارجاع، امکان سرایت مشکل یک مؤسسه به دیگری را پوشش می‌دهد.",
+      "corrected": false
+    },
+    {
+      "audit_id": 15,
+      "slide": 26,
+      "title": "چرا به بانک مرکزی نیاز پیدا شد؟",
+      "claim": "پشتیبانی نقدینگی از بانک‌های واجد شرایط، طبق قواعد",
+      "references": [
+        10
+      ],
+      "location": "بخش ابزارهای نقدینگی",
+      "evidence_urls": {
+        "10": "https://www.newyorkfed.org/markets/domestic-market-operations/monetary-policy-implementation"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "وظایف نشان‌داده‌شده، دلیلِ تأسیس یکسان همهٔ بانک‌های مرکزی نیست.",
+      "corrected": false
+    },
+    {
+      "audit_id": 16,
+      "slide": 26,
+      "title": "چرا به بانک مرکزی نیاز پیدا شد؟",
+      "claim": "فراهم‌کردن پول و زیرساخت معتبر برای تسویه",
+      "references": [
+        1
+      ],
+      "location": "ص. ۱۱؛ تسویه با ذخایر",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=8"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "وظایف نشان‌داده‌شده، دلیلِ تأسیس یکسان همهٔ بانک‌های مرکزی نیست.",
+      "corrected": false
+    },
+    {
+      "audit_id": 17,
+      "slide": 27,
+      "title": "نمونهٔ تاریخی: بانک انگلستان",
+      "claim": "بانک انگلستان در سال ۱۶۹۴ تأسیس شد. این بانک یکی از نمونه‌های مهم تحول نهادهای بانکی بود، اما در آغاز همهٔ وظایف بانک مرکزی امروزی را نداشت؛ این وظایف به‌مرور توسعه پیدا کردند.",
+      "references": [
+        4
+      ],
+      "location": "خط زمان؛ ۲۷ ژوئیهٔ ۱۶۹۴",
+      "evidence_urls": {
+        "4": "https://www.bankofengland.co.uk/about/history"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "تأسیس ۱۶۹۴ و تحول نقش‌ها؛ ادعای اولین بانک مرکزی جهان مطرح نشده است.",
+      "corrected": false
+    },
+    {
+      "audit_id": 18,
+      "slide": 30,
+      "title": "یک تصور نادرست",
+      "claim": "در واقع تلقی سطحی از بانک به عنوان واسطه وجوه این واقعیت را نادیده می‌گیرد که در اقتصاد مدرن بانک‌های تجاری خالقان پول‌های موجود در سپرده‌های بانکی هستند.",
+      "references": [
+        2
+      ],
+      "location": "ص. ۱۵؛ دو تصور نادرست",
+      "evidence_urls": {
+        "2": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-creation-in-the-modern-economy.pdf#page=2"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "فقط بند واقعیت در اقتصاد مدرن؛ نه جملهٔ پایانی اسلاید",
+      "corrected": false
+    },
+    {
+      "audit_id": 19,
+      "slide": 31,
+      "title": "خلق پول مدرن",
+      "claim": "بخش بزرگی از پول در اقتصاد مدرن به‌صورت سپرده‌های بانکی توسط بانک‌های تجاری خلق می‌شود و در حساب‌ها به شکل اعداد دیجیتال دیده می‌شود. سپرده، دارایی مشتری و تعهد بانک تجاری به سپرده‌گذار است؛ این سپرده‌ها بخش مهمی از پول گسترده را تشکیل می‌دهند.",
+      "references": [
+        1,
+        2
+      ],
+      "location": "[۱] ص. ۱۰–۱۱؛ [۲] ص. ۱۶؛ ثبت الکترونیکی و ترازنامهٔ سپرده",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=7",
+        "2": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-creation-in-the-modern-economy.pdf#page=3"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "هزینه و ریسک وام‌دهی بررسی شده؛ هزینهٔ ناچیز ثبت دیجیتال به این مقاله نسبت داده نمی‌شود.",
+      "corrected": true
+    },
+    {
+      "audit_id": 20,
+      "slide": 31,
+      "title": "خلق پول مدرن",
+      "claim": "وام‌دهی هزینه و ریسک دارد",
+      "references": [
+        2
+      ],
+      "location": "ص. ۱۸–۱۹؛ هزینه، ریسک و محدودیت وام‌دهی",
+      "evidence_urls": {
+        "2": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-creation-in-the-modern-economy.pdf#page=6"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "فقط هزینه و ریسک وام‌دهی؛ عبارت هزینهٔ ثبت دیجیتال ناچیز است، ادعای این مقاله معرفی نشده است",
+      "corrected": true
+    },
+    {
+      "audit_id": 21,
+      "slide": 32,
+      "title": "سپردهٔ بانکی چیست؟",
+      "claim": "بنابراین سپردهٔ دیجیتال صرفاً تصویر یک بسته اسکناس در صندوق نیست؛ یک رابطهٔ مالی ثبت‌شده در ترازنامه است.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۸، شکل ۲ و ص. ۱۰–۱۱",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=5"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 22,
+      "slide": 33,
+      "title": "وام چگونه پول سپرده‌ای ایجاد می‌کند؟",
+      "claim": "وقتی بانک تجاری وام جدیدی اعطا و مبلغ آن را به حساب مشتری منظور می‌کند، هم‌زمان یک دارایی و یک بدهی ثبت می‌شود. دارایی بانک، طلب از وام‌گیرنده است و بدهی آن، سپردهٔ ایجادشده برای مشتری.",
+      "references": [
+        2
+      ],
+      "location": "ص. ۱۶، شکل ۱",
+      "evidence_urls": {
+        "2": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-creation-in-the-modern-economy.pdf#page=3"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 23,
+      "slide": 33,
+      "title": "وام چگونه پول سپرده‌ای ایجاد می‌کند؟",
+      "claim": "وام‌دهی نامحدود نیست؛ سرمایه، نقدینگی، مقررات، ریسک و تقاضای معتبر بر آن اثر می‌گذارند.",
+      "references": [
+        2
+      ],
+      "location": "ص. ۱۷–۱۹؛ محدودیت‌ها",
+      "evidence_urls": {
+        "2": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-creation-in-the-modern-economy.pdf#page=6"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 24,
+      "slide": 34,
+      "title": "وام چه اثری بر ترازنامهٔ مشتری دارد؟",
+      "claim": "دریافت وام، سپردهٔ بانکیِ مشتری را افزایش می‌دهد، اما هم‌زمان بدهی او به بانک نیز بالا می‌رود. پس افزایش موجودی حساب را نباید با افزایش ثروت خالص یکی گرفت.",
+      "references": [
+        2
+      ],
+      "location": "ص. ۱۶، شکل ۱؛ ترازنامهٔ مشتری",
+      "evidence_urls": {
+        "2": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-creation-in-the-modern-economy.pdf#page=3"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "نتیجهٔ حسابداری از افزایش هم‌زمان دو سوی ترازنامه؛ نقل‌قول لفظ‌به‌لفظ نیست.",
+      "corrected": false
+    },
+    {
+      "audit_id": 25,
+      "slide": 35,
+      "title": "چه کسانی پول ایجاد می‌کنند؟",
+      "claim": "موجودی حساب بانک‌ها نزد بانک مرکزی؛ برای تسویه و عملیات پولی.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۱۱–۱۲؛ ذخایر و سپرده",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=8"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 26,
+      "slide": 35,
+      "title": "چه کسانی پول ایجاد می‌کنند؟",
+      "claim": "تعهد بانک تجاری به مشتری؛ وام‌دهی یکی از مسیرهای مهم ایجاد آن است.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۱۱–۱۲؛ ذخایر و سپرده",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=8"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 27,
+      "slide": 36,
+      "title": "پول پایه و پول گسترده چه فرقی دارند؟",
+      "claim": "اسکناس و مسکوک در گردش + موجودی ذخایر بانک‌ها نزد بانک مرکزی.",
+      "references": [
+        9
+      ],
+      "location": "پانویس ۵؛ تعریف پول پایه",
+      "evidence_urls": {
+        "9": "https://www.federalreserve.gov/releases/h6/current/default.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "تعریف‌ها به چارچوب آماری بستگی دارند؛ H.6 نمونهٔ آمریکا است.",
+      "corrected": false
+    },
+    {
+      "audit_id": 28,
+      "slide": 36,
+      "title": "پول پایه و پول گسترده چه فرقی دارند؟",
+      "claim": "پول نقد مردم، سپرده‌ها و برخی دارایی‌های پولی نقدشونده؛ ترکیب دقیق آن به تعریف آماری هر کشور بستگی دارد.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۱۱–۱۲؛ پول گسترده",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=9"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "تعریف‌ها به چارچوب آماری بستگی دارند؛ H.6 نمونهٔ آمریکا است.",
+      "corrected": false
+    },
+    {
+      "audit_id": 29,
+      "slide": 36,
+      "title": "پول پایه و پول گسترده چه فرقی دارند؟",
+      "claim": "سپردهٔ مردم با ذخایر بانک‌ها یکی نیست؛ رشد پول پایه الزاماً به رشد ثابت و چندبرابری سپرده‌ها منجر نمی‌شود.",
+      "references": [
+        2
+      ],
+      "location": "ص. ۱۵؛ رد ضریب مکانیکی",
+      "evidence_urls": {
+        "2": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-creation-in-the-modern-economy.pdf#page=2"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "تعریف‌ها به چارچوب آماری بستگی دارند؛ H.6 نمونهٔ آمریکا است.",
+      "corrected": false
+    },
+    {
+      "audit_id": 30,
+      "slide": 37,
+      "title": "ذخایر بانکی چه نقشی دارند؟",
+      "claim": "مثلاً انتقال سپرده از بانک «الف» به بانک «ب» می‌تواند به انتقال ذخایر میان آن دو بینجامد؛ پول مشتری و پول تسویهٔ بین‌بانکی دو لایهٔ متفاوت‌اند.",
+      "references": [
+        1
+      ],
+      "location": "ص. ۱۱؛ ذخایر و تسویه",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=8"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 31,
+      "slide": 39,
+      "title": "بانک مرکزی چیست؟",
+      "claim": "بانک مرکزی نهاد اصلی اجرای سیاست پولی و ادارهٔ پول پایه است.",
+      "references": [
+        1,
+        6
+      ],
+      "location": "[۱] ص. ۷ و ۱۲؛ [۶] تعریف سیاست پولی",
+      "evidence_urls": {
+        "1": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/2014/money-in-the-modern-economy-an-introduction.pdf#page=4",
+        "6": "https://www.federalreserve.gov/aboutthefed/fedexplained/monetary-policy.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "فقط جملهٔ اول؛ پول پایه در منبع ۱ و سیاست پولی در منبع ۶",
+      "corrected": true
+    },
+    {
+      "audit_id": 32,
+      "slide": 39,
+      "title": "بانک مرکزی چیست؟",
+      "claim": "این نهاد در زیرساخت پرداخت و تسویه و، طبق ساختار قانونی هر کشور، در ثبات مالی و نظارت بانکی نیز نقش دارد.",
+      "references": [
+        15
+      ],
+      "location": "بند پنج وظیفهٔ اصلی فدرال رزرو",
+      "evidence_urls": {
+        "15": "https://www.federalreserve.gov/aboutthefed/fedexplained/who-we-are.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "فقط جملهٔ دوم دربارهٔ وظایف نهادی؛ نمونهٔ آمریکا، نه ساختار قانونی یکسان در همهٔ کشورها",
+      "corrected": true
+    },
+    {
+      "audit_id": 33,
+      "slide": 40,
+      "title": "سیاست‌گذاری پولی چیست؟",
+      "claim": "بانک مرکزی با استفاده از این سیاست‌ها تلاش می‌کند ثبات قیمت‌ها را حفظ کند، تورم را کنترل کند و شرایط مناسبی برای رشد اقتصادی و اشتغال فراهم آورد",
+      "references": [
+        6
+      ],
+      "location": "بخش تعریف و اهداف؛ نمونهٔ آمریکا",
+      "evidence_urls": {
+        "6": "https://www.federalreserve.gov/aboutthefed/fedexplained/monetary-policy.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "منبع ۶ چارچوب آمریکا را توضیح می‌دهد؛ هدف قانونی همهٔ کشورها را یکسان اعلام نمی‌کند.",
+      "corrected": false
+    },
+    {
+      "audit_id": 34,
+      "slide": 41,
+      "title": "چرا سیاست پولی اهمیت دارد؟",
+      "claim": "تصمیمات بانک مرکزی بر میزان نقدینگی، هزینه وام‌گیری، مخارج مصرف‌کنندگان و سرمایه‌گذاری کسب‌وکارها تأثیر می‌گذارد",
+      "references": [
+        5
+      ],
+      "location": "بخش‌های انتقال نرخ و انتظارات",
+      "evidence_urls": {
+        "5": "https://www.ecb.europa.eu/mopo/intro/transmission/html/index.en.html"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "ارجاع دربارهٔ سازوکار نرخ و شرایط اعتباری است؛ رابطهٔ عددی ثابتی برای حجم پول ارائه نمی‌کند.",
+      "corrected": false
+    },
+    {
+      "audit_id": 35,
+      "slide": 42,
+      "title": "اهداف سیاست‌گذاری پولی",
+      "claim": "ثبات قیمت‌ها: کنترل تورم و حفظ قدرت خرید پول ملی",
+      "references": [
+        6
+      ],
+      "location": "بخش اهداف؛ نمونهٔ آمریکا",
+      "evidence_urls": {
+        "6": "https://www.federalreserve.gov/aboutthefed/fedexplained/monetary-policy.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "ثبات مالی یک کارکرد نهادی است؛ با هدف عملیاتی یکسان همهٔ بانک‌های مرکزی یکی گرفته نشده است.",
+      "corrected": false
+    },
+    {
+      "audit_id": 36,
+      "slide": 42,
+      "title": "اهداف سیاست‌گذاری پولی",
+      "claim": "حداکثر اشتغال: فراهم کردن شرایط مناسب برای اشتغال و کاهش بیکاری",
+      "references": [
+        6
+      ],
+      "location": "بخش اهداف؛ نمونهٔ آمریکا",
+      "evidence_urls": {
+        "6": "https://www.federalreserve.gov/aboutthefed/fedexplained/monetary-policy.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "ثبات مالی یک کارکرد نهادی است؛ با هدف عملیاتی یکسان همهٔ بانک‌های مرکزی یکی گرفته نشده است.",
+      "corrected": false
+    },
+    {
+      "audit_id": 37,
+      "slide": 42,
+      "title": "اهداف سیاست‌گذاری پولی",
+      "claim": "ثبات مالی: حفظ سلامت و پایداری سیستم بانکی و مالی",
+      "references": [
+        13
+      ],
+      "location": "بخش تعریف ثبات مالی",
+      "evidence_urls": {
+        "13": "https://www.federalreserve.gov/aboutthefed/fedexplained/financial-stability.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "ثبات مالی یک کارکرد نهادی است؛ با هدف عملیاتی یکسان همهٔ بانک‌های مرکزی یکی گرفته نشده است.",
+      "corrected": false
+    },
+    {
+      "audit_id": 38,
+      "slide": 43,
+      "title": "ثبات قیمت‌ها و هدف تورمی",
+      "claim": "ثبات قیمت‌ها به معنای ثابت ماندن قیمت کالاها و خدمات نیست بلکه به معنای حفظ تورم پایین، باثبات و قابل پیش‌بینی است",
+      "references": [
+        8
+      ],
+      "location": "بخش هدف کمی",
+      "evidence_urls": {
+        "8": "https://www.ecb.europa.eu/mopo/strategy/pricestab/html/index.en.html"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "منبع آمریکا هدف بلندمدت و منبع ECB هدف میان‌مدت را می‌گوید؛ ارجاع تازه روی بند برنامه‌ریزی در تورم باثبات است.",
+      "corrected": true
+    },
+    {
+      "audit_id": 39,
+      "slide": 43,
+      "title": "ثبات قیمت‌ها و هدف تورمی",
+      "claim": "تورم پایین و باثبات به خانوارها و کسب‌وکارها کمک می‌کند تا برای مصرف، پس‌انداز و سرمایه‌گذاری تصمیمات قابل پیش‌بینی‌تری بگیرند",
+      "references": [
+        7
+      ],
+      "location": "بند دوم؛ تورم باثبات و تصمیم‌های اقتصادی",
+      "evidence_urls": {
+        "7": "https://www.federalreserve.gov/faqs/economy_14400.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "فقط بند سوم دربارهٔ تصمیم‌های اقتصادی در تورم باثبات؛ این دو منبع به‌عنوان بررسی فراگیری هدف ۲ درصدی معرفی نمی‌شوند",
+      "corrected": true
+    },
+    {
+      "audit_id": 40,
+      "slide": 44,
+      "title": "بانک مرکزی چگونه تصمیم‌گیری می‌کند؟",
+      "claim": "بانک مرکزی برای تعیین مسیر سیاست پولی، مجموعه‌ای از شاخص‌های اقتصادی و انتظارات بازار را بررسی می‌کند",
+      "references": [
+        6
+      ],
+      "location": "بخش اطلاعات مورد استفادهٔ FOMC",
+      "evidence_urls": {
+        "6": "https://www.federalreserve.gov/aboutthefed/fedexplained/monetary-policy.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "سخنرانی ۱۹۹۹ چارچوب شاخص‌هاست؛ ارجاع کارت مسکن حذف شد.",
+      "corrected": true
+    },
+    {
+      "audit_id": 41,
+      "slide": 44,
+      "title": "بانک مرکزی چگونه تصمیم‌گیری می‌کند؟",
+      "claim": "تورم: بررسی روند افزایش قیمت کالاها و خدمات",
+      "references": [
+        14
+      ],
+      "location": "بندهای ۲۸–۲۹؛ شاخص‌های حقیقی و مالی",
+      "evidence_urls": {
+        "14": "https://www.federalreserve.gov/boarddocs/speeches/1999/19990115.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "سخنرانی ۱۹۹۹ چارچوب شاخص‌هاست؛ ارجاع کارت مسکن حذف شد.",
+      "corrected": true
+    },
+    {
+      "audit_id": 42,
+      "slide": 44,
+      "title": "بانک مرکزی چگونه تصمیم‌گیری می‌کند؟",
+      "claim": "بازار کار: بررسی نرخ بیکاری، اشتغال و رشد دستمزدها",
+      "references": [
+        14
+      ],
+      "location": "بندهای ۲۸–۲۹؛ شاخص‌های حقیقی و مالی",
+      "evidence_urls": {
+        "14": "https://www.federalreserve.gov/boarddocs/speeches/1999/19990115.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "سخنرانی ۱۹۹۹ چارچوب شاخص‌هاست؛ ارجاع کارت مسکن حذف شد.",
+      "corrected": true
+    },
+    {
+      "audit_id": 43,
+      "slide": 44,
+      "title": "بانک مرکزی چگونه تصمیم‌گیری می‌کند؟",
+      "claim": "رشد اقتصادی: بررسی تولید ناخالص داخلی و میزان فعالیت اقتصادی",
+      "references": [
+        14
+      ],
+      "location": "بندهای ۲۸–۲۹؛ شاخص‌های حقیقی و مالی",
+      "evidence_urls": {
+        "14": "https://www.federalreserve.gov/boarddocs/speeches/1999/19990115.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "سخنرانی ۱۹۹۹ چارچوب شاخص‌هاست؛ ارجاع کارت مسکن حذف شد.",
+      "corrected": true
+    },
+    {
+      "audit_id": 44,
+      "slide": 44,
+      "title": "بانک مرکزی چگونه تصمیم‌گیری می‌کند؟",
+      "claim": "شرایط مالی: بررسی نرخ بهره، اعتباردهی و وضعیت بازارهای مالی",
+      "references": [
+        14
+      ],
+      "location": "بندهای ۲۸–۲۹؛ شاخص‌های حقیقی و مالی",
+      "evidence_urls": {
+        "14": "https://www.federalreserve.gov/boarddocs/speeches/1999/19990115.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "سخنرانی ۱۹۹۹ چارچوب شاخص‌هاست؛ ارجاع کارت مسکن حذف شد.",
+      "corrected": true
+    },
+    {
+      "audit_id": 45,
+      "slide": 45,
+      "title": "ابزارهای سیاست پولی",
+      "claim": "تغییر نرخ‌های بهره سیاستی برای اثرگذاری بر هزینه وام‌گیری، پس‌انداز و تقاضای اقتصادی",
+      "references": [
+        5
+      ],
+      "location": "بخش انتقال نرخ‌های بهره",
+      "evidence_urls": {
+        "5": "https://www.ecb.europa.eu/mopo/intro/transmission/html/index.en.html"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 46,
+      "slide": 45,
+      "title": "ابزارهای سیاست پولی",
+      "claim": "خرید و فروش اوراق بهادار برای مدیریت ذخایر بانکی و شرایط نقدینگی",
+      "references": [
+        11
+      ],
+      "location": "بندهای آغازین",
+      "evidence_urls": {
+        "11": "https://www.federalreserve.gov/monetarypolicy/openmarket.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 47,
+      "slide": 45,
+      "title": "ابزارهای سیاست پولی",
+      "claim": "تأمین نقدینگی برای بانک‌ها از طریق تسهیلات و سازوکارهای اعتباری",
+      "references": [
+        10
+      ],
+      "location": "بخش ابزارهای نقدینگی",
+      "evidence_urls": {
+        "10": "https://www.newyorkfed.org/markets/domestic-market-operations/monetary-policy-implementation"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 48,
+      "slide": 45,
+      "title": "ابزارهای سیاست پولی",
+      "claim": "تغییر حجم دارایی‌ها و بدهی‌های بانک مرکزی از طریق برنامه‌هایی مانند تسهیل کمی و انقباض کمی",
+      "references": [
+        10
+      ],
+      "location": "بخش خرید دارایی‌ها",
+      "evidence_urls": {
+        "10": "https://www.newyorkfed.org/markets/domestic-market-operations/monetary-policy-implementation"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 49,
+      "slide": 46,
+      "title": "عملیات بازار باز (OMO)",
+      "claim": "در این عملیات بانک مرکزی با خرید یا فروش اوراق بهادار دولتی بر میزان ذخایر بانک‌ها و شرایط نقدینگی بازار تأثیر می‌گذارد",
+      "references": [
+        11
+      ],
+      "location": "بندهای تعریف و هدف عملیات",
+      "evidence_urls": {
+        "11": "https://www.federalreserve.gov/monetarypolicy/openmarket.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "تعریف و سازوکار OMO؛ این منبع تغییر چارچوب اجرای فدرال رزرو پس از بحران مالی را نیز شرح می‌دهد.",
+      "corrected": false
+    },
+    {
+      "audit_id": 50,
+      "slide": 47,
+      "title": "نرخ بهره و نقش آن در سیاست پولی",
+      "claim": "هزینه وام‌گیری افزایش پیدا می‌کند و تمایل به دریافت اعتبار و مصرف کاهش می‌یابد",
+      "references": [
+        5
+      ],
+      "location": "بخش پس‌انداز و سرمایه‌گذاری",
+      "evidence_urls": {
+        "5": "https://www.ecb.europa.eu/mopo/intro/transmission/html/index.en.html"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "سازوکار مشروط اقتصادی؛ پیش‌بینی قطعی هر واکنش بازار نیست.",
+      "corrected": false
+    },
+    {
+      "audit_id": 51,
+      "slide": 47,
+      "title": "نرخ بهره و نقش آن در سیاست پولی",
+      "claim": "هزینه وام‌گیری کاهش پیدا می‌کند و شرایط برای افزایش مصرف، سرمایه‌گذاری و دریافت اعتبار فراهم‌تر می‌شود",
+      "references": [
+        5
+      ],
+      "location": "بخش پس‌انداز و سرمایه‌گذاری",
+      "evidence_urls": {
+        "5": "https://www.ecb.europa.eu/mopo/intro/transmission/html/index.en.html"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "سازوکار مشروط اقتصادی؛ پیش‌بینی قطعی هر واکنش بازار نیست.",
+      "corrected": false
+    },
+    {
+      "audit_id": 52,
+      "slide": 48,
+      "title": "انواع سیاست‌های پولی",
+      "claim": "با هدف تحریک فعالیت‌های اقتصادی، افزایش تقاضا و حمایت از رشد اقتصادی",
+      "references": [
+        6
+      ],
+      "location": "بخش تسهیل و انقباض",
+      "evidence_urls": {
+        "6": "https://www.federalreserve.gov/aboutthefed/fedexplained/monetary-policy.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 53,
+      "slide": 48,
+      "title": "انواع سیاست‌های پولی",
+      "claim": "با هدف مهار تورم، کاهش فشارهای تقاضا و کنترل رشد اعتبار و نقدینگی",
+      "references": [
+        6
+      ],
+      "location": "بخش تسهیل و انقباض",
+      "evidence_urls": {
+        "6": "https://www.federalreserve.gov/aboutthefed/fedexplained/monetary-policy.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "",
+      "corrected": false
+    },
+    {
+      "audit_id": 54,
+      "slide": 49,
+      "title": "سیاست پولی انبساطی",
+      "claim": "در این سیاست بانک مرکزی معمولاً با کاهش نرخ بهره و استفاده از ابزارهای تزریق نقدینگی، شرایط مالی را تسهیل می‌کند",
+      "references": [
+        6
+      ],
+      "location": "بخش تسهیل و انقباض",
+      "evidence_urls": {
+        "6": "https://www.federalreserve.gov/aboutthefed/fedexplained/monetary-policy.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "ارجاع به مقدمه است؛ هر پیامد احتمالیِ فهرست، نقل مستقیم این صفحه معرفی نشده است.",
+      "corrected": false
+    },
+    {
+      "audit_id": 55,
+      "slide": 50,
+      "title": "سیاست پولی انقباضی",
+      "claim": "در این سیاست بانک مرکزی معمولاً با افزایش نرخ بهره و محدود کردن شرایط اعتباری، رشد تقاضا و فعالیت‌های اقتصادی را کاهش می‌دهد",
+      "references": [
+        6
+      ],
+      "location": "بخش تسهیل و انقباض",
+      "evidence_urls": {
+        "6": "https://www.federalreserve.gov/aboutthefed/fedexplained/monetary-policy.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "ارجاع به مقدمه است؛ هر پیامد احتمالیِ فهرست، نقل مستقیم این صفحه معرفی نشده است.",
+      "corrected": false
+    },
+    {
+      "audit_id": 56,
+      "slide": 51,
+      "title": "تأثیر سیاست پولی بر ارزش ارز",
+      "claim": "سیاست‌های پولی از طریق تغییر نرخ بهره و انتظارات اقتصادی بر عرضه و تقاضای ارز تأثیر می‌گذارند",
+      "references": [
+        5
+      ],
+      "location": "بخش‌های انتظارات و قیمت دارایی‌ها",
+      "evidence_urls": {
+        "5": "https://www.ecb.europa.eu/mopo/intro/transmission/html/index.en.html"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "فقط سازوکار نرخ بهره و انتظارات؛ تضمین تقویت یا تضعیف ارز نیست.",
+      "corrected": false
+    },
+    {
+      "audit_id": 57,
+      "slide": 52,
+      "title": "هاوکیش و داویش چیست؟",
+      "claim": "در بازارهای مالی از دو اصطلاح هاوکیش و داویش برای توصیف رویکرد بانک مرکزی نسبت به سیاست پولی استفاده می‌شود",
+      "references": [
+        14
+      ],
+      "location": "بند برچسب‌های hawks و doves",
+      "evidence_urls": {
+        "14": "https://www.federalreserve.gov/boarddocs/speeches/1999/19990115.htm"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "اشاره به کاربرد این برچسب‌ها؛ سخنرانی بر ساده‌سازی بیش از حد آن‌ها نیز تأکید دارد",
+      "corrected": false
+    },
+    {
+      "audit_id": 58,
+      "slide": 53,
+      "title": "ویژگی‌های سیاست هاوکیش و داویش",
+      "claim": "کاهش فشار تقاضا و مهار تورم",
+      "references": [
+        5
+      ],
+      "location": "بخش تقاضا، اعتبار و قیمت‌ها",
+      "evidence_urls": {
+        "5": "https://www.ecb.europa.eu/mopo/intro/transmission/html/index.en.html"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "رابطهٔ شرایط اعتباری و تقاضا با تورم؛ نه تضمین واکنش ارز",
+      "corrected": false
+    },
+    {
+      "audit_id": 59,
+      "slide": 53,
+      "title": "ویژگی‌های سیاست هاوکیش و داویش",
+      "claim": "افزایش تقاضا و فعالیت اقتصادی",
+      "references": [
+        5
+      ],
+      "location": "بخش تقاضا، اعتبار و قیمت‌ها",
+      "evidence_urls": {
+        "5": "https://www.ecb.europa.eu/mopo/intro/transmission/html/index.en.html"
+      },
+      "result": "تطبیق روشن با بخش مشخص",
+      "limit": "رابطهٔ شرایط اعتباری با تقاضا",
+      "corrected": false
+    },
+    {
+      "audit_id": 60,
+      "slide": 54,
+      "title": "جمع‌بندی ارتباط سیاست پولی با بازار فارکس",
+      "claim": "درک سیاست پولی به معامله‌گران کمک می‌کند تا تصمیمات بانک‌های مرکزی و تأثیر احتمالی آن‌ها بر ارزش ارزها را بهتر تحلیل کنند",
+      "references": [
+        5
+      ],
+      "location": "بخش‌های نرخ بهره و انتظارات",
+      "evidence_urls": {
+        "5": "https://www.ecb.europa.eu/mopo/intro/transmission/html/index.en.html"
+      },
+      "result": "تطبیق معنایی",
+      "limit": "فقط مقدمه دربارهٔ ارتباط سیاست پولی و ارز؛ نه حکم قطعی دربارهٔ واکنش بازار",
+      "corrected": false
+    }
+  ],
+  "unchanged_teaching_text": true,
+  "slides": 58,
+  "sources": {
+    "1": {
+      "n": 1,
+      "title": "Money in the modern economy: an introduction",
+      "author": "McLeay, M.; Radia, A.; Thomas, R. — Bank of England",
+      "date": "2014 · Quarterly Bulletin, Q1, pp. 4–13",
+      "url": "https://www.bankofengland.co.uk/quarterly-bulletin/2014/q1/money-in-the-modern-economy-an-introduction",
+      "short": "بانک انگلستان، ۲۰۱۴",
+      "locator": "چاپ مقاله: ص. ۵–۶ (نقش‌ها و پول کالایی)، ۸ (ترازنامه)، ۱۰–۱۲ (سپرده، ذخایر و تعاریف)",
+      "accessed": "2026-12-04",
+      "slides": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        12,
+        17,
+        18,
+        26,
+        31,
+        32,
+        35,
+        36,
+        37,
+        39
+      ]
+    },
+    "2": {
+      "n": 2,
+      "title": "Money creation in the modern economy",
+      "author": "McLeay, M.; Radia, A.; Thomas, R. — Bank of England",
+      "date": "2014 · Quarterly Bulletin, Q1, pp. 14–27",
+      "url": "https://www.bankofengland.co.uk/quarterly-bulletin/2014/q1/money-creation-in-the-modern-economy",
+      "short": "بانک انگلستان، ۲۰۱۴",
+      "locator": "چاپ مقاله: ص. ۱۵ (تصور نادرست)، ص. ۱۶، شکل ۱ (ترازنامه)، ص. ۱۷–۱۹ (محدودیت‌های وام‌دهی)",
+      "accessed": "2026-12-04",
+      "slides": [
+        23,
+        30,
+        31,
+        33,
+        34,
+        36
+      ]
+    },
+    "3": {
+      "n": 3,
+      "title": "The Bank of England note — a short history",
+      "author": "Bank of England",
+      "date": "1 June 1969 · Quarterly Bulletin, Q2, pp. 211–222",
+      "url": "https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/1969/the-boe-note-a-short-history.pdf",
+      "short": "بانک انگلستان، ۱۹۶۹",
+      "locator": "ص. چاپی ۲۱۱؛ طلافروش‌بانکداران، تعهد پرداخت و تبدیل اسکناس به طلا یا نقره",
+      "accessed": "2026-12-04",
+      "slides": [
+        17,
+        18,
+        19
+      ]
+    },
+    "4": {
+      "n": 4,
+      "title": "History of the Bank of England",
+      "author": "Bank of England",
+      "date": "Official institutional history",
+      "url": "https://www.bankofengland.co.uk/about/history",
+      "short": "بانک انگلستان، تاریخ رسمی",
+      "locator": "بخش 27 July 1694: تأسیس بانک؛ مسیر گسترش نقش‌های بانک در ادامهٔ خط زمان",
+      "accessed": "2026-12-04",
+      "slides": [
+        27
+      ]
+    },
+    "5": {
+      "n": 5,
+      "title": "Transmission mechanism of monetary policy",
+      "author": "European Central Bank",
+      "date": "Official monetary policy explainer",
+      "url": "https://www.ecb.europa.eu/mopo/intro/transmission/html/index.en.html",
+      "short": "بانک مرکزی اروپا، سازوکار انتقال",
+      "locator": "بخش‌های نرخ بهره، انتظارات، قیمت دارایی‌ها، تصمیم پس‌انداز و سرمایه‌گذاری، عرضهٔ اعتبار و تقاضا",
+      "accessed": "2026-12-04",
+      "slides": [
+        41,
+        45,
+        47,
+        51,
+        53,
+        54
+      ]
+    },
+    "6": {
+      "n": 6,
+      "title": "The Fed Explained — Monetary Policy",
+      "author": "Board of Governors of the Federal Reserve System",
+      "date": "Official institutional explainer",
+      "url": "https://www.federalreserve.gov/aboutthefed/fedexplained/monetary-policy.htm",
+      "short": "فدرال رزرو، سیاست پولی",
+      "locator": "بخش‌های What Is Monetary Policy?؛ Setting the Stance؛ Who Sets the Rate?؛ Implementation",
+      "accessed": "2026-12-04",
+      "slides": [
+        39,
+        40,
+        42,
+        44,
+        48,
+        49,
+        50
+      ]
+    },
+    "7": {
+      "n": 7,
+      "title": "Why does the Federal Reserve aim for inflation of 2 percent?",
+      "author": "Board of Governors of the Federal Reserve System",
+      "date": "Updated 22 August 2025",
+      "url": "https://www.federalreserve.gov/faqs/economy_14400.htm",
+      "short": "فدرال رزرو، هدف تورمی",
+      "locator": "هدف بلندمدت ۲ درصدی بر اساس شاخص PCE؛ نمونهٔ آمریکا، نه حکم یکسان برای همهٔ کشورها",
+      "accessed": "2026-12-04",
+      "slides": [
+        43
+      ]
+    },
+    "8": {
+      "n": 8,
+      "title": "Two per cent inflation target",
+      "author": "European Central Bank",
+      "date": "Official monetary policy strategy",
+      "url": "https://www.ecb.europa.eu/mopo/strategy/pricestab/html/index.en.html",
+      "short": "بانک مرکزی اروپا، هدف تورمی",
+      "locator": "بخش Quantitative target: هدف میان‌مدت ۲ درصدی HICP و تورم پایین، باثبات و قابل پیش‌بینی",
+      "accessed": "2026-12-04",
+      "slides": [
+        43
+      ]
+    },
+    "9": {
+      "n": 9,
+      "title": "Money Stock Measures — H.6",
+      "author": "Board of Governors of the Federal Reserve System",
+      "date": "Official statistical definitions",
+      "url": "https://www.federalreserve.gov/releases/h6/current/default.htm",
+      "short": "فدرال رزرو، تعاریف H.6",
+      "locator": "پانویس‌های ۱–۵: اجزای M1 و M2، پول در گردش، ذخایر و پول پایه؛ نمونهٔ تعریف آماری آمریکا",
+      "accessed": "2026-12-04",
+      "slides": [
+        36
+      ]
+    },
+    "10": {
+      "n": 10,
+      "title": "Monetary Policy Implementation",
+      "author": "Federal Reserve Bank of New York",
+      "date": "Official operating framework",
+      "url": "https://www.newyorkfed.org/markets/domestic-market-operations/monetary-policy-implementation",
+      "short": "فدرال رزرو نیویورک، اجرای سیاست",
+      "locator": "بخش‌های Targeting the Federal Funds Rate؛ Additional Liquidity Tools؛ Asset Purchases",
+      "accessed": "2026-12-04",
+      "slides": [
+        26,
+        45
+      ]
+    },
+    "11": {
+      "n": 11,
+      "title": "Open Market Operations",
+      "author": "Board of Governors of the Federal Reserve System",
+      "date": "Official policy tools explainer",
+      "url": "https://www.federalreserve.gov/monetarypolicy/openmarket.htm",
+      "short": "فدرال رزرو، عملیات بازار باز",
+      "locator": "سه بند آغازین: خرید و فروش اوراق، ذخایر بانکی و نرخ‌های بهرهٔ کوتاه‌مدت",
+      "accessed": "2026-12-04",
+      "slides": [
+        45,
+        46
+      ]
+    },
+    "12": {
+      "n": 12,
+      "title": "Why do we regulate banks?",
+      "author": "Bank of England",
+      "date": "Updated 3 December 2025",
+      "url": "https://www.bankofengland.co.uk/explainers/why-do-we-regulate-banks",
+      "short": "بانک انگلستان، نظارت بانکی",
+      "locator": "بخش‌های But why do banks fail? و How does regulation help?: هجوم بانکی، نقدینگی و سرایت",
+      "accessed": "2026-12-04",
+      "slides": [
+        24,
+        25
+      ]
+    },
+    "13": {
+      "n": 13,
+      "title": "The Fed Explained — Financial Stability",
+      "author": "Board of Governors of the Federal Reserve System",
+      "date": "Official institutional explainer",
+      "url": "https://www.federalreserve.gov/aboutthefed/fedexplained/financial-stability.htm",
+      "short": "فدرال رزرو، ثبات مالی",
+      "locator": "بخش‌های What Is Financial Stability? و Monitoring Risk across the Financial System",
+      "accessed": "2026-12-04",
+      "slides": [
+        42
+      ]
+    },
+    "14": {
+      "n": 14,
+      "title": "The Making of Monetary Policy",
+      "author": "Roger W. Ferguson, Jr. — Federal Reserve Governor",
+      "date": "15 January 1999 · Speech",
+      "url": "https://www.federalreserve.gov/boarddocs/speeches/1999/19990115.htm",
+      "short": "فرگوسن، فدرال رزرو، ۱۹۹۹",
+      "locator": "بندهای شاخص‌های حقیقی و مالی؛ بند مربوط به برچسب‌های hawks و doves و محدودیت آن‌ها",
+      "accessed": "2026-12-04",
+      "slides": [
+        44,
+        52
+      ]
+    },
+    "15": {
+      "n": 15,
+      "title": "The Fed Explained — Who We Are",
+      "author": "Board of Governors of the Federal Reserve System",
+      "date": "Official institutional overview",
+      "url": "https://www.federalreserve.gov/aboutthefed/fedexplained/who-we-are.htm",
+      "short": "فدرال رزرو، وظایف نهاد",
+      "locator": "بند پنج وظیفهٔ اصلی: سیاست پولی، ثبات مالی، نظارت و پرداخت و تسویه؛ نمونهٔ آمریکا",
+      "accessed": "2026-12-04",
+      "slides": [
+        39
+      ]
+    }
+  }
+}
