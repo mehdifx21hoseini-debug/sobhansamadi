@@ -52,6 +52,12 @@ export function createArchiveStore(env){
  return {
  saveMessage:safe(input=>write(input,1)),
  deleteMessage:safe((groupId,messageId,order)=>write({groupId,messageId,order},0)),
+ hasMessage:safe(async(groupId,messageId)=>{await init();return !!await db.prepare('SELECT message_id FROM student_archive_messages WHERE group_id=? AND message_id=?').bind(id(groupId),id(messageId)).first();}),
+ readAll:safe(async groupId=>{await init();const g=id(groupId),rows=[];let m=-1,r=-1;
+  while(true){const found=(await db.prepare('SELECT * FROM student_archive_items WHERE group_id=? AND (message_id>? OR (message_id=? AND row_no>?)) ORDER BY message_id,row_no LIMIT 200').bind(g,m,m,r).all()).results;
+   rows.push(...await Promise.all(found.map(row=>decode(g,row))));if(found.length<200)break;const last=found.at(-1);m=Number(last.message_id);r=last.row_no;}
+  return {rows,related:rows,nextCursor:'',...await counts(g)};
+ }),
  status:safe(async groupId=>{await init();return counts(id(groupId));}),
  clear:safe(async groupId=>{await init();const g=id(groupId);await db.batch([db.prepare('DELETE FROM student_archive_items WHERE group_id=?').bind(g),db.prepare('DELETE FROM student_archive_messages WHERE group_id=?').bind(g)]);return {changed:true,rows:0,count:0};}),
  readPage:safe(async(groupId,cursor='',pageSize=200)=>{await init();const g=id(groupId);let m=-1,r=-1;

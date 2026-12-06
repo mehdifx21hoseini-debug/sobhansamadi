@@ -1,6 +1,5 @@
 import {archiveGroupMiddleware} from './studentImport/archiveGroup.js';
-import {groupImportMiddleware} from './studentImport/group.js';
-import {studentImportMiddleware} from './studentImport/admin.js';
+import {archivePrivateMiddleware} from './studentImport/archivePrivate.js';
 import { broadcastCommand, broadcastStatus, broadcastCancel, broadcastInput, broadcastCallback } from './broadcast/admin.js';
 import { deliversContent, requireChannelMembership } from "./channelMembership.js";
 import { Bot } from "grammy";
@@ -218,7 +217,7 @@ export function createBot(token, env, botInfo, build = "?") {
   });
 
   bot.use(archiveGroupMiddleware());
-  bot.use(groupImportMiddleware());
+  bot.use(archivePrivateMiddleware());
 
   // پست‌های کانال پیش از دروازه‌ی عضویت می‌آیند: آن‌ها کاربر ندارند و
   // چک عضویت رویشان بی‌معنی است. اینجا هم هیچ پاسخی به کانال فرستاده
@@ -259,7 +258,7 @@ export function createBot(token, env, botInfo, build = "?") {
 
 
   // Consume temporary student input before broadcast drafts, persistent forms or AI.
-  bot.use(studentImportMiddleware());
+  // Student intake is group-only; private archive controls run before other flows.
 
   bot.command("broadcast", broadcastCommand);
   bot.command("broadcast_status", broadcastStatus);
