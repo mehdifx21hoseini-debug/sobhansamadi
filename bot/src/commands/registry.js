@@ -14,6 +14,7 @@ export const PUBLIC_COMMANDS = [
 
 export const ADMIN_COMMANDS = [
   ...PUBLIC_COMMANDS,
+  { command: "import_student", description: "آماده‌سازی اطلاعات دانشجو برای MetaFactory" },
   { command: "broadcast", description: "📣 ارسال متن یا پست برای کاربران ربات" },
   { command: "broadcast_status", description: "📊 گزارش و توقف ارسال همگانی" },
   { command: "broadcast_cancel", description: "انصراف از انتخاب پست همگانی" },

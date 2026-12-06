@@ -83,3 +83,12 @@ head_sampling_rate = 1
 [triggers]
 # «30 17» یعنی ۲۱:۰۰ به وقت تهران (UTC+3:30) - گزارش روزانه‌ی فروش.
 crons = ["*/10 * * * *", "0 4 * * *", "*/5 * * * *", "17 * * * *", "30 17 * * *"]
+
+# Credentials live only in this actor's RAM, never in its SQLite storage.
+[[durable_objects.bindings]]
+name = "STUDENT_IMPORT_SESSIONS"
+class_name = "StudentImportSession"
+
+[[migrations]]
+tag = "student-import-memory-v1"
+new_sqlite_classes = ["StudentImportSession"]
