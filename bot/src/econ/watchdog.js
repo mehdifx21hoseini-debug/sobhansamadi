@@ -10,7 +10,7 @@ function validDate(date) {
 }
 function blank(date) {
   return { date, status: "pending", ...Object.fromEntries(timestamps.map(k => [k, null])),
-    last_pending: null, last_dispatch_ok: null, notified_late_start: false, notified_late_finish: false };
+    last_pending: null, last_dispatch_ok: null, completion_counts:null, notified_complete:false, notified_late_start: false, notified_late_finish: false };
 }
 function safe(raw, date) {
   const state = blank(date);
@@ -23,6 +23,13 @@ function safe(raw, date) {
     }
     if (typeof value.last_pending === "number" && Number.isFinite(value.last_pending) && value.last_pending >= 0) state.last_pending = value.last_pending;
     if (typeof value.last_dispatch_ok === "boolean") state.last_dispatch_ok = value.last_dispatch_ok;
+    state.notified_complete=value.notified_complete===true;
+    if(value.completion_counts&&typeof value.completion_counts==='object'){
+      state.completion_counts={};
+      for(const field of ['sent','blocked','membership_skipped','failed']){
+        const n=value.completion_counts[field];if(typeof n==='number'&&Number.isFinite(n)&&n>=0)state.completion_counts[field]=n;
+      }
+    }
     state.notified_late_start = value.notified_late_start === true;
     state.notified_late_finish = value.notified_late_finish === true;
   } catch { /* Missing/corrupt journal is not evidence of delivery. */ }
@@ -59,7 +66,8 @@ export async function morningWatchdog(env, now = new Date(), hooks = {}) {
   const key = PREFIX + date;
   const raw = await readConfig(env, key);
   const state = safe(raw, date);
-  if (state.status === "complete" || (state.status === "expired" && state.notified_late_finish)) return { handled: false, stopped: false, status: state.status };
+  const needsClosure=state.status==="complete"&&(state.notified_late_start||state.notified_late_finish||(state.completion_counts?.failed||0)>0)&&!state.notified_complete;
+  if ((state.status === "complete"&&!needsClosure) || (state.status === "expired" && state.notified_late_finish)) return { handled: false, stopped: false, status: state.status };
   if (minute < 450 && state.prepared_at) return { handled: false, stopped: false, status: state.status };
   const ms = now.getTime(), iso = now.toISOString();
   if (state.last_checked_at && ms - Date.parse(state.last_checked_at) < MINUTE) return { handled: true, stopped: true, status: state.status };
@@ -75,6 +83,18 @@ export async function morningWatchdog(env, now = new Date(), hooks = {}) {
     if (state[flag] || typeof hooks.notify !== "function") return;
     try { if (await hooks.notify(env, text) === true) state[flag] = true; } catch { /* retry next check */ }
   };
+  const closeWarning=async()=>{
+    const counts=state.completion_counts;
+    const failed=counts?.failed||0;
+    if(!(state.notified_late_start||state.notified_late_finish||failed>0)||state.notified_complete)return;
+    const details=counts?`\nارسال موفق: ${counts.sent??'نامشخص'}\nبدون عضویت تأییدشده: ${counts.membership_skipped??'نامشخص'}\nمسدود/غیرفعال: ${counts.blocked??'نامشخص'}\nناموفق نیازمند بررسی: ${failed}`:'';
+    const observed=state.completed_at?new Date(Date.parse(state.completed_at)+210*MINUTE).toISOString().slice(11,16):'نامشخص';
+    await notify('notified_complete',`${failed?'⚠️':'✅'} صف خلاصه اقتصادی ${date} ${failed?'پردازش شده، اما ارسال ناموفق دارد':'تکمیل شد'}.\nباقی‌مانده: 0${details}\nزمان تأیید تکمیل: ${observed} تهران`);
+  };
+  if(needsClosure){
+    if(!state.completion_counts){try{const p=await hooks.progress(env,date);if(p?.remaining===0)state.completion_counts=Object.fromEntries(['sent','blocked','membership_skipped','failed'].filter(k=>typeof p[k]==='number'&&Number.isFinite(p[k])&&p[k]>=0).map(k=>[k,p[k]]));}catch{}}
+    await closeWarning();await save();return{handled:true,stopped:true,status:'complete',date};
+  }
   if (minute < 450) {
     if (hooks.dispatchCalendar === true && !state.calendar_requested_at) {
       try {
@@ -111,6 +131,8 @@ export async function morningWatchdog(env, now = new Date(), hooks = {}) {
   if (numeric && pending === 0) {
     state.status = "complete";
     state.completed_at = iso;
+    state.completion_counts=Object.fromEntries(['sent','blocked','membership_skipped','failed'].filter(k=>typeof progress[k]==='number'&&Number.isFinite(progress[k])&&progress[k]>=0).map(k=>[k,progress[k]]));
+    await closeWarning();
     await save();
     return { handled: true, stopped: true, status: state.status, date };
   }

@@ -7,5 +7,7 @@ export function importAdmin(ctx) {
   return /^[1-9][0-9]*$/.test(id)&&OWNER_IDS.includes(id)&&ctx?.chat?.type==='private'&&String(ctx.chat.id)===id;
 }
 export function importIdentity(body) {
-  return /^[1-9][0-9]*$/.test(String(body?.owner||''))&&OWNER_IDS.includes(String(body.owner))&&String(body.chat)===String(body.owner);
+  if(!/^[1-9][0-9]*$/.test(String(body?.owner||''))||!OWNER_IDS.includes(String(body.owner)))return false;
+  if(body.scope==='group')return /^-[1-9][0-9]*$/.test(String(body.chat))&&body.groupAuthorized===true&&OWNER_IDS.includes(String(body.caller));
+  return String(body.chat)===String(body.owner);
 }

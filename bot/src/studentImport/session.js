@@ -1,3 +1,6 @@
+import {readConfig} from '../content/channel.js';
+import {parseFlexibleStudentMessage} from './flexible.js';
+import {buildStudentWorkbook} from './workbook.js';
 import {importIdentity} from './access.js';
 import {parseStudentMessage,reviewRecords,formatBlocks} from './parser.js';
 
@@ -10,32 +13,62 @@ const safeRows=rows=>rows.map(r=>({id:r.id,messageIndex:r.messageIndex,login:r.l
 // SQL, alarms and hibernation are deliberately never used. Eviction/deployment
 // loses this batch and requires a fresh import; credentials are not recovered.
 export class StudentImportSession {
-  constructor(ctx,env){this.session=null;this.timer=null;this.queue=Promise.resolve();}
+  constructor(ctx,env){this.env=env;this.groupGeneration=0;this.groupNonce='';this.session=null;this.timer=null;this.queue=Promise.resolve();}
   destroy(){if(this.timer)clearTimeout(this.timer);this.timer=null;this.session=null;}
   arm(){if(this.timer)clearTimeout(this.timer);this.timer=setTimeout(()=>this.destroy(),Math.max(1,this.session.expiresAt-Date.now()));this.timer?.unref?.();}
   fetch(request){const pending=this.queue.then(()=>this.handle(request)).catch(()=>safeReply({ok:false,error:'unavailable'},503));this.queue=pending.then(()=>undefined,()=>undefined);return pending;}
   async handle(request){
     let body;try{body=await request.json();}catch{return safeReply({ok:false,error:'invalid'},400);}
     if(!importIdentity(body))return safeReply({ok:false,error:'forbidden'},403);
+    if(body.scope==='group'&&body.bindingKey!==undefined){
+      if(body.bindingKey!=='student_group_'+body.chat)return safeReply({ok:false,error:'forbidden'},403);
+      if(this.env?.DB){
+        let binding=null;try{binding=JSON.parse(await readConfig(this.env,body.bindingKey)||'null');}catch{}
+        if(!binding?.enabled||binding.owner!==String(body.owner)||binding.nonce!==body.nonce||Number(binding.generation)!==Number(body.generation))return safeReply({ok:false,error:'stale'},409);
+        if(body.action!=='cancel'&&Number(binding.expiresAt)<=Date.now())return safeReply({ok:false,error:'expired'},410);
+      }
+    }
     if(this.session&&Date.now()>=this.session.expiresAt)this.destroy();
     if(body.action==='start'){
+      if(body.scope==='group'&&String(body.caller)!==String(body.owner))return safeReply({ok:false,error:'forbidden'},403);
       if(!/^[a-f0-9]{24}$/.test(body.nonce||''))return safeReply({ok:false,error:'invalid'},400);
-      if(this.session?.startMessage===body.messageId&&this.session.owner===String(body.owner)&&this.session.chat===String(body.chat))return safeReply(this.view());
+      if(this.session?.startMessage===body.messageId&&this.session.owner===String(body.owner)&&this.session.chat===String(body.chat)){
+        if(body.scope==='group'&&this.session.nonce!==body.nonce)return safeReply({ok:false,error:'stale'},409);
+        return safeReply(this.view());
+      }
+      if(body.scope==='group'){
+        const generation=Number(body.generation??body.messageId);
+        if(!Number.isSafeInteger(generation)||generation<1||generation<=this.groupGeneration)return safeReply({ok:false,error:'stale'},409);
+        this.groupGeneration=generation;this.groupNonce=body.nonce;
+      }
       this.destroy();const now=Date.now();
-      this.session={owner:String(body.owner),chat:String(body.chat),nonce:body.nonce,createdAt:now,expiresAt:now+SESSION_TTL,revision:0,phase:'receive',messages:[],sequence:0,nextRow:0,seen:[],startMessage:body.messageId};this.arm();return safeReply(this.view());
+      this.session={owner:String(body.owner),chat:String(body.chat),nonce:body.nonce,createdAt:now,expiresAt:now+SESSION_TTL,revision:0,scope:body.scope==='group'?'group':'private',investorConfirmed:false,phase:body.scope==='group'?'confirm':'receive',messages:[],sequence:0,nextRow:0,seen:[],startMessage:body.messageId};this.arm();return safeReply(this.view());
     }
     const s=this.session;
     if(!s)return safeReply({ok:false,error:'expired'},410);
-    if(s.owner!==String(body.owner)||s.chat!==String(body.chat)||s.nonce!==body.nonce)return safeReply({ok:false,error:'forbidden'},403);
+    if(s.owner!==String(body.owner)||s.chat!==String(body.chat)||s.nonce!==body.nonce||s.scope!==(body.scope==='group'?'group':'private'))return safeReply({ok:false,error:'forbidden'},403);
+    if(s.scope==='group'&&String(body.caller)!==s.owner&&!['ingest','peek'].includes(body.action))return safeReply({ok:false,error:'forbidden'},403);
+    if(body.revision!==undefined&&Number(body.revision)!==s.revision)return safeReply({ok:false,error:'stale'},409);
     if(body.action==='cancel'){this.destroy();return safeReply({ok:true,cancelled:true});}
     if(body.action==='peek')return safeReply(this.view());
-    if(body.revision!==undefined&&Number(body.revision)!==s.revision)return safeReply({ok:false,error:'stale'},409);
+    if(body.action==='confirm'){
+      if(s.scope!=='group'||s.phase!=='confirm')return safeReply({ok:false,error:'stale'},409);
+      s.investorConfirmed=true;s.phase='receive';s.revision++;s.expiresAt=Math.min(Date.now()+SESSION_TTL,s.createdAt+MAX_LIFETIME);this.arm();return safeReply(this.view());
+    }
+    if(body.action==='excel'){
+      if(s.scope!=='group'||!s.investorConfirmed||s.phase!=='receive')return safeReply({ok:false,error:'consent'},409);
+      if(!s.messages.length)return safeReply({ok:false,error:'empty'},400);
+      const bytes=buildStudentWorkbook(s.messages.flatMap(m=>m.rows));
+      s.expiresAt=Math.min(Date.now()+SESSION_TTL,s.createdAt+MAX_LIFETIME);this.arm();
+      return new Response(bytes,{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Cache-Control':'no-store','X-Session-Expires':String(s.expiresAt)}});
+    }
     if(body.action==='ingest'){
       if(s.seen.includes(String(body.messageId)))return safeReply(this.view());
       if(typeof body.text!=='string'||body.text.length>12000)return safeReply({ok:false,error:'input_limit'},400);
+      if(s.phase==='confirm')return safeReply({ok:false,error:'consent'},409);
       if(!['receive','correct'].includes(s.phase))return safeReply({ok:false,error:'finish_first'},409);
       const messageIndex=s.phase==='correct'?s.messages.flatMap(m=>m.rows).find(r=>r.id===s.target)?.messageIndex:++s.sequence;
-      const rows=parseStudentMessage(body.text,messageIndex||s.sequence);
+      const rows=s.scope==='group'?parseFlexibleStudentMessage(body.text,messageIndex||s.sequence,{investorConfirmed:s.investorConfirmed}):parseStudentMessage(body.text,messageIndex||s.sequence);
       if(s.phase==='correct'){
         if(rows.length!==1)return safeReply({ok:false,error:'one_account'},400);
         let replaced=false;
@@ -75,7 +108,7 @@ export class StudentImportSession {
   view(){
     const s=this.session,review=reviewRecords(s.messages.flatMap(m=>m.rows));
     return {ok:true,nonce:s.nonce,revision:s.revision,expiresAt:s.expiresAt,phase:s.phase,target:s.target,
-      received:s.messages.length,checked:review.rows.length,readyCount:review.ready.length,duplicates:review.rows.filter(r=>r.ready).length-review.ready.length,needsFix:review.rows.filter(r=>!r.ready).length,
+      scope:s.scope,received:s.messages.length,checked:review.rows.length,readyCount:review.ready.length,duplicates:review.rows.filter(r=>r.ready).length-review.ready.length,needsFix:review.rows.filter(r=>!r.ready).length,
       rows:safeRows(review.rows),issues:review.issues};
   }
 }

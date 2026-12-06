@@ -74,7 +74,10 @@ function zipStore(files) {
 function esc(s) {
   return String(s == null ? "" : s)
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+    .replace(/[\uD800-\uDFFF]/gu, "\uFFFD")
+    .replace(/[\uFFFE\uFFFF]/g, "")
     .replace(/&/g, "&amp;")
+    .replace(/\r/g, "&#13;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 }
@@ -91,26 +94,33 @@ function col(i) {
  * @returns {Uint8Array}
  */
 export function buildXlsx({ sheetName = "Sheet1", headers, rows, widths }) {
-  const cell = (r, c, v, style) =>
-    '<c r="' + col(c) + r + '" t="inlineStr"' + (style ? ' s="' + style + '"' : "") +
-    '><is><t xml:space="preserve">' + esc(v) + "</t></is></c>";
+  return buildWorkbook([{ name: sheetName, headers, rows, widths, rightToLeft: true, freezeRows: 1 }]);
+}
 
-  const sheetRows = ['<row r="1">' + headers.map((h, c) => cell(1, c, h, 1)).join("") + "</row>"];
-  rows.forEach((row, i) => {
-    const r = i + 2;
-    sheetRows.push('<row r="' + r + '">' + row.map((v, c) => cell(r, c, v, 0)).join("") + "</row>");
-  });
-
-  const cols = (widths || headers.map(() => 18))
-    .map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>')
-    .join("");
-
-  const sheet =
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-    '<sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
-    "<cols>" + cols + "</cols><sheetData>" + sheetRows.join("") + "</sheetData></worksheet>";
-
+/** Build an in-memory, text-only XLSX. No formulas or external relationships. */
+export function buildWorkbook(sheets) {
+  if (!Array.isArray(sheets) || !sheets.length) throw new Error("Workbook needs sheets");
+  const names = new Set();
+  for (const sheet of sheets) {
+    const name = sheet.name ?? sheet.sheetName;
+    if (typeof name !== 'string' || !name.trim() || name.length > 31 || /[\\/?:*\[\]\u0000-\u001f]/.test(name) || /^'|'$/.test(name) || names.has(name.toLowerCase())) throw new Error("Invalid or duplicate sheet name");
+    names.add(name.toLowerCase());
+    if (!Array.isArray(sheet.headers) || !sheet.headers.length || !Array.isArray(sheet.rows)) throw new Error("Invalid sheet data");
+  }
+  const declaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const attr = value => esc(value).replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  const sheetXml = sheet => {
+    const { headers, rows } = sheet;
+    const x = sheet.freezeColumns ?? 0, y = sheet.freezeRows ?? 0;
+    if (![x,y].every(n => Number.isInteger(n) && n >= 0 && n < 16384)) throw new Error("Invalid freeze settings");
+    const pane = x || y ? '<pane' + (x ? ' xSplit="'+x+'"' : '') + (y ? ' ySplit="'+y+'"' : '') + ' topLeftCell="'+col(x)+(y+1)+'" activePane="'+(x && y ? 'bottomRight' : x ? 'topRight' : 'bottomLeft')+'" state="frozen"/>' : '';
+    const widths = sheet.widths || headers.map(() => 18);
+    if (!widths.every(w => Number.isFinite(w) && w > 0 && w <= 255)) throw new Error("Invalid column width");
+    const cell = (r,c,v,style) => '<c r="'+col(c)+r+'" t="inlineStr"'+(style?' s="1"':'')+'><is><t xml:space="preserve">'+esc(v)+'</t></is></c>';
+    const data = [headers, ...rows].map((row,i) => '<row r="'+(i+1)+'">'+row.map((v,c)=>cell(i+1,c,v,i===0)).join('')+'</row>').join('');
+    return declaration+'<worksheet xmlns="'+ns+'"><sheetViews><sheetView rightToLeft="'+(sheet.rightToLeft?1:0)+'" workbookViewId="0">'+pane+'</sheetView></sheetViews><cols>'+widths.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join('')+'</cols><sheetData>'+data+'</sheetData>'+(sheet.autoFilter?'<autoFilter ref="A1:'+col(headers.length-1)+(rows.length+1)+'"/>':'')+'</worksheet>';
+  };
   const styles =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
@@ -119,46 +129,16 @@ export function buildXlsx({ sheetName = "Sheet1", headers, rows, widths }) {
     '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
     '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>' +
-    "</styleSheet>";
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
 
+  const relNs = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
   return zipStore([
-    {
-      name: "[Content_Types].xml",
-      data:
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
-        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
-        '<Default Extension="xml" ContentType="application/xml"/>' +
-        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
-        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
-        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
-        "</Types>",
-    },
-    {
-      name: "_rels/.rels",
-      data:
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
-        "</Relationships>",
-    },
-    {
-      name: "xl/workbook.xml",
-      data:
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-        '<sheets><sheet name="' + esc(sheetName).slice(0, 31) + '" sheetId="1" r:id="rId1"/></sheets></workbook>',
-    },
-    {
-      name: "xl/_rels/workbook.xml.rels",
-      data:
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
-        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
-        "</Relationships>",
-    },
-    { name: "xl/styles.xml", data: styles },
-    { name: "xl/worksheets/sheet1.xml", data: sheet },
+    { name: '[Content_Types].xml', data: declaration+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sheets.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>' },
+    { name: '_rels/.rels', data: declaration+'<Relationships xmlns="'+relNs+'"><Relationship Id="rId1" Type="'+office+'officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+    { name: 'xl/workbook.xml', data: declaration+'<workbook xmlns="'+ns+'" xmlns:r="'+office.slice(0,-1)+'"><sheets>'+sheets.map((s,i)=>'<sheet name="'+attr(s.name??s.sheetName)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('')+'</sheets></workbook>' },
+    { name: 'xl/_rels/workbook.xml.rels', data: declaration+'<Relationships xmlns="'+relNs+'">'+sheets.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+office+'worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join('')+'<Relationship Id="rId'+(sheets.length+1)+'" Type="'+office+'styles" Target="styles.xml"/></Relationships>' },
+    { name: 'xl/styles.xml', data: styles },
+    ...sheets.map((sheet,i)=>({name:'xl/worksheets/sheet'+(i+1)+'.xml',data:sheetXml(sheet)})),
   ]);
 }

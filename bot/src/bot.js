@@ -1,3 +1,4 @@
+import {groupImportMiddleware} from './studentImport/group.js';
 import {studentImportMiddleware} from './studentImport/admin.js';
 import { broadcastCommand, broadcastStatus, broadcastCancel, broadcastInput, broadcastCallback } from './broadcast/admin.js';
 import { deliversContent, requireChannelMembership } from "./channelMembership.js";
@@ -214,6 +215,8 @@ export function createBot(token, env, botInfo, build = "?") {
       return undefined;
     }
   });
+
+  bot.use(groupImportMiddleware());
 
   // پست‌های کانال پیش از دروازه‌ی عضویت می‌آیند: آن‌ها کاربر ندارند و
   // چک عضویت رویشان بی‌معنی است. اینجا هم هیچ پاسخی به کانال فرستاده

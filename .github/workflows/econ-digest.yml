@@ -29,4 +29,5 @@ jobs:
           WORKER_ADMIN_KEY: ${{ secrets.WORKER_ADMIN_KEY }}
           BASE: https://sobhansamadi.mehdifx21hoseini.workers.dev
           BUSINESS_DATE: ${{ inputs.date }}
+          PYTHONUNBUFFERED: '1'
         run: python3 scripts/econ-digest.py --date "$BUSINESS_DATE"

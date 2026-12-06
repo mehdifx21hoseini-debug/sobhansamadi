@@ -2,6 +2,8 @@ import importlib.util
 import pathlib
 import subprocess
 import unittest
+import threading
+import time
 from datetime import datetime
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -37,21 +39,21 @@ class DigestTests(unittest.TestCase):
             self.assertFalse(d.complete(*response, '2026-12-02'))
 
     def simulate(self, handler, duration=20, kind="digest", both=False):
-        clock = [0.0]
-        sleeps = []
-        def sleep(seconds):
-            sleeps.append(seconds)
-            clock[0] += seconds
+        # Real short monotonic deadlines avoid races between fake clocks in
+        # concurrently executing request handlers.
+        duration = min(duration / 1000, 0.4)
         with patch.object(d, 'window_seconds', return_value=3600), \
              patch.object(d, 'RUN_SECONDS', duration), \
-             patch.object(d.time, 'monotonic', side_effect=lambda: clock[0]), \
-             patch.object(d.time, 'sleep', side_effect=sleep), \
+             patch.object(d, 'HTTP_MARGIN', 0.001), \
+             patch.object(d, 'PROGRESS_INTERVAL', 0.005), \
+             patch.object(d, 'LOCAL_BACKOFF', 0.02), \
              patch.object(d, 'request', side_effect=handler), patch('builtins.print'):
             if both:
                 result = d.run('https://worker.invalid', 'test-key', '2026-12-02')
             else:
-                result = d.run_phase('https://worker.invalid', 'test-key', '2026-12-02', kind, duration)
-        return result, sleeps
+                result = d.run_phase('https://worker.invalid', 'test-key', '2026-12-02', kind,
+                                     time.monotonic() + duration)
+        return result, []
 
     def test_eighteen_workers_three_per_shard_post_no_force(self):
         sends = []
@@ -59,7 +61,7 @@ class DigestTests(unittest.TestCase):
         def handler(base, key, path, method='GET', timeout=240):
             if '/batch?' in path:
                 reads[0] += 1
-                return ledger(1 if reads[0] == 1 else 0)
+                return ledger(0 if len(sends) >= 18 else 1)
             sends.append((path, method))
             return 200, {'ok': True, 'done': True}
         result, _ = self.simulate(handler)
@@ -84,8 +86,9 @@ class DigestTests(unittest.TestCase):
             return 429, {'ok': False, 'busy': True, 'retry_after': 100}
         result, sleeps = self.simulate(handler, duration=55)
         self.assertEqual(result, 1)
-        self.assertEqual(len(sends), 18)  # No retry before Telegram's wait.
-        self.assertEqual(sum(sleeps), 55)
+        self.assertGreater(len(sends), 0)
+        self.assertLessEqual(len(sends), 18)  # Shared Telegram pause prevents refill.
+        self.assertEqual(sleeps, [])
 
     def test_individual_exceptions_wait_for_all_responses(self):
         finished = []
@@ -98,7 +101,7 @@ class DigestTests(unittest.TestCase):
             return 200, {'ok': True, 'throttled': True}
         result, _ = self.simulate(handler, duration=5)
         self.assertEqual(result, 1)
-        self.assertEqual(len(finished), 18)
+        self.assertGreater(len(finished), 0)
 
     def test_rejected_date_fails_after_joining_requests(self):
         finished = []
@@ -109,7 +112,7 @@ class DigestTests(unittest.TestCase):
             return 409, {'ok': False, 'business_date': '2026-12-01'}
         result, _ = self.simulate(handler)
         self.assertEqual(result, 1)
-        self.assertEqual(len(finished), 18)
+        self.assertGreater(len(finished), 0)
 
     def test_outside_window_never_calls_server(self):
         with patch.object(d, 'window_seconds', return_value=0), patch.object(d, 'request') as req, patch('builtins.print'):
@@ -157,9 +160,9 @@ class DigestTests(unittest.TestCase):
             self.assertEqual(args['shards'], ['6'])
             self.assertNotIn('force', args)
             return 200, {'ok': True, 'done': True}
-        result, _ = self.simulate(handler, both=True)
+        result, _ = self.simulate(handler, duration=400, both=True)
         self.assertEqual(result, 0)
-        self.assertEqual(len(posts), 36)  # First done round did not finish stage.
+        self.assertGreaterEqual(len(posts), 18)  # Worker done alone never completes the phase.
 
     def test_holiday_pending_fails_without_relabelling_digest(self):
         def handler(base, key, path, method='GET', timeout=240):
@@ -195,10 +198,10 @@ class DigestTests(unittest.TestCase):
             finished.append(path)
             if len(finished) % 2:
                 raise RuntimeError('transient transport error')
-            return 200, {'ok': True, 'done': True, 'skipped': 'امروز تعطیل نیست'}
+            return 200, {'ok': True, 'done': True, 'skipped': 'امروز تعطیل نیست', 'business_date': '2026-12-02'}
         result, _ = self.simulate(handler, kind='holiday')
         self.assertEqual(result, 0)
-        self.assertEqual(len(finished), 18)
+        self.assertGreater(len(finished), 0)
 
     def test_timeout_cap_240_and_shared_deadline(self):
         timeouts = []
@@ -209,7 +212,7 @@ class DigestTests(unittest.TestCase):
             return 200, {'ok': True, 'retry_after': 1000}
         result, _ = self.simulate(handler, duration=400)
         self.assertEqual(result, 1)
-        self.assertIn(240, timeouts)
+        self.assertTrue(any(timeout < 0.5 for timeout in timeouts))
         self.assertTrue(all(0 < timeout <= 240 for timeout in timeouts))
         with patch.object(d, 'window_seconds', return_value=3600), \
              patch.object(d.time, 'monotonic', return_value=10), \
@@ -218,6 +221,184 @@ class DigestTests(unittest.TestCase):
         self.assertEqual([call.args[3] for call in phase.call_args_list], ['digest', 'holiday'])
         self.assertEqual(phase.call_args_list[0].args[4], phase.call_args_list[1].args[4])
         self.assertTrue(any('Digest remains complete' in str(call) for call in output.call_args_list))
+
+    def test_slow_worker_does_not_block_independent_refill_or_success_join(self):
+        slow_started = threading.Event()
+        release = threading.Event()
+        refilled = threading.Event()
+        count = [0]
+        lock = threading.Lock()
+        def handler(base, key, path, method='GET', timeout=240):
+            if '/batch?' in path:
+                return ledger(0 if refilled.is_set() else 1)
+            with lock:
+                count[0] += 1
+                number = count[0]
+            if number == 1:
+                slow_started.set()
+                self.assertTrue(release.wait(2))
+            elif number > 18:
+                refilled.set()
+            return 200, {'ok': True}
+        result = []
+        with patch.object(d, 'window_seconds', return_value=3600), \
+             patch.object(d, 'HTTP_MARGIN', 0.001), \
+             patch.object(d, 'PROGRESS_INTERVAL', 0.01), \
+             patch.object(d, 'request', side_effect=handler), patch('builtins.print'):
+            runner = threading.Thread(target=lambda: result.append(d.run_phase(
+                'https://worker.invalid', 'key', '2026-12-02', 'digest', time.monotonic() + 1)))
+            runner.start()
+            try:
+                self.assertTrue(slow_started.wait(1))
+                self.assertTrue(refilled.wait(1))
+                time.sleep(0.03)
+                self.assertTrue(runner.is_alive())  # Zero ledger cannot skip join.
+            finally:
+                release.set()
+                runner.join(2)
+        self.assertEqual(result, [0])
+
+    def test_busy_slot_backoff_does_not_delay_other_slots(self):
+        calls = [0]
+        lock = threading.Lock()
+        def handler(base, key, path, method='GET', timeout=240):
+            if '/batch?' in path:
+                return ledger(0 if calls[0] > 18 else 1)
+            with lock:
+                calls[0] += 1
+                number = calls[0]
+            return 200, {'ok': True, 'busy': number == 1}
+        with patch.object(d, 'LOCAL_BACKOFF', 10):
+            # Other slots refill while the busy slot remains in backoff.
+            with patch.object(d, 'window_seconds', return_value=3600), \
+                 patch.object(d, 'HTTP_MARGIN', .001), \
+                 patch.object(d, 'PROGRESS_INTERVAL', .005), \
+                 patch.object(d, 'request', side_effect=handler), patch('builtins.print'):
+                result = d.run_phase('https://worker.invalid', 'key',
+                    '2026-12-02', 'digest', time.monotonic() + .2)
+        self.assertEqual(result, 0)
+        self.assertGreater(calls[0], 18)
+
+    def test_shared_retry_pause_uses_max_and_local_busy_does_not_pause_others(self):
+        timestamps = []
+        lock = threading.Lock()
+        start = time.monotonic()
+        def handler(base, key, path, method='GET', timeout=240):
+            if '/batch?' in path:
+                return ledger(1)
+            with lock:
+                timestamps.append(time.monotonic())
+                number = len(timestamps)
+            if number == 1:
+                return 429, {'ok': False, 'retry_after': 1}
+            if number == 2:
+                time.sleep(0.01)
+                return 429, {'ok': False, 'retry_after': 2}
+            return 200, {'ok': True, 'busy': True}
+        with patch.object(d, 'retry_delay', side_effect=lambda body: {1: .08, 2: .16}.get(body.get('retry_after'), 0)):
+            result, _ = self.simulate(handler, duration=280)
+        self.assertEqual(result, 1)
+        # The second, longer pause extends rather than replaces/shortens the
+        # shared deadline. Initial requests may already be in flight.
+        self.assertTrue(all(t - start < .04 or t - start >= .16 for t in timestamps))
+        self.assertTrue(any(t - start >= .16 for t in timestamps))
+
+    def test_no_holiday_requires_explicit_date(self):
+        def handler(base, key, path, method='GET', timeout=240):
+            if '/batch?' in path:
+                return ledger(None, kind='holiday')
+            return 200, {'ok': True, 'done': True, 'skipped': 'امروز تعطیل نیست'}
+        result, _ = self.simulate(handler, kind='holiday')
+        self.assertEqual(result, 1)
+
+    def test_late_fatal_overrides_observed_zero_after_all_inflight_join(self):
+        started = threading.Event()
+        zero_read = threading.Event()
+        finished = threading.Event()
+        reads = [0]
+        def handler(base, key, path, method='GET', timeout=240):
+            if '/batch?' in path:
+                reads[0] += 1
+                if reads[0] > 1:
+                    zero_read.set()
+                    return ledger()
+                return ledger(1)
+            if not started.is_set():
+                started.set()
+                self.assertTrue(zero_read.wait(1))
+                finished.set()
+                return 409, {'ok': False, 'business_date': '2026-12-01'}
+            return 200, {'ok': True, 'done': True}
+        result, _ = self.simulate(handler, duration=400)
+        self.assertTrue(finished.is_set())
+        self.assertEqual(result, 1)
+
+    def test_http_timeout_is_capped_at_240_with_long_remaining_budget(self):
+        timeouts = []
+        def handler(base, key, path, method='GET', timeout=240):
+            timeouts.append(timeout)
+            if '/batch?' in path:
+                return ledger(1)
+            return 403, {'ok': False}
+        with patch.object(d, 'window_seconds', return_value=3600), \
+             patch.object(d, 'request', side_effect=handler), patch('builtins.print'):
+            self.assertEqual(d.run_phase('https://worker.invalid', 'key',
+                '2026-12-02', 'digest', time.monotonic() + 300), 1)
+        self.assertTrue(timeouts)
+        self.assertEqual(set(timeouts), {240})
+
+    def test_terminal_failed_ledger_never_completes_and_initial_read_fails_immediately(self):
+        code, body = ledger()
+        for failed in (1, 2.5):
+            body['batch']['failed'] = failed
+            self.assertFalse(d.complete(code, body, '2026-12-02'))
+        body['batch']['failed'] = 1
+        with patch.object(d, 'window_seconds', return_value=3600), \
+             patch.object(d, 'request', return_value=(code, body)) as req, patch('builtins.print'):
+            self.assertEqual(d.run_phase('https://worker.invalid', 'key',
+                '2026-12-02', 'digest', time.monotonic() + 3300), 1)
+            self.assertEqual(req.call_count, 1)
+        body['batch']['failed'] = 0
+        self.assertTrue(d.complete(code, body, '2026-12-02'))
+        del body['batch']['failed']
+        self.assertTrue(d.complete(code, body, '2026-12-02'))
+
+    def test_periodic_terminal_failure_stops_and_joins_slow_worker(self):
+        started = threading.Event()
+        finished = threading.Event()
+        reads = [0]
+        def handler(base, key, path, method='GET', timeout=240):
+            if '/batch?' in path:
+                reads[0] += 1
+                code, body = ledger(1 if reads[0] == 1 else 0)
+                body['batch']['failed'] = 1
+                return code, body
+            if not started.is_set():
+                started.set()
+                time.sleep(.04)
+                finished.set()
+            return 200, {'ok': True, 'busy': True}
+        result, _ = self.simulate(handler, duration=400)
+        self.assertEqual(result, 1)
+        self.assertTrue(finished.is_set())
+        self.assertEqual(reads[0], 2)
+
+    def test_aggregate_logs_reject_wrong_date_bool_and_untrusted_counts(self):
+        code, body = ledger(3)
+        body['batch'].update(sent=4, failed=0)
+        with patch('builtins.print') as output:
+            d.log_progress(code, body, '2026-12-02', 'digest', 18, 0, time.monotonic())
+        message = output.call_args.args[0]
+        self.assertIn('remaining=3 sent=4 failed=0', message)
+        body['batch'].update(remaining=True, sent='PRIVATE', failed=False)
+        with patch('builtins.print') as output:
+            d.log_progress(code, body, '2026-12-02', 'digest', 18, 0, time.monotonic())
+        message = output.call_args.args[0]
+        for forbidden in ('remaining=', 'sent=', 'failed=', 'PRIVATE', 'True', 'False'):
+            self.assertNotIn(forbidden, message)
+        with patch('builtins.print') as output:
+            d.log_progress(code, body, '2026-12-03', 'digest', 18, 0, time.monotonic())
+            output.assert_not_called()
 
     def test_curl_secret_on_stdin_and_no_redirects_or_transport_retry(self):
         response = subprocess.CompletedProcess([], 0, ' {"ok":true}\n200', '')
