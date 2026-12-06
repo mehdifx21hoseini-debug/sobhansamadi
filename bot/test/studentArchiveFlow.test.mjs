@@ -215,10 +215,10 @@ await test('webhook required update contract includes normal and edited messages
  const {REQUIRED_UPDATES}=await import('../src/worker.js');assert.ok(REQUIRED_UPDATES.includes('message'));assert.ok(REQUIRED_UPDATES.includes('edited_message'));
  assert.ok(REQUIRED_UPDATES.includes('channel_post'));assert.ok(REQUIRED_UPDATES.includes('edited_channel_post'));
 });
-await test('mixed-topic group ignores unrelated files and text, generic passwords, phones and missing logins without writes or acknowledgements',async t=>{
+await test('mixed-topic group ignores unrelated files, discussion and non-trading credentials without writes or acknowledgements',async t=>{
  const env=environment();t.after(()=>env.close());const {calls}=transport(t);await started(env,calls);
  await archive(env,'status');const before=calls.length,writes=env.writes.length;
- const irrelevant=['جلسه فردا برگزار می‌شود','شماره حساب: 00123456\nموضوع: ثبت نام','Investor Password: SyntheticOnly8!','Name: Synthetic Student\nPhone: 09123456789\nInvestor Password: SyntheticOnly8!',TEXT.replace('Investor Password','Password'),TEXT.replace('Investor Password','Master Password')];
+ const irrelevant=['جلسه فردا برگزار می‌شود','شماره حساب: 00123456\nموضوع: ثبت نام','Email: synthetic@example.invalid\nPassword: SyntheticOnly8!','Phone: 09123456789\nجلسه فردا','Synthetic Student\n09123456789\nجلسه فردا'];
  let n=6000;for(const text of irrelevant)await run(env,{text,messageId:n++});
  await run(env,{caption:'فایل جزوه جلسه',messageId:n++});
  const {createBot}=await import('../src/bot.js');const bot=createBot(TOKEN,env,{id:BOT,is_bot:true,first_name:'Synthetic',username:'synthetic_bot'});
@@ -256,13 +256,13 @@ await test('authorized admin first relevant message automatically enrolls, group
  roles.set(OWNER,'member');await run(env,{text:TEXT,messageId:7201});assert.equal(env.actors.size,0);
  roles.set(OWNER,'administrator');await run(env,{text:TEXT,messageId:7202});assert.equal(Boolean(config(env).receive),true);assert.equal((await archive(env,'status').then(r=>r.json())).totalRows,1);
 });
-await test('two accounts in one relevant message keep order; edited non-Investor content removes only that message',async t=>{
+await test('two accounts in one relevant message keep order; edited unrelated content removes only that message',async t=>{
  const env=environment();t.after(()=>env.close());const {calls}=transport(t);await started(env,calls);
  const block=TEXT.replace('Platform: MT5\n','')+'\nPlatform: MT5';
  await run(env,{text:block+'\n\n'+block.replace('00123456','00987654'),messageId:7300,order:7300});
  assert.equal((await archive(env,'status').then(r=>r.json())).totalRows,2);
  await run(env,{text:TEXT.replace('00123456','00888888'),messageId:7301,order:7301});
- await run(env,{text:TEXT.replace('Investor Password','Password'),messageId:7300,order:7302,edited:true});
+ await run(env,{text:'جلسه فردا برگزار می‌شود',messageId:7300,order:7302,edited:true});
  assert.equal((await archive(env,'status').then(r=>r.json())).totalRows,1);const out=rows((await excel(env))['xl/worksheets/sheet1.xml']);assert.equal(out[1][2],'00888888');
 });
 
@@ -297,4 +297,19 @@ await test('Investor-only private operator gets current Excel and only the scope
  const before=calls.length;for(const cmd of ['/broadcast','/broadcast_status','/edit','/diag','/members','/phones','/cert','/certassets'])await update(cmd);
  assert.ok(!calls.slice(before).some(c=>/sendDocument|copyMessage|forwardMessage|generateContent/.test(c.method)));assert.ok(!env.DB.raw.prepare("SELECT name FROM sqlite_master WHERE name='telegram_broadcasts'").get());
  roles.set(LIMITED,'member');const blocked=calls.length;await update('/investor_excel');assert.ok(!calls.slice(blocked).some(c=>c.method==='sendDocument'));
+});
+await test('forward historical free formats unchanged: confident accounts export, ambiguous and missing logins stay in mentor review',async t=>{
+ const env=environment();t.after(()=>env.close());const {calls}=transport(t);await started(env,calls);
+ const samples=[TEXT.replace('Investor Password','رمز'),
+ 'Synthetic Other\n00987654\nSyntheticBare  9!\nWMMarkets\nDemo\nMT4\nخدمت شما 🌹',
+ 'Synthetic Ambiguous\n00888888\nFirstSynthetic9!\nSecondSynthetic9!\nWMMarkets\nDemo\nMT4',
+ 'Name: Synthetic Missing\nInvestor Password: SyntheticMissing9!\nPlatform: MT5\nServer: Synthetic-Demo',
+ TEXT.replace('00123456','00777777').replace('Investor Password','Master Password')];
+ for(const [i,text] of samples.entries())await run(env,{id:'42',text,messageId:8000+i,order:8000+i,origin:{type:'hidden_user',sender_user_name:'Original Sender'}});
+ const status=await archive(env,'status').then(r=>r.json());assert.equal(status.totalMessages,5);assert.equal(status.totalRows,5);
+ const exported=rows((await excel(env))['xl/worksheets/sheet1.xml']);assert.equal(exported.length,3);assert.equal(exported[1][4],SECRET);assert.equal(exported[2][4],'SyntheticBare  9!');
+ const errors=await archive(env,'issues').then(r=>r.json());assert.equal(errors.errors.length,3);assert.ok(errors.errors.every(row=>row.mentor.id==='42'));assert.ok(errors.errors.some(row=>!row.login));
+ for(const password of [SECRET,'SyntheticBare','FirstSynthetic','SecondSynthetic','SyntheticMissing9!'])assert.ok(!JSON.stringify(errors).includes(password));
+ assert.ok(!JSON.stringify(env.writes).includes(SECRET));assert.ok(!JSON.stringify(env.writes).includes('SyntheticMissing9!'));
+ assert.ok(!calls.some(c=>c.method==='getFile'));
 });

@@ -50,13 +50,20 @@ export async function selfTestArchive(env){
  try{
   config=await ensureArchiveConfig(env,groupId,OWNER_ID,{receive:true});
   stage='save';const saved=await(await call({action:'ingest',messageId:1,order:1,text:'Name: Synthetic Student\nPlatform: MT4\nAccount Number: 00123456\nServer: WMMarkets-DEMO\nInvestor Password: Synthetic<&9!',mentor:{id:OWNER_ID,name:'Synthetic Mentor',username:'synthetic_mentor'}})).json();if(!saved.ok)throw 0;
-  stage='ignore-unrelated';const ignored=await(await call({action:'ingest',messageId:3,order:3,text:'Name: Synthetic Other\nAccount Number: 00777777\nPassword: NeverPersistSynthetic9!',mentor:{id:OWNER_ID,name:'Synthetic Mentor'}})).json();if(!ignored.ok||!ignored.ignored||ignored.changed)throw 0;
+  stage='ignore-unrelated';const ignored=await(await call({action:'ingest',messageId:3,order:3,text:'Name: Synthetic Other\nEmail: synthetic@example.invalid\nPassword: NeverPersistSynthetic9!',mentor:{id:OWNER_ID,name:'Synthetic Mentor'}})).json();if(!ignored.ok||!ignored.ignored||ignored.changed)throw 0;
   stage='read-back';const status=await(await call({action:'status'})).json();if(status.totalRows!==1)throw 0;
   stage='excel';const excel=await call({action:'excel'}),data=new Uint8Array(await excel.arrayBuffer()),xml=new TextDecoder().decode(data);if(data[0]!==80||data[1]!==75||!xml.includes('00123456')||!xml.includes('Synthetic&lt;&amp;9!')||!xml.includes('name="Sources"'))throw 0;
   stage='errors';const savedBad=await(await call({action:'ingest',messageId:2,order:2,text:'Account Number: 00987654\nName: Missing Synthetic Student\nPlatform: MT4\nServer: Demo\nInvestor Password: HiddenSynthetic8!',mentor:{id:OWNER_ID,name:'Synthetic Mentor',username:'synthetic_mentor'}})).json();if(!savedBad.ok)throw 0;
   const errors=await(await call({action:'issues'})).json();if(!errors.ok||errors.errors?.length!==1||JSON.stringify(errors).includes('HiddenSynthetic8!'))throw 0;
+  stage='flexible-formats';
+  for(const [messageId,text] of [[4,'Name: Synthetic Generic\nAccount Number: 00444444\nPassword: SyntheticGeneric<&9!\nPlatform: MT5\nServer: Synthetic-Demo'],[5,'Synthetic Bare\n00444445\nSyntheticBare9!\nWMMarkets\nDemo\nMT4'],[6,'Synthetic Ambiguous\n00444446\nFirstSynthetic9!\nSecondSynthetic9!\nWMMarkets\nDemo\nMT4']]){
+   const saved=await(await call({action:'ingest',messageId,order:messageId,text,mentor:{id:OWNER_ID,name:'Synthetic Mentor'}})).json();if(!saved.ok||!saved.changed)throw 0;
+  }
+  const flexibleExcel=await call({action:'excel'}),flexibleXml=new TextDecoder().decode(await flexibleExcel.arrayBuffer());
+  if(!flexibleXml.includes('SyntheticGeneric&lt;&amp;9!')||!flexibleXml.includes('SyntheticBare9!')||flexibleXml.includes('FirstSynthetic9!')||flexibleXml.includes('SecondSynthetic9!'))throw 0;
+  const flexibleErrors=await(await call({action:'issues'})).json();if(flexibleErrors.errors?.length!==2)throw 0;
   stage='erase';await store.clear(groupId);if((await store.status(groupId)).totalRows!==0)throw 0;
-  return{ok:true,encrypted_persistence:true,accounts_verified:2,excel_password_exact:true,mentor_report:true,minimal_errors:true,irrelevant_ignored:true,test_rows_erased:true,telegram_messages_sent:0};
+  return{ok:true,encrypted_persistence:true,accounts_verified:5,flexible_formats:true,ambiguous_quarantined:true,excel_password_exact:true,mentor_report:true,minimal_errors:true,irrelevant_ignored:true,test_rows_erased:true,telegram_messages_sent:0};
  }catch{return{ok:false,stage};}
  finally{await store.clear(groupId).catch(()=>{});if(config)await env.DB.prepare('DELETE FROM bot_config WHERE key=? AND json_extract(value,\'$.nonce\')=?').bind(archiveConfigKey(groupId),config.nonce).run().catch(()=>{});}
 }
