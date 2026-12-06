@@ -1,3 +1,4 @@
+import {isInvestorAdmin} from './archiveAccess.js';
 import {OWNER_IDS} from '../owner.js';
 import {readConfig,ensureConfig} from '../content/channel.js';
 import {checkChannelMembership} from '../channelMembership.js';
@@ -12,8 +13,8 @@ async function telegram(env,method,body){
   return response.json();
 }
 async function answer(ctx,text){try{if(ctx.callbackQuery)await ctx.answerCallbackQuery(text?{text}:undefined);}catch{}}
-async function groupAuth(ctx){
-  if(!GROUP_TYPES.includes(ctx.chat?.type)||!numericOwner(ctx)||ctx.message?.sender_chat)return false;
+async function groupAuth(ctx,archive=false){
+  if(!GROUP_TYPES.includes(ctx.chat?.type)||!(archive?isInvestorAdmin(ctx):numericOwner(ctx))||ctx.message?.sender_chat)return false;
   const chat=await telegram(ctx.env,'getChat',{chat_id:ctx.chat.id});
   if(!chat.ok||!GROUP_TYPES.includes(chat.result?.type)||chat.result.username||chat.result.active_usernames?.length)return false;
   const botId=ctx.me?.id;
@@ -25,10 +26,10 @@ async function groupAuth(ctx){
   ]);
   return user.ok&&['creator','administrator'].includes(user.result?.status)&&bot.ok&&bot.result?.status==='administrator'&&channel.member;
 }
-async function tell(ctx,text,reply_markup){
+async function tell(ctx,text,reply_markup,archive=false){
   // Group delivery is a narrow authorized path. The ordinary private-chat
   // membership transformer stays unchanged for every other bot capability.
-  if(!await groupAuth(ctx))return false;
+  if(!await groupAuth(ctx,archive))return false;
   try{
     const thread=ctx.message?.message_thread_id||ctx.callbackQuery?.message?.message_thread_id;
     const result=await telegram(ctx.env,'sendMessage',{chat_id:ctx.chat.id,text,...(thread?{message_thread_id:thread}:{}),...(reply_markup?{reply_markup}:{})});return result.ok===true;
@@ -78,8 +79,8 @@ async function start(ctx,previous){
   const s=await call(ctx,meta,{action:'start',messageId:ctx.message?.message_id||ctx.callbackQuery?.id});
   if(s.ok)await expiry(ctx,s.nonce,s.expiresAt);await show(ctx,s,true);
 }
-async function document(ctx,bytes,options={}){
-  if(!await groupAuth(ctx))return false;
+async function document(ctx,bytes,options={},archive=false){
+  if(!await groupAuth(ctx,archive))return false;
   const data=new FormData(),name=options.filename||'MetaFactory-'+new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran'}).format(new Date())+'.xlsx';
   data.set('chat_id',String(ctx.chat.id));data.set('document',new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),name);
   data.set('caption',options.caption||'Students: حساب‌های آماده · Review: موارد نیازمند اصلاح · فقط برگهٔ Students را وارد MetaFactory کنید. ستون Master خالی است.');
@@ -150,3 +151,8 @@ export async function verifyArchiveSender(ctx){
   const member=user.ok&&(['member','administrator','creator'].includes(user.result?.status)||(user.result?.status==='restricted'&&user.result?.is_member===true));
   return !!(member&&bot.ok&&bot.result?.status==='administrator'&&channel.member&&(!user.result.user?.id||String(user.result.user.id)===String(ctx.from.id)));
 }
+
+// Separate archive-specific wrappers keep the retired importer owner-only.
+export const verifyInvestorGroup=ctx=>groupAuth(ctx,true);
+export const investorGroupText=(ctx,text,markup)=>tell(ctx,text,markup,true);
+export const investorGroupDocument=(ctx,bytes,options)=>document(ctx,bytes,options,true);

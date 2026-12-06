@@ -1,5 +1,6 @@
+import {isInvestorAdminId} from './archiveAccess.js';
 export const ARCHIVE_REQUIRED_UPDATES=['message','edited_message','callback_query','channel_post','edited_channel_post','my_chat_member'];
-import {OWNER_IDS,OWNER_ID} from '../owner.js';
+import {OWNER_ID} from '../owner.js';
 import {readArchiveConfig,ensureArchiveConfig,archiveConfigKey,hasArchiveKey} from './archiveConfig.js';
 import {createArchiveStore} from './archiveStore.js';
 import {checkChannelMembership} from '../channelMembership.js';
@@ -27,7 +28,7 @@ export async function upgradeRegisteredArchives(env,after=''){
  const rows=await registered(env),todo=rows.filter(r=>!r.archive?.installed&&r.legacy?.enabled&&(!after||r.groupId>after)).sort((a,b)=>a.groupId.localeCompare(b.groupId)),report=[];
  const me=await api(env,'getMe',{});if(!me.ok||!me.result?.id)return{ok:false,error:'bot_identity_unavailable'};
  for(const item of todo.slice(0,5)){
-  const owner=String(item.legacy.owner||'');if(!OWNER_IDS.includes(owner)){report.push({groupId:item.groupId,activated:false,reason:'owner_access'});continue;}
+  const owner=String(item.legacy.owner||'');if(!isInvestorAdminId(owner)){report.push({groupId:item.groupId,activated:false,reason:'owner_access'});continue;}
   try{
    const chat=await api(env,'getChat',{chat_id:item.groupId});
    if(!chat.ok||!['group','supergroup'].includes(chat.result?.type)||chat.result.username||chat.result.active_usernames?.length){report.push({groupId:item.groupId,activated:false,reason:'private_group_required'});continue;}

@@ -37,6 +37,9 @@ export const ADMIN_COMMANDS = [
   { command: "resetchannel", description: "🔄 عوض کردن کانال محتوا" },
 ];
 
+// Investor archive operators never receive general admin command menus.
+export const INVESTOR_COMMANDS=[...PUBLIC_COMMANDS,{command:'investor_excel',description:'دریافت اکسل به‌روز Investor گروه'}];
+
 // منوی «/» برای کسی که فقط گواهی دارد.
 export const CERT_COMMANDS = [
   ...PUBLIC_COMMANDS,
