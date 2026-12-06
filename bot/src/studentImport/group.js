@@ -80,7 +80,7 @@ async function start(ctx,previous){
 }
 async function document(ctx,bytes,options={}){
   if(!await groupAuth(ctx))return false;
-  const data=new FormData(),name='MetaFactory-'+new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran'}).format(new Date())+'.xlsx';
+  const data=new FormData(),name=options.filename||'MetaFactory-'+new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran'}).format(new Date())+'.xlsx';
   data.set('chat_id',String(ctx.chat.id));data.set('document',new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),name);
   data.set('caption',options.caption||'Students: حساب‌های آماده · Review: موارد نیازمند اصلاح · فقط برگهٔ Students را وارد MetaFactory کنید. ستون Master خالی است.');
   const thread=ctx.message?.message_thread_id||ctx.callbackQuery?.message?.message_thread_id;if(thread)data.set('message_thread_id',String(thread));

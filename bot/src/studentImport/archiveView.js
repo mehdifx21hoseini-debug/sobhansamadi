@@ -79,8 +79,8 @@ export function buildArchiveWorkbook(view) {
       rows: view.rows.map(r => [displayName(r.originalName || r.latinName), typeof r.login === 'string' && /^\d{1,32}$/.test(r.login) ? r.login : '', mentorLabel(r.mentor)]),
       freezeRows: 1, autoFilter: true },
     { name: 'Guide', headers: ['راهنما'], rightToLeft: true, widths: [100], rows: [
-      ['فقط Students برای ورود به MetaFactory است؛ حساب‌های آماده و بدون تکرار همین صفحه. تأیید اتصال در MetaFactory انجام می‌شود.'],
-      ['Sources: مشخصات منتور ارسال‌کننده برای همه حساب‌های همین صفحه؛ فقط برای پیگیری و نه ورود به MetaFactory.'],
+      ['فقط Students برای ورود به MetaFactory است؛ حساب‌های آماده و بدون تکرار این آرشیو. تأیید اتصال در MetaFactory انجام می‌شود.'],
+      ['Sources: مشخصات منتور ارسال‌کننده برای همه حساب‌های این آرشیو؛ فقط برای پیگیری و نه ورود به MetaFactory.'],
       ['Review: فقط نام دانشجو، شماره‌حساب و مشخصات منتور ارسال‌کننده.'],
       ['Folder و Master خالی؛ Mode برابر investor. فایل حاوی اطلاعات محرمانه است.'],
     ] },

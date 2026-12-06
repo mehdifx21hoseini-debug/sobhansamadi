@@ -10,22 +10,22 @@ const TEXT=`Name: Synthetic Student\nPlatform: MT5\nAccount Number: 00123456\nSe
 function actor(env={}){return new StudentImportSession({storage:new Proxy({}, {get(){throw Error('Persistent credentials forbidden');}})},env);}
 function environment(){const raw=new DatabaseSync(':memory:');raw.exec(`CREATE TABLE bot_config(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT); CREATE TABLE user_state(telegram_user_id TEXT PRIMARY KEY,current_flow TEXT,current_step TEXT,temp_data TEXT,phone TEXT,intro_progress INTEGER DEFAULT 0,source_first_seen TEXT,last_interaction_at TEXT,blocked_at TEXT)`);const writes=[],actors=new Map();const env={BOT_TOKEN:TOKEN,STUDENT_ARCHIVE_KEY:'synthetic-archive-root',writes,actors,DB:{raw,prepare(sql){let args=[];return {bind(...v){args=v;writes.push({sql,args:[...v]});return this;},async first(){return raw.prepare(sql).get(...args)||null;},async all(){return {results:raw.prepare(sql).all(...args)};},async run(){writes.push({sql,args});return {meta:{changes:Number(raw.prepare(sql).run(...args).changes)}};}};},async batch(items){raw.exec('BEGIN');try{const results=[];for(const item of items)results.push(await item.run());raw.exec('COMMIT');return results;}catch(error){raw.exec('ROLLBACK');throw error;}}},STUDENT_IMPORT_SESSIONS:{idFromName:x=>x,get(id){if(!actors.has(String(id)))actors.set(String(id),actor(env));return {fetch:(r,init)=>actors.get(String(id)).fetch(r instanceof Request?r:new Request(r,init))};}},close(){for(const a of actors.values())a.destroy();raw.close();}};return env;}
 function transport(t){const old=globalThis.fetch,calls=[],roles=new Map([[OWNER,'administrator'],[OTHER,'administrator'],[String(BOT),'administrator']]);clearAll();globalThis.fetch=async(url,init={})=>{const method=String(url).split('/').pop();const body=init.body instanceof FormData?Object.fromEntries(init.body):JSON.parse(init.body||'{}');calls.push({method,body});const result=method==='getChatMember'?{status:Number(body.chat_id)>0||String(body.chat_id)!==CHAT&&String(body.chat_id)!=='-100111'?roles.get('channelStatus')||'member':roles.get(String(body.user_id))||'member'}:method==='getMe'?{id:BOT,is_bot:true,first_name:'Synthetic',username:'synthetic_bot'}:method==='getChat'?{id:Number(body.chat_id),type:'supergroup',...(roles.get('chatUsername')?{username:roles.get('chatUsername')}:{})}:{message_id:calls.length,date:0,chat:{id:Number(body.chat_id||CHAT),type:'supergroup'}};return Response.json({ok:true,result});};t.after(()=>{globalThis.fetch=old;clearAll();});return {calls,roles};}
-function context(env,{id=OWNER,chat=CHAT,type='supergroup',text,callback,messageId=1,username,anonymous=false,isBot=false}={}){const c={env,from:{id:Number(id),is_bot:isBot,first_name:'Synthetic'},chat:{id:Number(chat),type,...(username?{username}:{})},me:{id:BOT},message:{message_id:messageId,text},api:{getMe:async()=>({id:BOT}),getChatMember:async(chat,user)=>{const r=await fetch('https://api.telegram.org/bot'+TOKEN+'/getChatMember',{body:JSON.stringify({chat_id:chat,user_id:user})});return (await r.json()).result;}},reply:async()=>({message_id:50}),answerCallbackQuery:async()=>{},editMessageReplyMarkup:async()=>{}};if(anonymous)c.message.sender_chat={id:Number(chat),type};if(callback)c.callbackQuery={id:'q',data:callback,message:{message_id:50,chat:c.chat}};return c;}
+function context(env,{id=OWNER,chat=CHAT,type='supergroup',text,callback,messageId=1,username,anonymous=false,isBot=false}={}){const c={env,from:{id:Number(id),is_bot:isBot,first_name:'Synthetic'},chat:{id:Number(chat),type,...(username?{username}:{})},me:{id:BOT},message:{message_id:messageId,text},api:{setMyCommands:async()=>{},getMe:async()=>({id:BOT}),getChatMember:async(chat,user)=>{const r=await fetch('https://api.telegram.org/bot'+TOKEN+'/getChatMember',{body:JSON.stringify({chat_id:chat,user_id:user})});return (await r.json()).result;}},reply:async()=>({message_id:50}),answerCallbackQuery:async()=>{},editMessageReplyMarkup:async()=>{}};if(anonymous)c.message.sender_chat={id:Number(chat),type};if(callback)c.callbackQuery={id:'q',data:callback,message:{message_id:50,chat:c.chat}};return c;}
 async function run(env,options){const {archiveGroupMiddleware}=await import('../src/studentImport/archiveGroup.js');const c=context(env,options);c.from.first_name=options?.name||'Mentor Alpha';c.from.username='synthetic_mentor';c.update={update_id:options?.order||options?.messageId||1};if(options?.origin)c.message.forward_origin=options.origin;if(Object.hasOwn(options||{},'caption')){c.message.caption=options.caption;delete c.message.text;}if(options?.edited){c.editedMessage=c.message;delete c.message;}let passed=false;await archiveGroupMiddleware()(c,async()=>{passed=true;});return {...c,passed};}
 const buttons=calls=>calls.flatMap(c=>c.body?.reply_markup?.inline_keyboard?.flat()||[]).map(b=>b.callback_data).filter(Boolean);
 const config=env=>JSON.parse(env.DB.raw.prepare('SELECT value FROM bot_config WHERE key=?').get('student_archive_group_'+CHAT).value);
 const cb=(env,action,id=OWNER)=>`SA:${config(env).nonce}:${id}:${action}`;
-async function started(env,calls){await run(env,{text:'/import_student'});assert.equal(Boolean(config(env).receive),false);await run(env,{callback:cb(env,'on')});assert.equal(Boolean(config(env).receive),true);}
+async function started(env,calls){await run(env,{text:'/investor_excel'});assert.equal(Boolean(config(env).receive),true);}
 async function archive(env,action,patch={}){const a=env.actors.get('archive:'+CHAT)||actor(env);return a.fetch(new Request('https://test/',{method:'POST',body:JSON.stringify({scope:'archive',groupId:CHAT,caller:OWNER,nonce:config(env).nonce,groupAuthorized:true,action,...patch})}));}
 async function excel(env){const r=await archive(env,'excel');assert.equal(r.status,200);return unzip(new Uint8Array(await r.arrayBuffer()));}
 function unzip(bytes){const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),files={};let p=0;while(v.getUint32(p,true)===0x04034b50){assert.equal(v.getUint16(p+8,true),0);const size=v.getUint32(p+18,true),n=v.getUint16(p+26,true),e=v.getUint16(p+28,true),start=p+30+n+e;files[new TextDecoder().decode(bytes.slice(p+30,p+30+n))]=new TextDecoder().decode(bytes.slice(start,start+size));p=start+size;}return files;}
 const decode=s=>s.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 const rows=xml=>[...xml.matchAll(/<row[^>]*>(.*?)<\/row>/gs)].map(m=>[...m[1].matchAll(/<t xml:space="preserve">(.*?)<\/t>/gs)].map(c=>decode(c[1])));
-await test('consent, idempotent install, nine automatic accounts and encrypted SQL bindings',async t=>{
+await test('automatic activation, idempotent install, nine automatic accounts and encrypted SQL bindings',async t=>{
  const env=environment();t.after(()=>env.close());const {calls}=transport(t);
- await run(env,{text:'/import_student'});const nonce=config(env).nonce;assert.match(nonce,/^[a-f0-9]{16}$/);assert.equal(Boolean(config(env).receive),false);
- await run(env,{text:TEXT,messageId:2});assert.equal((await archive(env,'status').then(r=>r.json())).totalRows,0);
- await run(env,{callback:cb(env,'on')});await run(env,{text:'/import_student'});assert.equal(config(env).nonce,nonce);
+ await run(env,{text:'/investor_excel'});const nonce=config(env).nonce;assert.match(nonce,/^[a-f0-9]{16}$/);assert.equal(Boolean(config(env).receive),true);
+ await run(env,{text:'Unrelated discussion',messageId:2});assert.equal((await archive(env,'status').then(r=>r.json())).totalRows,0);
+ await run(env,{callback:cb(env,'on')});await run(env,{text:'/investor_excel'});assert.equal(config(env).nonce,nonce);
  for(let i=0;i<9;i++)await run(env,{text:TEXT.replace('00123456','00'+(700000+i)),messageId:10+i});
  const status=await archive(env,'status').then(r=>r.json());assert.equal(status.totalMessages,9);assert.equal(status.totalRows,9);
  assert.equal(rows((await excel(env))['xl/worksheets/sheet1.xml']).length,10);
@@ -42,7 +42,7 @@ await test('every callback binds caller/group; other admin can open their own pa
  for(const action of ['on','off','excel','issues','status'])for(const identity of [{id:OTHER},{chat:'-100111'},{chat:OWNER,type:'private'}]){
   const before=calls.length;await run(env,{...identity,callback:cb(env,action)});assert.ok(!calls.slice(before).some(c=>c.method==='sendDocument'));assert.equal(Boolean(config(env).receive),true);
  }
- await run(env,{id:OTHER,text:'/import_student',messageId:7});assert.ok(buttons(calls).includes(cb(env,'excel',OTHER)));await run(env,{id:OTHER,callback:cb(env,'excel',OTHER)});assert.ok(calls.some(c=>c.method==='sendDocument'));
+ await run(env,{id:OTHER,text:'/investor_excel',messageId:7});assert.ok(buttons(calls).includes(cb(env,'excel',OTHER)));await run(env,{id:OTHER,callback:cb(env,'excel',OTHER)});assert.ok(calls.some(c=>c.method==='sendDocument'));
 });
 await test('control permissions remain strict after member intake scope expansion',async t=>{
  const env=environment();t.after(()=>env.close());const {calls,roles}=transport(t);await started(env,calls);
@@ -107,8 +107,8 @@ await test('duplicate on page two is deduplicated against earlier page, not expo
   const login=i===200?'00800000':'00'+(800000+i);
   const r=await archive(env,'ingest',{text:TEXT.replace('00123456',login),messageId:1000+i,order:1000+i,mentor:{id:OWNER,name:'Mentor Alpha',username:'synthetic_mentor'}});assert.equal(r.status,200);
  }
- const first=await archive(env,'excel');const cursor=first.headers.get('X-Archive-Next');assert.ok(cursor);assert.equal(rows(unzip(new Uint8Array(await first.arrayBuffer()))['xl/worksheets/sheet1.xml']).length,201);
- const second=await archive(env,'excel',{cursor});assert.equal(rows(unzip(new Uint8Array(await second.arrayBuffer()))['xl/worksheets/sheet1.xml']).length,1);
+ const first=await archive(env,'excel');assert.equal(first.headers.get('X-Archive-Next'),'');assert.ok(first.headers.get('X-Archive-Generated-At'));assert.equal(rows(unzip(new Uint8Array(await first.arrayBuffer()))['xl/worksheets/sheet1.xml']).length,201);
+ const second=await archive(env,'excel',{cursor:'rs.0'});assert.equal(rows(unzip(new Uint8Array(await second.arrayBuffer()))['xl/worksheets/sheet1.xml']).length,201);
 });
 await test('parallel archive requests serialize and retain no binary Response in actor queue',async t=>{
  const env=environment();t.after(()=>env.close());const {calls}=transport(t);await started(env,calls);
@@ -124,7 +124,7 @@ await test('identified non-owner member ingests with actual mentor ID but cannot
   await run(env,{id:'42',callback:cb(env,action,'42')});await run(env,{id:'42',callback:cb(env,action)});
   assert.equal((await archive(env,action,{caller:'42',senderVerified:true})).status,403);
  }
- await run(env,{id:'42',text:'/import_student',messageId:3001});assert.ok(!calls.slice(before).some(c=>c.method==='sendDocument'));assert.ok(!buttons(calls.slice(before)).length);assert.equal(Boolean(config(env).receive),true);
+ await run(env,{id:'42',text:'/investor_excel',messageId:3001});assert.ok(!calls.slice(before).some(c=>c.method==='sendDocument'));assert.ok(!buttons(calls.slice(before)).length);assert.equal(Boolean(config(env).receive),true);
  assert.ok(!JSON.stringify(env.writes).includes(SECRET));
 });
 await test('non-owner ingest RPC requires sender verification and exact caller/mentor match',async t=>{
@@ -143,7 +143,7 @@ await test('registered-only configuration filters member intake both controller 
 });
 await test('member cannot enroll unconfigured group via command, data or forged callback',async t=>{
  const env=environment();t.after(()=>env.close());const {calls}=transport(t);
- for(const input of [{text:'/import_student'},{text:TEXT},{callback:'SA:'+ 'a'.repeat(16)+':42:on'}])await run(env,{id:'42',...input});
+ for(const input of [{text:'/investor_excel'},{text:TEXT},{callback:'SA:'+ 'a'.repeat(16)+':42:on'}])await run(env,{id:'42',...input});
  assert.equal(env.actors.size,0);assert.equal(env.DB.raw.prepare('SELECT count(*) AS n FROM bot_config').get().n,0);assert.ok(!calls.some(c=>c.method==='sendDocument'));
 });
 await test('member intake rejects left/kicked/restricted nonmember, bot, anonymous, public group and channel leaver',async t=>{
@@ -169,7 +169,7 @@ await test('first member can migrate a legacy enrollment only after revalidating
 });
 await test('editing credentials into a slash command, blank caption or import command withdraws without opening a panel',async t=>{
  const env=environment();t.after(()=>env.close());const {calls}=transport(t);await started(env,calls);
- for(const [offset,edit] of [[0,{text:'/removed'}],[1,{caption:''}],[2,{text:'/import_student'}]]){
+ for(const [offset,edit] of [[0,{text:'/removed'}],[1,{caption:''}],[2,{text:'/investor_excel'}]]){
   const messageId=4000+offset,order=5000+offset*10;
   await run(env,{text:TEXT,messageId,order});assert.equal((await archive(env,'status').then(r=>r.json())).totalRows,1);
   const nonce=config(env).nonce,before=calls.length;
@@ -202,7 +202,7 @@ await test('member policy tightening still permits verified member edit withdraw
 });
 await test('whole createBot receives empty edited caption and import-command edits as withdrawals, not new commands',async t=>{
  const env=environment();t.after(()=>env.close());const {calls}=transport(t);await started(env,calls);const {createBot}=await import('../src/bot.js');const bot=createBot(TOKEN,env,{id:BOT,is_bot:true,first_name:'Synthetic',username:'synthetic_bot'});
- for(const [id,edit] of [[4300,{caption:'',document:{file_id:'synthetic-caption',file_unique_id:'synthetic-caption'}}],[4301,{text:'/import_student'}]]){
+ for(const [id,edit] of [[4300,{caption:'',document:{file_id:'synthetic-caption',file_unique_id:'synthetic-caption'}}],[4301,{text:'/investor_excel'}]]){
   const base={message_id:id,date:0,chat:{id:Number(CHAT),type:'supergroup'},from:{id:42,is_bot:false,first_name:'Member Mentor'}};
   await bot.handleUpdate({update_id:id*2,message:{...base,text:TEXT}});assert.equal((await archive(env,'status').then(r=>r.json())).totalRows,1);
   const before=calls.length;await bot.handleUpdate({update_id:id*2+1,edited_message:{...base,...edit,edit_date:1}});
@@ -214,4 +214,61 @@ await test('whole createBot receives empty edited caption and import-command edi
 await test('webhook required update contract includes normal and edited messages for archival withdrawals',async()=>{
  const {REQUIRED_UPDATES}=await import('../src/worker.js');assert.ok(REQUIRED_UPDATES.includes('message'));assert.ok(REQUIRED_UPDATES.includes('edited_message'));
  assert.ok(REQUIRED_UPDATES.includes('channel_post'));assert.ok(REQUIRED_UPDATES.includes('edited_channel_post'));
+});
+await test('mixed-topic group ignores unrelated files and text, generic passwords, phones and missing logins without writes or acknowledgements',async t=>{
+ const env=environment();t.after(()=>env.close());const {calls}=transport(t);await started(env,calls);
+ await archive(env,'status');const before=calls.length,writes=env.writes.length;
+ const irrelevant=['جلسه فردا برگزار می‌شود','شماره حساب: 00123456\nموضوع: ثبت نام','Investor Password: SyntheticOnly8!','Name: Synthetic Student\nPhone: 09123456789\nInvestor Password: SyntheticOnly8!',TEXT.replace('Investor Password','Password'),TEXT.replace('Investor Password','Master Password')];
+ let n=6000;for(const text of irrelevant)await run(env,{text,messageId:n++});
+ await run(env,{caption:'فایل جزوه جلسه',messageId:n++});
+ const {createBot}=await import('../src/bot.js');const bot=createBot(TOKEN,env,{id:BOT,is_bot:true,first_name:'Synthetic',username:'synthetic_bot'});
+ await bot.handleUpdate({update_id:n,message:{message_id:n++,date:0,chat:{id:Number(CHAT),type:'supergroup'},from:{id:42,is_bot:false,first_name:'Mentor'},caption:'فایل آموزشی جلسه',document:{file_id:'synthetic-unrelated-file',file_unique_id:'synthetic-unrelated'}}});
+ assert.equal(env.writes.length,writes);assert.equal(calls.length,before);assert.equal((await archive(env,'status').then(r=>r.json())).totalRows,0);
+ const known=env.DB.raw.prepare('SELECT count(*) n FROM student_archive_messages').get().n;
+ await run(env,{text:'ویرایش یک پیام نامرتبط',messageId:n++,order:9000,edited:true});
+ assert.equal(env.DB.raw.prepare('SELECT count(*) n FROM student_archive_messages').get().n,known);
+ assert.ok(!calls.slice(before).some(c=>c.method==='sendMessage'||c.method==='getFile'));
+});
+await test('removed private import cannot start, cached SI buttons and Investor credentials never enter forms or AI',async t=>{
+ const env=environment();t.after(()=>env.close());const {calls}=transport(t);const {createBot}=await import('../src/bot.js');
+ const bot=createBot(TOKEN,env,{id:BOT,is_bot:true,first_name:'Synthetic',username:'synthetic_bot'});
+ for(const [i,text] of ['/import_student','آماده‌سازی اطلاعات دانشجو',TEXT,'Investor Password: NoLoginSynthetic9!'].entries())await bot.handleUpdate({update_id:7000+i,message:{message_id:7000+i,date:0,chat:{id:Number(OWNER),type:'private'},from:{id:Number(OWNER),is_bot:false,first_name:'Admin'},text}});
+ assert.equal(env.actors.size,0);assert.ok(!env.DB.raw.prepare('SELECT current_flow FROM user_state WHERE telegram_user_id=?').get(OWNER)?.current_flow);
+ assert.ok(!JSON.stringify(env.writes).includes(SECRET));assert.ok(!calls.some(c=>/generateContent|getFile|sendDocument/.test(c.method)));
+ const {ADMIN_COMMANDS}=await import('../src/commands/registry.js');assert.ok(!ADMIN_COMMANDS.some(c=>c.command==='import_student'));assert.ok(ADMIN_COMMANDS.some(c=>c.command==='investor_excel'));
+ const {mainMenuKeyboard}=await import('../src/menu.js');const keyboard=await mainMenuKeyboard(null,context(env,{id:OWNER,chat:OWNER,type:'private'}));assert.ok(!JSON.stringify(keyboard).includes('آماده‌سازی اطلاعات دانشجو'));assert.ok(JSON.stringify(keyboard).includes('دریافت اکسل Investor'));
+});
+await test('private admin one-click export returns full current snapshot and every button rechecks group role',async t=>{
+ const env=environment();t.after(()=>env.close());const {calls,roles}=transport(t);await started(env,calls);await run(env,{text:TEXT,messageId:7100});
+ const {archivePrivateMiddleware}=await import('../src/studentImport/archivePrivate.js');
+ const invoke=async(options={})=>{const c=context(env,{id:OWNER,chat:OWNER,type:'private',...options});await archivePrivateMiddleware()(c,async()=>assert.fail('Private export cannot fall through'));};
+ await invoke({text:'دریافت اکسل Investor'});let document=calls.findLast(c=>c.method==='sendDocument').body.document;
+ assert.equal(rows(unzip(new Uint8Array(await document.arrayBuffer()))['xl/worksheets/sheet1.xml']).length,2);assert.match(document.name,/MetaFactory-.*T.*Z.xlsx/);
+ await run(env,{text:TEXT.replace('00123456','00999999'),messageId:7101});
+ await invoke({text:'/investor_excel'});document=calls.findLast(c=>c.method==='sendDocument').body.document;assert.equal(rows(unzip(new Uint8Array(await document.arrayBuffer()))['xl/worksheets/sheet1.xml']).length,3);
+ const callback=`AX:${CHAT}:${config(env).nonce}:${OWNER}:excel`;
+ for(const options of [{id:OTHER,chat:OTHER},{callback:'AX:'+CHAT+':'+config(env).nonce+':'+OTHER+':excel'},{chat:OTHER}]){const before=calls.length;await invoke({callback,...options});assert.ok(!calls.slice(before).some(c=>c.method==='sendDocument'));}
+ roles.set(OWNER,'member');const before=calls.length;await invoke({callback});assert.ok(!calls.slice(before).some(c=>c.method==='sendDocument'));
+});
+await test('authorized admin first relevant message automatically enrolls, group member cannot bootstrap it',async t=>{
+ const env=environment();t.after(()=>env.close());const {roles}=transport(t);
+ await run(env,{id:'42',text:TEXT,messageId:7200});assert.equal(env.actors.size,0);
+ roles.set(OWNER,'member');await run(env,{text:TEXT,messageId:7201});assert.equal(env.actors.size,0);
+ roles.set(OWNER,'administrator');await run(env,{text:TEXT,messageId:7202});assert.equal(Boolean(config(env).receive),true);assert.equal((await archive(env,'status').then(r=>r.json())).totalRows,1);
+});
+await test('two accounts in one relevant message keep order; edited non-Investor content removes only that message',async t=>{
+ const env=environment();t.after(()=>env.close());const {calls}=transport(t);await started(env,calls);
+ const block=TEXT.replace('Platform: MT5\n','')+'\nPlatform: MT5';
+ await run(env,{text:block+'\n\n'+block.replace('00123456','00987654'),messageId:7300,order:7300});
+ assert.equal((await archive(env,'status').then(r=>r.json())).totalRows,2);
+ await run(env,{text:TEXT.replace('00123456','00888888'),messageId:7301,order:7301});
+ await run(env,{text:TEXT.replace('Investor Password','Password'),messageId:7300,order:7302,edited:true});
+ assert.equal((await archive(env,'status').then(r=>r.json())).totalRows,1);const out=rows((await excel(env))['xl/worksheets/sheet1.xml']);assert.equal(out[1][2],'00888888');
+});
+
+await test('my_chat_member activation requires registered promoting admin and preserves group-only scope',async t=>{
+ const env=environment();t.after(()=>env.close());transport(t);const {createBot}=await import('../src/bot.js');const bot=createBot(TOKEN,env,{id:BOT,is_bot:true,first_name:'Synthetic',username:'synthetic_bot'});
+ const member={chat:{id:Number(CHAT),type:'supergroup'},date:0,old_chat_member:{status:'member',user:{id:BOT,is_bot:true,first_name:'Synthetic'}},new_chat_member:{status:'administrator',user:{id:BOT,is_bot:true,first_name:'Synthetic'}}};
+ await bot.handleUpdate({update_id:7400,my_chat_member:{...member,from:{id:42,is_bot:false,first_name:'Unregistered'}}});assert.equal(env.actors.size,0);
+ await bot.handleUpdate({update_id:7401,my_chat_member:{...member,from:{id:Number(OWNER),is_bot:false,first_name:'Admin'}}});assert.equal(Boolean(config(env).receive),true);assert.equal(config(env).owner,OWNER);
 });

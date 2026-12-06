@@ -1,4 +1,4 @@
-export const ARCHIVE_REQUIRED_UPDATES=['message','edited_message','callback_query','channel_post','edited_channel_post'];
+export const ARCHIVE_REQUIRED_UPDATES=['message','edited_message','callback_query','channel_post','edited_channel_post','my_chat_member'];
 import {OWNER_IDS,OWNER_ID} from '../owner.js';
 import {readArchiveConfig,ensureArchiveConfig,archiveConfigKey,hasArchiveKey} from './archiveConfig.js';
 import {createArchiveStore} from './archiveStore.js';
@@ -49,12 +49,13 @@ export async function selfTestArchive(env){
  try{
   config=await ensureArchiveConfig(env,groupId,OWNER_ID,{receive:true});
   stage='save';const saved=await(await call({action:'ingest',messageId:1,order:1,text:'Name: Synthetic Student\nPlatform: MT4\nAccount Number: 00123456\nServer: WMMarkets-DEMO\nInvestor Password: Synthetic<&9!',mentor:{id:OWNER_ID,name:'Synthetic Mentor',username:'synthetic_mentor'}})).json();if(!saved.ok)throw 0;
+  stage='ignore-unrelated';const ignored=await(await call({action:'ingest',messageId:3,order:3,text:'Name: Synthetic Other\nAccount Number: 00777777\nPassword: NeverPersistSynthetic9!',mentor:{id:OWNER_ID,name:'Synthetic Mentor'}})).json();if(!ignored.ok||!ignored.ignored||ignored.changed)throw 0;
   stage='read-back';const status=await(await call({action:'status'})).json();if(status.totalRows!==1)throw 0;
   stage='excel';const excel=await call({action:'excel'}),data=new Uint8Array(await excel.arrayBuffer()),xml=new TextDecoder().decode(data);if(data[0]!==80||data[1]!==75||!xml.includes('00123456')||!xml.includes('Synthetic&lt;&amp;9!')||!xml.includes('name="Sources"'))throw 0;
-  stage='errors';const savedBad=await(await call({action:'ingest',messageId:2,order:2,text:'Name: Missing Synthetic Student\nPlatform: MT4\nServer: WMMarkets-DEMO\nInvestor Password: HiddenSynthetic8!',mentor:{id:OWNER_ID,name:'Synthetic Mentor',username:'synthetic_mentor'}})).json();if(!savedBad.ok)throw 0;
+  stage='errors';const savedBad=await(await call({action:'ingest',messageId:2,order:2,text:'Account Number: 00987654\nName: Missing Synthetic Student\nPlatform: MT4\nServer: Demo\nInvestor Password: HiddenSynthetic8!',mentor:{id:OWNER_ID,name:'Synthetic Mentor',username:'synthetic_mentor'}})).json();if(!savedBad.ok)throw 0;
   const errors=await(await call({action:'issues'})).json();if(!errors.ok||errors.errors?.length!==1||JSON.stringify(errors).includes('HiddenSynthetic8!'))throw 0;
   stage='erase';await store.clear(groupId);if((await store.status(groupId)).totalRows!==0)throw 0;
-  return{ok:true,encrypted_persistence:true,accounts_verified:2,excel_password_exact:true,mentor_report:true,minimal_errors:true,test_rows_erased:true,telegram_messages_sent:0};
+  return{ok:true,encrypted_persistence:true,accounts_verified:2,excel_password_exact:true,mentor_report:true,minimal_errors:true,irrelevant_ignored:true,test_rows_erased:true,telegram_messages_sent:0};
  }catch{return{ok:false,stage};}
  finally{await store.clear(groupId).catch(()=>{});if(config)await env.DB.prepare('DELETE FROM bot_config WHERE key=? AND json_extract(value,\'$.nonce\')=?').bind(archiveConfigKey(groupId),config.nonce).run().catch(()=>{});}
 }

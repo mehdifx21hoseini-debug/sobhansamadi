@@ -1,7 +1,7 @@
 import {OWNER_IDS} from '../owner.js';
 import {createArchiveStore} from './archiveStore.js';
 import {buildArchiveView,buildArchiveWorkbook,errorPages} from './archiveView.js';
-import {parseFlexibleStudentMessage} from './flexible.js';
+import {investorArchiveRows} from './archiveFilter.js';
 import {readArchiveConfig,setArchiveReceiving,hasArchiveKey} from './archiveConfig.js';
 const result=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 export async function handleArchiveRequest(env,body){
@@ -18,6 +18,7 @@ export async function handleArchiveRequest(env,body){
  if(body.action==='status')return result({ok:true,receive:!!config.receive,...await store.status(body.groupId)});
  if(body.action==='withdraw'){
   if(!Number.isSafeInteger(body.messageId)||body.messageId<=0||!Number.isSafeInteger(body.order)||body.order<0)return result({ok:false,error:'input'},400);
+  if(!await store.hasMessage(body.groupId,body.messageId))return result({ok:true,changed:false,ignored:true});
   const saved=await store.deleteMessage(body.groupId,body.messageId,body.order);
   return result({ok:true,changed:!!saved.changed,removed:true,...await store.status(body.groupId)});
  }
@@ -25,7 +26,11 @@ export async function handleArchiveRequest(env,body){
   if(!config.receive)return result({ok:false,error:'paused'},409);
   if(typeof body.text!=='string'||body.text.length>12000||!Number.isSafeInteger(body.messageId)||body.messageId<=0||!Number.isSafeInteger(body.order)||body.order<0)return result({ok:false,error:'input'},400);
   if(String(body.mentor?.id)!==String(body.caller))return result({ok:false,error:'forbidden'},403);
-  const rows=parseFlexibleStudentMessage(body.text,body.messageId,{investorConfirmed:true});
+  const rows=investorArchiveRows(body.text,body.messageId);
+  if(!rows.length){
+   if(body.edited===true&&await store.hasMessage(body.groupId,body.messageId)){const saved=await store.deleteMessage(body.groupId,body.messageId,body.order);return result({ok:true,changed:!!saved.changed,removed:true,...await store.status(body.groupId)});}
+   return result({ok:true,changed:false,ignored:true});
+  }
   let saved;
   for(let attempt=0;attempt<3;attempt++){
     try{saved=await store.saveMessage({groupId:String(body.groupId),messageId:body.messageId,order:body.order,rows,mentor:body.mentor,origin:body.origin});break;}
@@ -34,10 +39,11 @@ export async function handleArchiveRequest(env,body){
   return result({ok:true,changed:!!saved.changed,receivedRows:rows.length,...await store.status(body.groupId)});
  }
  if(body.action==='issues'||body.action==='excel'){
-  const page=await store.readPage(body.groupId,body.cursor||'',200),view=buildArchiveView(page);
+  const page=await store.readAll(body.groupId);
+  const view=buildArchiveView(page),generatedAt=new Date().toISOString();
   if(body.action==='issues')return result({ok:true,errors:view.errors,pages:errorPages(view),nextCursor:view.nextCursor||'',totalRows:view.totalRows,totalMessages:view.totalMessages});
   const bytes=buildArchiveWorkbook(view);
-  return new Response(bytes,{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Cache-Control':'no-store','X-Archive-Next':view.nextCursor||'','X-Archive-Total':String(view.totalRows||0)}});
+  return new Response(bytes,{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Cache-Control':'no-store','X-Archive-Next':view.nextCursor||'','X-Archive-Total':String(view.totalRows||0),'X-Archive-Generated-At':generatedAt}});
  }
  return result({ok:false,error:'invalid'},400);
 }
