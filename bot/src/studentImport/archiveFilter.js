@@ -1,7 +1,7 @@
 import {parseFlexibleStudentMessage} from './flexible.js';
-const typedInvestor=/(?:invest(?:or|ot)\s+password|read[ -]only\s+password|رمز\s*(?:اینوستور|سرمایه[‌ ]گذار)|پسورد\s*اینوستور)\s*[:：=]/iu;
-const credential=/(?:password|پسورد|رمز|master)\s*[:：=]/iu;
-const accountLabel=/(?:account\s*(?:number|no\.?)|شماره[‌ ]*حساب|اکانت)\s*[:：=]/iu;
+const typedInvestor=/(?:invest(?:or|ot)\s+(?:password|pass)|read[ -]only\s+(?:password|pass)|رمز\s*(?:اینوستور|سرمایه[‌ ]گذار)|پسورد\s*اینوستور)\s*[:：=]/iu;
+const credential=/(?:password|pass|پسورد|رمز|master)\s*[:：=]/iu;
+const accountLabel=/(?:account\s*(?:number|no\.?)|log|شماره[‌ ]*حساب|اکانت)\s*[:：=]/iu;
 const platform=/(?:\bmt\s*[45۴۵٤٥](?![\p{L}\p{N}])|meta\s*trader\s*[45۴۵٤٥]|متاتریدر\s*[45۴۵٤٥])/iu;
 const tradingContext=/(?:wm\s*markets?|دبلیو\s*ام\s*مارکت|ویندزور|windsor|(?:broker(?: name)?|بروکر|server|سرور)\s*[:：=]|[\p{L}\p{N}]+[-_.](?:real|demo|live)[-_.]?\d*)/iu;
 const accountLikeLine=/^\s*[✅✔☑️]*\s*[۰-۹٠-٩0-9][۰-۹٠-٩0-9.eE+\-]{2,}(?:\s+شماره\s*حساب(?:\s+(?:Real|Demo))?)?\s*$/imu;

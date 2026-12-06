@@ -7,8 +7,8 @@ function tidy(s) {
   const label=/^([^:：=]{1,70})\s*[:：=]/u.exec(stripped);
   return label&&kind(label[1])!=='metadata'?stripped:line;
 }
-const masterRE=/(?:master(?:\s+password)?|trading\s+password|رمز\s*(?:مستر|اصلی|معامل[هۀ]‌?گر)|پسورد\s*مستر)(?:\s*[:：=]|\s+\S)/iu;
-const brokerRE=/^(?:wm\s*markets?|windsor|ویندزور|بروکر\s*معتمد|معتمد|دبلیو\s*ام\s*مارکت)(?:\s+mt\s*[45])?$/iu;
+const masterRE=/(?:master(?:\s+password)?|trading\s+(?:password|pass)|رمز\s*(?:مستر|اصلی|معامل[هۀ]‌?گر)|پسورد\s*مستر)(?:\s*[:：=]|\s+\S)/iu;
+const brokerRE=/^(?:wm\s*markets?|motamed|windsor|ویندزور|بروکر\s*معتمد|معتمد|دبلیو\s*ام\s*مارکت)(?:\s+mt\s*[45])?$/iu;
 const platformRE=/(?:\bmt\s*|meta\s*trader\s*|متاتریدر\s*)([45۴۵٤٥])/iu;
 const fullServerRE=/^[\p{L}\p{N}][\p{L}\p{N} ._()\-]*[-_.](?:demo|real|live|server|mt[45])(?:[-_.]?\d+)?$/iu;
 const nameRE=/^[\p{L}][\p{L}\s'’().\-\u200c]+$/u;
@@ -23,10 +23,13 @@ function introduction(s) {
 }
 function kind(label) {
   const s=label.toLowerCase().replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/\u200c/g,' ').trim();
-  if(/master|trading password|مستر|رمز اصلی/.test(s)) return 'master';
-  if(/^(?:invest(?:or|ot) password|read[ -]only password|رمز (?:اینوستور|سرمایه گذار)|پسورد اینوستور)$/.test(s)) return 'investor';
-  if(/^(?:password|رمز|پسورد)$/.test(s)) return 'generic';
-  if(/^(?:account number|account no\.?|account|login|شماره حساب|اکانت|حساب)$/.test(s)) return 'login';
+  if(/master|trading (?:password|pass)|مستر|رمز اصلی/.test(s)) return 'master';
+  if(/^(?:invest(?:or|ot) (?:password|pass)|read[ -]only (?:password|pass)|رمز (?:اینوستور|سرمایه گذار)|پسورد اینوستور)$/.test(s)) return 'investor';
+  if(/^(?:password|pass|رمز|پسورد)$/.test(s)) return 'generic';
+  if(/^(?:account number|account no\.?|account|login|log|شماره حساب|اکانت|حساب)$/.test(s)) return 'login';
+  if(/^(?:first name|firstname|given name|نام کوچک)$/.test(s)) return 'given';
+  if(/^(?:last name|lastname|surname|family name)$/.test(s)) return 'family';
+  if(/^(?:mt\s*[45۴۵٤٥]|meta\s*trader\s*[45۴۵٤٥]|متاتریدر\s*[45۴۵٤٥])$/iu.test(s)) return 'platformServer';
   if(/^(?:full name|name|نام|نام کامل|نام و نام خانوادگی|نام خانوادگی)$/.test(s)) return 'name';
   if(/^(?:english name|latin name|نام لاتین|نام انگلیسی)$/.test(s)) return 'latin';
   if(/^(?:server(?: name)?(?:\s*\(real\s*\/\s*demo\))?|سرور|نام سرور)$/.test(s)) return 'server';
@@ -59,7 +62,7 @@ function parseOne(lines,index,confirmed,master) {
     safe.push('Master Password:');
     return parseStudentMessage(safe.join('\n'),index).map(r=>({...r,investorPassword:'',passwordSource:''}));
   }
-  const fields={name:[],latin:[],login:[],server:[],platform:[],investor:[],generic:[],broker:[],type:[]};
+  const fields={name:[],given:[],family:[],latin:[],login:[],server:[],platform:[],investor:[],generic:[],broker:[],type:[]};
   const bare=[]; let awaiting='';
   for(const line of lines) {
     const m=/^([^:：=]{1,70})\s*[:：=]\s*(.*)$/u.exec(line);
@@ -67,9 +70,29 @@ function parseOne(lines,index,confirmed,master) {
       const k=kind(m[1]);awaiting='';
       if(k==='master')continue;
       if(k==='metadata')continue;
+      if(k==='platformServer'){const platform=m[1].match(platformRE);fields.platform.push('MT'+digits(platform[1]));if(m[2].trim())fields.server.push(m[2].trim());continue;}
       if(m[2]) fields[k].push(m[2].trim());else awaiting=k;
     } else if(awaiting) {fields[awaiting].push(line);awaiting='';}
     else bare.push(line);
+  }
+  // Join explicitly separate name parts only when their ownership is unique.
+  // A full Name plus a contradictory surname must remain a review item.
+  let namePartsAmbiguous=false;
+  if(fields.family.length){
+    const starts=uniq(fields.given.length?fields.given:fields.name),families=uniq(fields.family);
+    if(starts.length===1&&families.length===1){
+      const first=starts[0],last=families[0];
+      const alreadyFull=first.toLocaleLowerCase().endsWith(' '+last.toLocaleLowerCase());
+      const canJoin=fields.given.length>0||first.split(/\s+/).length===1;
+      if(alreadyFull||canJoin){
+        const joined=alreadyFull?first:first+' '+last;
+        if(fields.given.length&&fields.name.some(name=>name!==joined&&name!==first))namePartsAmbiguous=true;
+        else fields.name=[joined];
+      }else namePartsAmbiguous=true;
+    }else namePartsAmbiguous=true;
+  }else if(fields.given.length){
+    if(!fields.name.length)fields.name=fields.given;
+    else if(fields.given.some(name=>!fields.name.includes(name)))namePartsAmbiguous=true;
   }
   // حساب: دمو describes account type, never a login.
   fields.login=fields.login.filter(v=>{const t=typeOf(v);if(t){fields.type.push(t);return false;}return true;});
@@ -94,7 +117,7 @@ function parseOne(lines,index,confirmed,master) {
   const names=candidates.filter(s=>!fields.login.some(v=>{const i=lines.findIndex(l=>digits(l)===digits(v));return i>=0&&lines[i+1]===s;})&&nameRE.test(s)&&s.split(/\s+/).length>=2&&!/اسم (?:حساب|ایمیل)|هستم|میاره|توضیح|لطفا|لطفاً/u.test(s));
   if(!fields.name.length && names.length===1)fields.name.push(names[0]);
   const usedNames=new Set(names);
-  const loginPosition=lines.findIndex(s=>fields.login.some(v=>digits(s)===digits(v)||new RegExp('^(?:Account(?: Number)?|Login|شماره حساب|اکانت)\\s*[:：=]\\s*'+digits(v)+'$','iu').test(digits(s))||new RegExp('^'+digits(v)+'\\s+شماره\\s*حساب(?:\\s+(?:Real|Demo))?$','iu').test(digits(s))));
+  const loginPosition=lines.findIndex(s=>fields.login.some(v=>digits(s)===digits(v)||new RegExp('^(?:Account(?: Number| No\\.?)?|Login|Log|شماره حساب|اکانت)\\s*[:：=]\\s*'+digits(v)+'$','iu').test(digits(s))||new RegExp('^'+digits(v)+'\\s+شماره\\s*حساب(?:\\s+(?:Real|Demo))?$','iu').test(digits(s))));
   const slot=[]; let bounded=false;
   if(loginPosition>=0) for(const line of lines.slice(loginPosition+1)) {
     if(brokerRE.test(line)||typeOf(line)||platformRE.test(line)||/^(?:broker(?: name)?|بروکر|نام بروکر|server|سرور|نوع حساب)\s*[:：=]/iu.test(line)){bounded=true;break;}
@@ -123,7 +146,7 @@ function parseOne(lines,index,confirmed,master) {
   for(const [k,label]of Object.entries(labels))for(const value of fields[k])canonical.push(`${label}: ${value}`);
   if(master)canonical.push('Master Password:');
   const result=parseStudentMessage(canonical.join('\n'),index);
-  const ambiguous=(!explicit&&accountCandidates.length>1)||(!fields.name.length&&names.length>1)||passwords.length>1&& !fields.investor.length;
+  const ambiguous=namePartsAmbiguous||(!explicit&&accountCandidates.length>1)||(!fields.name.length&&names.length>1)||passwords.length>1&& !fields.investor.length;
   for(const r of result){if(ambiguous)r.issues.push(association);r.passwordSource=master?'':fields.investor.length?(confirmed&&!lines.some(s=>/^.*(?:invest(?:or|ot)|read.only|اینوستور|سرمایه).*[:：=]/iu.test(s))?'confirmed':'explicit'):'';}
   return result;
 }
@@ -132,11 +155,11 @@ export function parseFlexibleStudentMessage(text,messageIndex=1,{investorConfirm
   const lines=text.split(/\r?\n/).map(tidy).filter(Boolean).map(introduction);
   const master=masterRE.test(text)||lines.some(s=>/^(?:master(?: password)?|trading password|رمز (?:مستر|اصلی)|پسورد مستر)\s*[:：=]?$/iu.test(s));
   if(master)return parseOne(lines,messageIndex,investorConfirmed,true);
-  const mixedCredential=lines.some(s=>/(?:invest(?:or|ot) password|read.only password|رمز اینوستور)\s*[:：=].*(?:password|پسورد|رمز)\s*[:：=]/iu.test(s));
+  const mixedCredential=lines.some(s=>/(?:invest(?:or|ot) (?:password|pass)|read.only (?:password|pass)|رمز اینوستور)\s*[:：=].*(?:password|pass|پسورد|رمز)\s*[:：=]/iu.test(s));
   if(mixedCredential&&!master){return parseStudentMessage('Password:',messageIndex);}
   // Split only at a new name after a platform closes a structurally complete block.
   const groups=[];let current=[],closed=false;
-  for(const line of lines){const named=!noise(line)&&(/^(?:full name|name|نام(?: و نام خانوادگی| خانوادگی)?)\s*[:：]/iu.test(line)||nameRE.test(line)&&line.split(/\s+/).length>=2&&!brokerRE.test(line)&&!fullServerRE.test(line)&&!platformRE.test(line)&&!typeOf(line)&&!line.includes(':'));if(closed&&named){groups.push(current);current=[];closed=false;}current.push(line);if(platformRE.test(line))closed=true;}
+  for(const line of lines){const named=!noise(line)&&(/^(?:full name|first name|firstname|given name|name|نام(?: و نام خانوادگی| خانوادگی| کوچک)?)\s*[:：]/iu.test(line)||nameRE.test(line)&&line.split(/\s+/).length>=2&&!brokerRE.test(line)&&!fullServerRE.test(line)&&!platformRE.test(line)&&!typeOf(line)&&!line.includes(':'));if(closed&&named){groups.push(current);current=[];closed=false;}current.push(line);const label=/^([^:：=]{1,70})\s*[:：=]\s*(.*)$/u.exec(line),labelKind=label?kind(label[1]):'';if((labelKind==='platform'&&platformRE.test(label[2]))||labelKind==='platformServer'||/^(?:mt\s*[45۴۵٤٥]|meta\s*trader\s*[45۴۵٤٥]|متاتریدر\s*[45۴۵٤٥])$/iu.test(line)||brokerRE.test(line)&&platformRE.test(line))closed=true;}
   if(current.length)groups.push(current);
   return (groups.length?groups:[[]]).flatMap(g=>parseOne(g,messageIndex,investorConfirmed,master));
 }

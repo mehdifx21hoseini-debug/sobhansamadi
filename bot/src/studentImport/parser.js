@@ -187,7 +187,11 @@ export function reviewRecords(records) {
     for(const a of group) for(const b of group) {
       if(a===b || !a.platform || a.platform!==b.platform) continue;
       if(a.server && b.server && a.server!==b.server) { a.issues.push(I.servers);b.issues.push(I.servers); }
-      if(a.server && a.server===b.server && (a.latinName!==b.latinName || a.investorPassword!==b.investorPassword)) {a.issues.push(I.conflict);b.issues.push(I.conflict);}
+      // An older incomplete parse is not contradictory evidence. Compare only
+      // values known on both records; actual name/password differences still block both.
+      const nameConflict=latinName(a.latinName||'')&&latinName(b.latinName||'')&&a.latinName!==b.latinName;
+      const passwordConflict=!!a.investorPassword&&!!b.investorPassword&&a.investorPassword!==b.investorPassword;
+      if(a.server && a.server===b.server && (nameConflict||passwordConflict)) {a.issues.push(I.conflict);b.issues.push(I.conflict);}
     }
   }
   const seen=new Set(),ready=[];

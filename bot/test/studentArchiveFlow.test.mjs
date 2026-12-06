@@ -313,3 +313,15 @@ await test('forward historical free formats unchanged: confident accounts export
  assert.ok(!JSON.stringify(env.writes).includes(SECRET));assert.ok(!JSON.stringify(env.writes).includes('SyntheticMissing9!'));
  assert.ok(!calls.some(c=>c.method==='getFile'));
 });
+await test('combined copied archive survives sender title, short aliases, separate surname, compact platform/server and old incomplete parse',async t=>{
+ const env=environment();t.after(()=>env.close());const {calls}=transport(t);await started(env,calls);
+ const {createArchiveStore}=await import('../src/studentImport/archiveStore.js');
+ await createArchiveStore(env).saveMessage({groupId:CHAT,messageId:8999,order:8999,rows:[{originalName:'Synthetic Tester',latinName:'Synthetic Tester',login:'0042682',platform:'MT5',server:'WMMarkets-Demo',investorPassword:'',issues:['نوع رمز مشخص نیست؛ Investor Password را مشخص کنید.']}],mentor:{id:'42',name:'Synthetic Mentor'}});
+ const bare='منتورينگ آكادمى ساختگى:\nبه نام خدا 🤍✨\nسارا نوری هستم\nاسم حسابم synthetic alias میاره اسم ایمیلم\n0042680\nSynthetic_03\nWmmarkets\nDemo\nMT5\nخدمت شما 🌹🙏🏻';
+ const text=[bare,'synthetic kiani kori\n0042681 شماره حساب Real\n@Synthetic77\nWm markets\nReal-6 wmmarkets\nMT4','Synthetic Tester\nAccount Number: 0042682\npass: Synthetic77<&!\nBroker Name: motamed\nServer: WMMarkets-Demo\nPlatform: MT5','Name: Synthetic\nLast name : Tester\nlog: 0042683\ninvestor pass: Synthetic77##\nMT5: FundedNext-Server',bare].join('\n\n');
+ await run(env,{id:'42',text,messageId:9000,order:9000});
+ const status=await archive(env,'status').then(r=>r.json());assert.equal(status.totalMessages,2);assert.equal(status.totalRows,6);
+ const students=rows((await excel(env))['xl/worksheets/sheet1.xml']);assert.equal(students.length,5);assert.deepEqual(students.slice(1).map(row=>row[2]),['0042680','0042681','0042682','0042683']);assert.equal(students[3][4],'Synthetic77<&!');assert.equal(students[4][3],'FundedNext-Server');
+ const errors=await archive(env,'issues').then(r=>r.json());assert.equal(errors.errors.length,1);assert.equal(errors.errors[0].login,'0042682');assert.ok(!JSON.stringify(errors).includes('Synthetic77'));
+ assert.ok(!JSON.stringify(env.writes).includes('Synthetic77'));assert.ok(!calls.some(c=>c.method==='getFile'));
+});
