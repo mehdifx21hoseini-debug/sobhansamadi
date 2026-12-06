@@ -1,10 +1,11 @@
-import {ensureAdminCommands} from '../commands/registry.js';
+import {ensureAdminCommands,INVESTOR_COMMANDS} from '../commands/registry.js';
 import {mainMenuKeyboard} from '../menu.js';
-import {OWNER_IDS} from '../owner.js';
-import {importAdmin,IMPORT_LABEL} from './access.js';
+import {isOwner} from '../owner.js';
+import {archivePrivateAdmin as importAdmin,isInvestorAdminId} from './archiveAccess.js';
+import {IMPORT_LABEL} from './access.js';
 import {getUserState,clearUserState} from '../db.js';
 import {checkChannelMembership,memberFetch} from '../channelMembership.js';
-import {verifyStudentGroup} from './group.js';
+import {verifyInvestorGroup as verifyStudentGroup} from './group.js';
 import {readArchiveConfig} from './archiveConfig.js';
 import {archiveRpc} from './archiveGroup.js';
 import {investorArchiveRows} from './archiveFilter.js';
@@ -42,7 +43,7 @@ export function archivePrivateMiddleware(){return async(ctx,next)=>{
  if(ctx.chat?.type!=='private')return next();
  const data=ctx.callbackQuery?.data||'',text=textOf(ctx),old=/^\/import_student(?:@\w+)?(?:\s|$)/.test(text)||text===IMPORT_LABEL||data.startsWith('SI:')||data.startsWith('SG:');
  const command=/^\/investor_excel(?:@\w+)?\s*$/.test(text)||text===LABEL,isButton=data.startsWith('AX:');
- if(importAdmin(ctx)&&(command||isButton||old))await ensureAdminCommands(ctx);
+ if(importAdmin(ctx)&&(command||isButton||old))await ensureAdminCommands(ctx,isOwner(ctx)?undefined:INVESTOR_COMMANDS);
  // Retire cached old buttons and prevent Investor credentials from reaching AI,
  // broadcast drafts or persistent private forms. No private intake remains wired.
  let retired=false;
@@ -53,7 +54,7 @@ export function archivePrivateMiddleware(){return async(ctx,next)=>{
   return;
  }
  if(!command&&!isButton)return next();
- if(!importAdmin(ctx)||!OWNER_IDS.includes(String(ctx.from.id))){await answer(ctx,'فقط مدیر ثبت‌شده مجاز است.');return;}
+ if(!importAdmin(ctx)||!isInvestorAdminId(ctx.from.id)){await answer(ctx,'فقط مدیر ثبت‌شده مجاز است.');return;}
  try{
   if(isButton){
    const m=/^AX:(-[1-9]\d{0,15}):([a-f0-9]{16}):([1-9]\d{0,15}):(excel|issues)$/.exec(data);

@@ -1,3 +1,4 @@
+import {isInvestorAdmin} from './studentImport/archiveAccess.js';
 import {archiveGroupMiddleware} from './studentImport/archiveGroup.js';
 import {archivePrivateMiddleware} from './studentImport/archivePrivate.js';
 import { broadcastCommand, broadcastStatus, broadcastCancel, broadcastInput, broadcastCallback } from './broadcast/admin.js';
@@ -73,7 +74,7 @@ import {
 import { handlePhones } from "./commands/phones.js";
 import { handleUnanswered } from "./commands/unanswered.js";
 import { isDbOutage, notifyOwner, USER_TEXT } from "./dbOutage.js";
-import { ensureAdminCommands, CERT_COMMANDS } from "./commands/registry.js";
+import { ensureAdminCommands, CERT_COMMANDS, INVESTOR_COMMANDS } from "./commands/registry.js";
 import { getUserState, clearUserState } from "./db.js";
 import {
   sendEconCalendar,
@@ -251,6 +252,8 @@ export function createBot(token, env, botInfo, build = "?") {
       ensureAdminCommands(ctx).catch(() => {});
     } else if (isCertAdmin(ctx)) {
       ensureAdminCommands(ctx, CERT_COMMANDS).catch(() => {});
+    } else if (isInvestorAdmin(ctx)) {
+      ensureAdminCommands(ctx, INVESTOR_COMMANDS).catch(() => {});
     }
     return next();
   });

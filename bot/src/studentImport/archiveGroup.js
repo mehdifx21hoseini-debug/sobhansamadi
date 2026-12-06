@@ -1,11 +1,11 @@
-import {OWNER_IDS} from '../owner.js';
+import {isInvestorAdmin,isInvestorAdminId} from './archiveAccess.js';
 import {readConfig} from '../content/channel.js';
-import {verifyStudentGroup,verifyArchiveSender,studentGroupText,studentGroupDocument} from './group.js';
+import {verifyInvestorGroup as verifyStudentGroup,verifyArchiveSender,investorGroupText as studentGroupText,investorGroupDocument as studentGroupDocument} from './group.js';
 import {investorArchiveRows} from './archiveFilter.js';
 import {readArchiveConfig,ensureArchiveConfig,claimArchiveNotice,hasArchiveKey} from './archiveConfig.js';
 const TYPES=['group','supergroup'];
 const currentMessage=ctx=>ctx.message||ctx.editedMessage||ctx.update?.edited_message;
-const authorizedId=ctx=>!!ctx.from&&!ctx.from.is_bot&&OWNER_IDS.includes(String(ctx.from.id));
+const authorizedId=isInvestorAdmin;
 const clean=value=>String(value||'').trim().slice(0,200);
 const esc=value=>String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 async function answer(ctx,text){try{if(ctx.callbackQuery)await ctx.answerCallbackQuery(text?{text}:undefined);}catch{}}
@@ -66,7 +66,7 @@ export function archiveGroupMiddleware(){return async(ctx,next)=>{
   if(!config?.installed){
     if(legacy?.enabled&&!controlling){
       const owner=String(legacy.owner||'');
-      if(!OWNER_IDS.includes(owner)||!await verifyStudentGroup({env:ctx.env,chat:ctx.chat,me:ctx.me,from:{id:Number(owner),is_bot:false}}))return;
+      if(!isInvestorAdminId(owner)||!await verifyStudentGroup({env:ctx.env,chat:ctx.chat,me:ctx.me,from:{id:Number(owner),is_bot:false}}))return;
     }
     config=await ensureArchiveConfig(ctx.env,ctx.chat.id,legacy?.owner||ctx.from.id,{receive:true,migrated:!!legacy?.enabled});
   }

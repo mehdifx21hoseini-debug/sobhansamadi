@@ -1,4 +1,4 @@
-import {OWNER_IDS} from '../owner.js';
+import {isInvestorAdminId} from './archiveAccess.js';
 import {createArchiveStore} from './archiveStore.js';
 import {buildArchiveView,buildArchiveWorkbook,errorPages} from './archiveView.js';
 import {investorArchiveRows} from './archiveFilter.js';
@@ -8,7 +8,7 @@ export async function handleArchiveRequest(env,body){
  if(!/^-[1-9][0-9]*$/.test(String(body.groupId))||!/^[1-9][0-9]*$/.test(String(body.caller))||body.groupAuthorized!==true)return result({ok:false,error:'forbidden'},403);
  const config=await readArchiveConfig(env,body.groupId);
  if(!config?.installed||config.nonce!==body.nonce)return result({ok:false,error:'stale'},409);
- if(!OWNER_IDS.includes(String(body.caller))&&!(((body.action==='ingest'&&(config.captureMembers===true||config.captureMembers===1))||body.action==='withdraw')&&body.senderVerified===true))return result({ok:false,error:'forbidden'},403);
+ if(!isInvestorAdminId(body.caller)&&!(((body.action==='ingest'&&(config.captureMembers===true||config.captureMembers===1))||body.action==='withdraw')&&body.senderVerified===true))return result({ok:false,error:'forbidden'},403);
  if(!hasArchiveKey(env))return result({ok:false,error:'key_unavailable'},503);
  const store=createArchiveStore(env);
  if(body.action==='on'||body.action==='off'){

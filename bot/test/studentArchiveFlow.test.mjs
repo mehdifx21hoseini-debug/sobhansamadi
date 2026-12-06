@@ -272,3 +272,29 @@ await test('my_chat_member activation requires registered promoting admin and pr
  await bot.handleUpdate({update_id:7400,my_chat_member:{...member,from:{id:42,is_bot:false,first_name:'Unregistered'}}});assert.equal(env.actors.size,0);
  await bot.handleUpdate({update_id:7401,my_chat_member:{...member,from:{id:Number(OWNER),is_bot:false,first_name:'Admin'}}});assert.equal(Boolean(config(env).receive),true);assert.equal(config(env).owner,OWNER);
 });
+await test('Investor-only operator retains scoped controls while full owners and all other role boundaries stay unchanged',async t=>{
+ const env=environment();t.after(()=>env.close());const {calls,roles}=transport(t);await started(env,calls);
+ const LIMITED='6741468260';roles.set(LIMITED,'administrator');
+ const {isInvestorAdminId,INVESTOR_ONLY_IDS}=await import('../src/studentImport/archiveAccess.js');
+ const {isOwner,isCertAdmin}=await import('../src/owner.js');const {importAdmin,importIdentity}=await import('../src/studentImport/access.js');
+ const c=context(env,{id:LIMITED,chat:LIMITED,type:'private'});
+ assert.equal(isInvestorAdminId(LIMITED),true);assert.equal(isOwner(c),false);assert.equal(isCertAdmin(c),false);assert.equal(importAdmin(c),false);assert.equal(importIdentity({owner:LIMITED,chat:LIMITED}),false);assert.ok(!OWNER_IDS.includes(LIMITED));
+ assert.ok(OWNER_IDS.every(isInvestorAdminId));assert.ok(OWNER_IDS.every(id=>isOwner({from:{id}})));
+ await run(env,{text:TEXT,messageId:7500});await run(env,{id:LIMITED,text:'/investor_excel',messageId:7501});
+ assert.ok(buttons(calls).includes(cb(env,'excel',LIMITED)));
+ await run(env,{id:LIMITED,callback:cb(env,'excel',LIMITED)});assert.ok(calls.some(c=>c.method==='sendDocument'));
+ assert.equal((await archive(env,'issues',{caller:LIMITED}).then(r=>r.json())).ok,true);
+ assert.equal((await archive(env,'off',{caller:LIMITED}).then(r=>r.json())).ok,true);await archive(env,'on',{caller:LIMITED});
+ const index=INVESTOR_ONLY_IDS.indexOf(LIMITED);INVESTOR_ONLY_IDS.splice(index,1);
+ try{const before=calls.length;await run(env,{id:LIMITED,callback:cb(env,'excel',LIMITED)});assert.ok(!calls.slice(before).some(c=>c.method==='sendDocument'));assert.equal((await archive(env,'excel',{caller:LIMITED})).status,403);}finally{INVESTOR_ONLY_IDS.splice(index,0,LIMITED);}
+});
+await test('Investor-only private operator gets current Excel and only the scoped slash menu, never general admin commands',async t=>{
+ const env=environment();t.after(()=>env.close());const {calls,roles}=transport(t);const LIMITED='6741468260';roles.set(LIMITED,'administrator');await started(env,calls);await run(env,{text:TEXT,messageId:7600});
+ const {createBot}=await import('../src/bot.js');const bot=createBot(TOKEN,env,{id:BOT,is_bot:true,first_name:'Synthetic',username:'synthetic_bot'});
+ let n=7601;const update=async text=>{const id=n++;await bot.handleUpdate({update_id:id,message:{message_id:id,date:0,chat:{id:Number(LIMITED),type:'private'},from:{id:Number(LIMITED),is_bot:false,first_name:'Scoped Operator'},text,...(text.startsWith('/')?{entities:[{type:'bot_command',offset:0,length:text.length}]}:{})}});};
+ await update('/investor_excel');const doc=calls.findLast(c=>c.method==='sendDocument');assert.equal(String(doc.body.chat_id),LIMITED);assert.equal(rows(unzip(new Uint8Array(await doc.body.document.arrayBuffer()))['xl/worksheets/sheet1.xml']).length,2);
+ const commands=calls.findLast(c=>c.method==='setMyCommands'&&String(c.body.scope?.chat_id)===LIMITED)?.body.commands;assert.deepEqual(commands.map(c=>c.command),['start','help','investor_excel']);
+ const before=calls.length;for(const cmd of ['/broadcast','/broadcast_status','/edit','/diag','/members','/phones','/cert','/certassets'])await update(cmd);
+ assert.ok(!calls.slice(before).some(c=>/sendDocument|copyMessage|forwardMessage|generateContent/.test(c.method)));assert.ok(!env.DB.raw.prepare("SELECT name FROM sqlite_master WHERE name='telegram_broadcasts'").get());
+ roles.set(LIMITED,'member');const blocked=calls.length;await update('/investor_excel');assert.ok(!calls.slice(blocked).some(c=>c.method==='sendDocument'));
+});

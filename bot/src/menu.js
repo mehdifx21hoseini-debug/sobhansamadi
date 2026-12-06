@@ -1,4 +1,4 @@
-import {importAdmin} from './studentImport/access.js';
+import {archivePrivateAdmin as importAdmin} from './studentImport/archiveAccess.js';
 // منوی اصلی: همه‌ی دکمه‌ها در یک صفحه.
 //
 // یک‌بار این منو به سه دسته‌ی زیرمنو تقسیم شد تا از ۱۱ دکمه به ۶ برسد.
