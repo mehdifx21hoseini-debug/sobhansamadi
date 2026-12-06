@@ -1,3 +1,4 @@
+import {studentImportMiddleware} from './studentImport/admin.js';
 import { broadcastCommand, broadcastStatus, broadcastCancel, broadcastInput, broadcastCallback } from './broadcast/admin.js';
 import { deliversContent, requireChannelMembership } from "./channelMembership.js";
 import { Bot } from "grammy";
@@ -252,6 +253,9 @@ export function createBot(token, env, botInfo, build = "?") {
 
 
 
+  // Consume temporary student input before broadcast drafts, persistent forms or AI.
+  bot.use(studentImportMiddleware());
+
   bot.command("broadcast", broadcastCommand);
   bot.command("broadcast_status", broadcastStatus);
   bot.command("broadcast_cancel", broadcastCancel);
@@ -407,7 +411,7 @@ export function createBot(token, env, botInfo, build = "?") {
         }
         if (isBackToMenu(text)) {
           await clearUserState(ctx.env, ctx.from.id);
-          await ctx.reply("منوی اصلی:", { reply_markup: await mainMenuKeyboard(ctx.env) });
+          await ctx.reply("منوی اصلی:", { reply_markup: await mainMenuKeyboard(ctx.env,ctx) });
           return;
         }
       }
@@ -504,7 +508,7 @@ export function createBot(token, env, botInfo, build = "?") {
     if (data === "MENU_MAIN") {
       await clearUserState(ctx.env, ctx.from.id);
       await ctx.answerCallbackQuery();
-      await ctx.reply("منوی اصلی:", { reply_markup: await mainMenuKeyboard(ctx.env) });
+      await ctx.reply("منوی اصلی:", { reply_markup: await mainMenuKeyboard(ctx.env,ctx) });
       return;
     }
 

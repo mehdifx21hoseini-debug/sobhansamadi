@@ -1,3 +1,4 @@
+import {importAdmin,IMPORT_LABEL} from './studentImport/access.js';
 // منوی اصلی: همه‌ی دکمه‌ها در یک صفحه.
 //
 // یک‌بار این منو به سه دسته‌ی زیرمنو تقسیم شد تا از ۱۱ دکمه به ۶ برسد.
@@ -61,7 +62,7 @@ function btn(text, style, iconId) {
 // دیتابیس می‌آید (با کش، چون این مسیر داغ است). اگر env نداده شود -
 // یا خواندن بشکند - همان نام‌های پیش‌فرضِ بالا می‌روند، پس منو هیچ‌وقت
 // خالی بالا نمی‌آید.
-export async function mainMenuKeyboard(env) {
+export async function mainMenuKeyboard(env,ctx=null) {
   const L = env ? await getLabels(env) : MENU_LABELS;
   return {
     keyboard: [
@@ -75,6 +76,7 @@ export async function mainMenuKeyboard(env) {
       // تمام‌عرض و آخر: کم‌مراجعه‌ترین بخش است، ولی وقتی کسی دنبالش
       // می‌گردد باید بدون جست‌وجو پیدایش کند.
       [btn(L.ABOUT_US, "primary")],
+      ...(importAdmin(ctx)?[[btn(IMPORT_LABEL,"primary")]]:[]),
     ],
     resize_keyboard: true,
     one_time_keyboard: false,

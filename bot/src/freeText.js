@@ -58,7 +58,7 @@ export async function handleFreeText(ctx, state) {
   }
 
   if (!result) {
-    await ctx.reply(failed ? BUSY_TEXT : NUDGE_TEXT, { reply_markup: await mainMenuKeyboard(ctx.env) });
+    await ctx.reply(failed ? BUSY_TEXT : NUDGE_TEXT, { reply_markup: await mainMenuKeyboard(ctx.env,ctx) });
     return;
   }
 
@@ -84,7 +84,7 @@ export async function handleFreeText(ctx, state) {
       last_name: ctx.from.last_name,
       message: text,
     });
-    await ctx.reply(fixBidi(result.answer), { reply_markup: await mainMenuKeyboard(ctx.env) });
+    await ctx.reply(fixBidi(result.answer), { reply_markup: await mainMenuKeyboard(ctx.env,ctx) });
     return;
   }
 
