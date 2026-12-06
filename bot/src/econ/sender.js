@@ -413,7 +413,7 @@ async function tg(env, method, payload, attempt = 0) {
     signal: AbortSignal.timeout(15000),
     body: JSON.stringify(payload),
   },()=>economicDeliveryGate(env));
-  if (res.ok) return { ok: true };
+  // A transport-level 200 alone does not prove Telegram accepted the message.
   // ۴۲۹ یعنی «زیادی سریع» - مثلاً پیامِ دوم به همان نفر در همان ثانیه.
   // تلگرام می‌گوید چند ثانیه صبر کن؛ صبر می‌کنیم و دوباره می‌فرستیم.
   // ۹ نوامبر بی‌این، ویسِ پشتِ متن برای بخشی از اعضا بی‌صدا نرفت.
@@ -442,6 +442,9 @@ async function tg(env, method, payload, attempt = 0) {
   }
   let body = null;
   try { body = await res.json(); } catch { /* no JSON */ }
+  if(res.ok&&body?.ok===true)return{ok:true};
+  const errorCode=Number(body?.error_code)||res.status;
+  if(errorCode===429){const wait=Number(body?.parameters?.retry_after)||3;await extendTelegramCooldown(env,wait).catch(()=>{});const error=new Error('Telegram delivery cooldown');error.retryAfter=wait;throw error;}
   if(body?.broadcast_retry_after){const error=new Error('Delivery cooldown');error.retryAfter=body.broadcast_retry_after;throw error;}
   if(body?.recipient_unavailable)return{ok:false,blocked:true,detail:'Recipient unavailable'};
   if (body?.membership_required) return { ok: false, blocked: false, notMember: true, detail: "Channel membership required" };
@@ -451,8 +454,11 @@ async function tg(env, method, payload, attempt = 0) {
     if (error.retryAfter) await extendTelegramCooldown(env,error.retryAfter).catch(() => {});
     throw error;
   }
+  if(errorCode>=500||errorCode===408||errorCode===425||(res.ok&&!body?.error_code)){
+    const error=new Error('Telegram temporary delivery failure');error.retryAfter=1;throw error;
+  }
   const detail = String(res.status) + (body?.description ? " " + body.description : "");
-  return { ok: false, blocked: res.status === 403 || /USER_IS_BLOCKED|USER_DEACTIVATED|bot was blocked|user is deactivated/i.test(String(body?.description||'')), detail };
+  return { ok: false, blocked: errorCode === 403 || (errorCode===400&&/chat not found|user not found|user_id_invalid/i.test(String(body?.description||''))) || /USER_IS_BLOCKED|USER_DEACTIVATED|bot was blocked|user is deactivated/i.test(String(body?.description||'')), detail };
 }
 
 // ─── ۱) خلاصه‌ی روزانه ──────────────────────────────────────────────

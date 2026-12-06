@@ -200,3 +200,25 @@ test('cold watchdog bookkeeping leaves room for prepare and progress under fifty
     assert.ok(queries()-before<=50,`${time}: ${queries()-before} queries`);
   }
 });
+
+test('late warning is followed by one verified completion report with aggregate counts',async()=>{
+  const {env,hooks,calls}=await setup();let remaining=247;
+  hooks.progress=async()=>({remaining,sent:19000,blocked:18,membership_skipped:1204,failed:0});
+  await morningWatchdog(env,at('08:00'),hooks);assert.equal(calls.notify.length,1); // pending warning
+  remaining=0;await morningWatchdog(env,at('08:10'),hooks);
+  assert.equal(calls.notify.length,2);assert.ok(calls.notify[1].includes('باقی‌مانده: 0'));assert.ok(calls.notify[1].includes('19000'));assert.ok(calls.notify[1].includes('08:10'));
+  await morningWatchdog(env,at('08:15'),hooks);assert.equal(calls.notify.length,2);
+  const state=await readMorningStatus(env,date);assert.equal(state.notified_complete,true);assert.equal(state.completion_counts.membership_skipped,1204);
+});
+test('old complete journal closes its earlier warning; failed notice remains retryable without sends',async()=>{
+  const {env,hooks,calls}=await setup();
+  await writeConfig(env,'econ_morning_'+date,JSON.stringify({date,status:'complete',completed_at:at('08:10').toISOString(),notified_late_finish:true,last_pending:0}));
+  hooks.notify=async()=>false;hooks.progress=async()=>({remaining:0,sent:19520,failed:0});
+  await morningWatchdog(env,at('08:30'),hooks);assert.equal((await readMorningStatus(env,date)).notified_complete,false);
+  hooks.notify=async(_env,text)=>{calls.notify.push(text);return true;};await morningWatchdog(env,at('08:35'),hooks);
+  assert.equal(calls.notify.length,1);assert.equal(calls.dispatch.length,0);assert.equal((await readMorningStatus(env,date)).notified_complete,true);
+});
+test('a closed queue with delivery failures is reported as needing review, never all delivered',async()=>{
+  const {env,hooks,calls}=await setup();hooks.progress=async()=>({remaining:0,sent:4,failed:1});
+  await morningWatchdog(env,at('07:40'),hooks);assert.equal(calls.notify.length,1);assert.ok(calls.notify[0].includes('ارسال ناموفق دارد'));assert.ok(calls.notify[0].includes('ناموفق نیازمند بررسی: 1'));
+});

@@ -1,4 +1,4 @@
-import {selfTestImport,importStatus} from './studentImport/selftest.js';
+import {selfTestImport,selfTestGroupImport,importStatus} from './studentImport/selftest.js';
 export {StudentImportSession} from './studentImport/session.js';
 import {morningWatchdog,readMorningStatus} from './econ/watchdog.js';
 import {businessDate,digestWindow} from './econ/dayClock.js';
@@ -147,7 +147,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-123";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-125";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -330,6 +330,10 @@ async function handleAdmin(request, url, env) {
     );
   }
 
+  if(url.pathname==='/admin/student-group-selftest'){
+    if(request.method!=='POST')return json({ok:false,error:'POST required'},405);
+    return json({build:BUILD,...await selfTestGroupImport(env)});
+  }
   if(url.pathname==='/admin/student-import-status')return json({ok:true,build:BUILD,...importStatus(env)});
   if(url.pathname==='/admin/student-import-selftest'){
     if(request.method!=='POST')return json({ok:false,error:'POST required'},405);
@@ -1954,6 +1958,7 @@ export default {
     // دیپلوی نشده»، «متغیر ست نشده»، «Cron اجرا نمی‌شود» و «n8n جواب
     // نمی‌دهد» حدس زد. این‌ها همان چهار حالت را از هم جدا می‌کنند.
     if (
+      url.pathname === "/admin/student-group-selftest" ||
       url.pathname === "/admin/student-import-status" ||
       url.pathname === "/admin/student-import-selftest" ||
       url.pathname === "/admin/telegram-broadcast-fast-enable" ||

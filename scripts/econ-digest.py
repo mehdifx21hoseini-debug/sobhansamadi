@@ -5,7 +5,7 @@ Only aggregate, numeric progress is logged. A successful drain response is not
 proof of completion: only the matching date's durable ledger can prove that.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from datetime import datetime, time as wall_time
 import json
 import math
@@ -19,6 +19,9 @@ TEHRAN = ZoneInfo("Asia/Tehran")
 WORKERS = 18
 SHARDS = 6
 RUN_SECONDS = 55 * 60
+PROGRESS_INTERVAL = 5
+LOCAL_BACKOFF = 2
+HTTP_MARGIN = 2
 
 
 def now_tehran():
@@ -68,7 +71,9 @@ def request(base, key, path, method="GET", timeout=240):
 
 
 def retry_delay(body):
-    value = body.get("retry_after", body.get("parameters", {}).get("retry_after", 0))
+    parameters = body.get("parameters")
+    value = body.get("retry_after", parameters.get("retry_after", 0)
+                     if isinstance(parameters, dict) else 0)
     try:
         value = float(value)
         return math.ceil(value) + 1 if math.isfinite(value) and value > 0 else 0
@@ -76,88 +81,176 @@ def retry_delay(body):
         return 0
 
 
-def complete(code, body, date, kind="digest"):
+def matching_finished(code, body, date, kind="digest"):
     batch = body.get("batch", {})
     return (code == 200 and body.get("ok") is True and
             batch.get("kind") == kind and batch.get("ref") == date and
             type(batch.get("remaining")) is int and batch["remaining"] == 0)
 
 
+def terminal_failed(code, body, date, kind="digest"):
+    failed = body.get("batch", {}).get("failed", 0)
+    return (matching_finished(code, body, date, kind) and
+            type(failed) in (int, float) and failed > 0)
+
+
+def complete(code, body, date, kind="digest"):
+    return (matching_finished(code, body, date, kind) and
+            not terminal_failed(code, body, date, kind))
+
+
+def log_progress(code, body, date, kind, responses, errors, started):
+    batch = body.get("batch", {})
+    if (code != 200 or body.get("ok") is not True or
+            batch.get("kind") != kind or batch.get("ref") != date):
+        return
+    # Never render arbitrary response values, identifiers or message content.
+    counts = []
+    for key in ("remaining", "sent", "failed"):
+        value = batch.get(key)
+        if type(value) is int and value >= 0:
+            counts.append(f"{key}={value}")
+    print(f"{kind.capitalize()} progress " + " ".join(counts) +
+          f" responses={responses} errors={errors} elapsed={int(time.monotonic() - started)}s")
+
+
 def run_phase(base, key, date, kind, deadline):
     if kind not in ("digest", "holiday"):
         raise ValueError("Invalid phase")
     label = kind.capitalize()
+    started = time.monotonic()
+    print(f"{label} start date={select_date(date)} workers={WORKERS} shards={SHARDS}")
     if not window_seconds(date):
         print(f"::warning::{label} refused: outside today's Tehran 07:30–10:00 window.")
         return 1
     batch_path = "/admin/batch?" + urlencode({"kind": kind, "ref": date})
-    rounds = 0
-    # Exiting this context waits for every in-flight response, including failures.
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        while time.monotonic() < deadline and window_seconds(date) > 0:
-            remaining_time = min(deadline - time.monotonic(), window_seconds(date))
-            if remaining_time < 3:
+    # Slots retain their shard identity, but refill independently. Progress has
+    # its own executor so a slow ledger read cannot block delivery workers.
+    ready_at = [0.0] * WORKERS
+    pause_until = 0.0
+    responses = errors = 0
+    fatal = no_holiday = stopping = False
+    next_progress = 0.0
+    progress_future = None
+    active = {}
+
+    def available():
+        return min(deadline - time.monotonic(), window_seconds(date))
+
+    def http_timeout():
+        return min(240, available() - HTTP_MARGIN)
+
+    def observe_pause(body):
+        nonlocal pause_until
+        delay = retry_delay(body)
+        if delay:
+            pause_until = max(pause_until, time.monotonic() + delay)
+
+    # Avoid opening send requests for an already completed phase. No delivery
+    # is in flight yet, so this initial verification cannot hold up workers.
+    if http_timeout() > 0:
+        try:
+            code, progress = request(base, key, batch_path, timeout=http_timeout())
+            observe_pause(progress)
+            log_progress(code, progress, date, kind, responses, errors, started)
+            if terminal_failed(code, progress, date, kind):
+                print(f"::error::{label} terminal ledger contains failed deliveries.")
+                return 1
+            if complete(code, progress, date, kind):
+                print(f"{label} complete: matching ledger remaining=0.")
+                return 0
+            if code in (400, 401, 403, 405, 409, 410, 422):
+                print(f"::error::{label} progress access rejected.")
+                return 1
+        except Exception:
+            pass
+        next_progress = time.monotonic() + PROGRESS_INTERVAL
+
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool, \
+            ThreadPoolExecutor(max_workers=1) as progress_pool:
+        while True:
+            now = time.monotonic()
+            if available() <= HTTP_MARGIN:
+                stopping = True
+            if not stopping and progress_future is None and now >= next_progress:
+                progress_future = progress_pool.submit(
+                    request, base, key, batch_path, timeout=http_timeout())
+            if not stopping and now >= pause_until:
+                occupied = set(active.values())
+                for index in range(WORKERS):
+                    if index in occupied or now < ready_at[index]:
+                        continue
+                    timeout = http_timeout()
+                    if timeout <= 0:
+                        stopping = True
+                        break
+                    path = f"/admin/econ-{kind}?" + urlencode({
+                        "date": date, "shards": SHARDS, "shard": index % SHARDS,
+                    })
+                    active[pool.submit(request, base, key, path, "POST", timeout)] = index
+            pending = set(active)
+            if progress_future is not None:
+                pending.add(progress_future)
+            if not pending and stopping:
                 break
-            timeout = min(240, max(1, remaining_time - 2))
-            try:
-                code, progress = request(base, key, batch_path, timeout=timeout)
-                if complete(code, progress, date, kind):
-                    print(f"{label} complete: matching ledger remaining=0.")
-                    return 0
-            except Exception:
-                pass  # A failed progress read never means completion.
-            if time.monotonic() >= deadline or not window_seconds(date):
-                break
-            futures = []
-            for index in range(WORKERS):
-                timeout = min(240, deadline - time.monotonic() - 2, window_seconds(date) - 2)
-                if timeout <= 0:
-                    break
-                path = f"/admin/econ-{kind}?" + urlencode({
-                    "date": date, "shards": SHARDS, "shard": index % SHARDS,
-                })
-                futures.append(pool.submit(request, base, key, path, "POST", timeout))
-            delay, errors, fatal, no_holiday = 0, 0, False, False
-            for future in as_completed(futures):
+            if pending:
+                finished, _ = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
+            else:
+                time.sleep(min(0.1, max(0, available())))
+                finished = set()
+            for future in finished:
+                if future is progress_future:
+                    progress_future = None
+                    next_progress = time.monotonic() + PROGRESS_INTERVAL
+                    try:
+                        code, progress = future.result()
+                        observe_pause(progress)
+                        log_progress(code, progress, date, kind, responses, errors, started)
+                        if terminal_failed(code, progress, date, kind):
+                            fatal = stopping = True
+                        if complete(code, progress, date, kind):
+                            stopping = True
+                        if code in (400, 401, 403, 405, 409, 410, 422):
+                            fatal = stopping = True
+                    except Exception:
+                        pass  # Never infer completion from a failed read.
+                    continue
+                index = active.pop(future)
+                responses += 1
+                delay = 0
                 try:
                     code, body = future.result()
-                    delay = max(delay, retry_delay(body))
+                    observe_pause(body)
                     response_date = body.get("business_date", body.get("date"))
                     if response_date is not None and response_date != date:
-                        fatal = True
+                        fatal = stopping = True
                     if code in (400, 401, 403, 405, 409, 410, 422):
-                        fatal = True
+                        fatal = stopping = True
                     elif code != 200 or body.get("ok") is not True:
                         errors += 1
+                        delay = 5
                     if (kind == "holiday" and code == 200 and body.get("ok") is True
                             and body.get("done") is True
                             and body.get("skipped") == "امروز تعطیل نیست"
-                            and response_date in (None, date)):
-                        no_holiday = True
-                    # busy/throttled/done/skipped are not aggregate completion.
-                    if body.get("busy") or body.get("throttled") or body.get("skipped") or body.get("done"):
-                        delay = max(delay, 2)
+                            and response_date == date):
+                        no_holiday = stopping = True
+                    if any(body.get(flag) for flag in ("busy", "throttled", "skipped", "done")):
+                        delay = max(delay, LOCAL_BACKOFF)
                 except Exception:
                     errors += 1
-            rounds += 1
-            print(f"{label} round={rounds} responses={len(futures)} errors={errors}")
-            if fatal:
-                print(f"::error::{label} rejected or business-date mismatch; recovery requires server watchdog.")
-                return 1
-            if no_holiday:
-                print("Holiday complete: documented no-holiday result; nothing to send.")
-                return 0
-            if errors:
-                delay = max(delay, 5)
-            # A bounded sleep does not erase retry_after: the entire remaining
-            # run is consumed if Telegram's wait extends beyond its deadline.
-            wait_until = time.monotonic() + max(delay, 0.25)
-            while time.monotonic() < wait_until:
-                available = min(deadline - time.monotonic(), window_seconds(date))
-                if available <= 0:
-                    break
-                time.sleep(min(30, wait_until - time.monotonic(), available))
-    # Read-only final verification, never an extra send beyond the window.
+                    delay = 5
+                ready_at[index] = time.monotonic() + delay
+            # Once stopping, continue collecting every outstanding response.
+            # In particular, a late fatal response overrides an earlier zero.
+    print(f"{label} responses={responses} errors={errors}")
+    if fatal:
+        print(f"::error::{label} rejected, business-date mismatch or terminal delivery failure; server review required.")
+        return 1
+    if no_holiday:
+        print("Holiday complete: documented no-holiday result; nothing to send.")
+        return 0
+    # Verification happens after all deliveries joined. It is read-only and may
+    # run after the sending deadline; no additional sends are ever scheduled.
     try:
         code, progress = request(base, key, batch_path, timeout=15)
         if complete(code, progress, date, kind):

@@ -18,3 +18,13 @@ Authenticated operations:
 Deployment does not rewrite the corrupted 2026-12-02 historical ledger or replay messages. That ledger contains the previous late run; it does not retain enough per-recipient body history to safely infer who needs a correction without risking duplicate messages. A new business date receives a clean payload and ledger.
 
 07:30 is the dispatch time, not a guarantee of delivery to every recipient at that second. Telegram limits, member checks, network latency and GitHub runner availability still apply; the watchdog makes missed targets visible.
+
+## Independent worker refill (December 6 follow-up)
+
+The original eighteen-request round barrier delayed all workers until the slowest response and applied local busy backoff to the entire pool. Delivery slots now refill independently across the same eighteen workers/six shards, while a separate progress future verifies the aggregate ledger. Ordinary busy/throttled backoff stays local; Telegram retry_after still extends one shared monotonic pause. The server's existing 20-message/second global clock is unchanged.
+
+Workflow output is unbuffered and logs only dated aggregate progress. In-flight delivery and progress requests are joined before final verification; a late fatal response overrides an earlier zero. A closed ledger with failed deliveries does not report successful completion. Temporary Telegram errors, malformed success responses and wrapped 5xx keep recipients pending instead of silently consuming them.
+
+If a late warning was sent, verified completion produces one follow-up to the owner, with successful/blocked/nonmember/failed counts and the recorded verification time. Failed notices remain retryable without resending the digest. The 08:00 warning is preserved.
+
+The December 6 audit found a 07:30 start and approximately 08:08 completion: 19,520 sent, 18 blocked, 1,204 nonmembers, zero remaining and zero failed. No blind resend was performed. A controlled synthetic benchmark showed similar performance at low latency and improvements up to 1.79x with long-tail latency; these are not guarantees of production delivery time.
