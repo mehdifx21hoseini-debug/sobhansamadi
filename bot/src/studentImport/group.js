@@ -78,11 +78,11 @@ async function start(ctx,previous){
   const s=await call(ctx,meta,{action:'start',messageId:ctx.message?.message_id||ctx.callbackQuery?.id});
   if(s.ok)await expiry(ctx,s.nonce,s.expiresAt);await show(ctx,s,true);
 }
-async function document(ctx,bytes){
+async function document(ctx,bytes,options={}){
   if(!await groupAuth(ctx))return false;
   const data=new FormData(),name='MetaFactory-'+new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran'}).format(new Date())+'.xlsx';
   data.set('chat_id',String(ctx.chat.id));data.set('document',new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),name);
-  data.set('caption','Students: حساب‌های آماده · Review: موارد نیازمند اصلاح · فقط برگهٔ Students را وارد MetaFactory کنید. ستون Master خالی است.');
+  data.set('caption',options.caption||'Students: حساب‌های آماده · Review: موارد نیازمند اصلاح · فقط برگهٔ Students را وارد MetaFactory کنید. ستون Master خالی است.');
   const thread=ctx.message?.message_thread_id||ctx.callbackQuery?.message?.message_thread_id;if(thread)data.set('message_thread_id',String(thread));
   try{const response=await fetch(`https://api.telegram.org/bot${ctx.env.BOT_TOKEN}/sendDocument`,{method:'POST',body:data,signal:AbortSignal.timeout(20000)});return (await response.json()).ok===true;}catch{return false;}
 }
@@ -133,3 +133,20 @@ export function groupImportMiddleware(){return async(ctx,next)=>{
     try{await tell(ctx,'دریافت موقتاً در دسترس نیست؛ اطلاعات به بخش دیگری ارسال یا در دیتابیس ذخیره نشد. دوباره امتحان کنید.');}catch{}
   }
 };}
+
+export {groupAuth as verifyStudentGroup,tell as studentGroupText,document as studentGroupDocument};
+
+// Archive intake is allowed for identified members of an enrolled private staff
+// group. This does not grant them archive controls, exports or other bot features.
+export async function verifyArchiveSender(ctx){
+  if(!['group','supergroup'].includes(ctx.chat?.type)||!ctx.from?.id||ctx.from.is_bot||!/^\d+$/.test(String(ctx.from.id))||ctx.message?.sender_chat||ctx.editedMessage?.sender_chat)return false;
+  const chat=await telegram(ctx.env,'getChat',{chat_id:ctx.chat.id});
+  if(!chat.ok||!['group','supergroup'].includes(chat.result?.type)||chat.result.username||chat.result.active_usernames?.length||!ctx.me?.id)return false;
+  const [user,bot,channel]=await Promise.all([
+    telegram(ctx.env,'getChatMember',{chat_id:ctx.chat.id,user_id:ctx.from.id}),
+    telegram(ctx.env,'getChatMember',{chat_id:ctx.chat.id,user_id:ctx.me.id}),
+    checkChannelMembership(ctx.env,ctx.from.id),
+  ]);
+  const member=user.ok&&(['member','administrator','creator'].includes(user.result?.status)||(user.result?.status==='restricted'&&user.result?.is_member===true));
+  return !!(member&&bot.ok&&bot.result?.status==='administrator'&&channel.member&&(!user.result.user?.id||String(user.result.user.id)===String(ctx.from.id)));
+}

@@ -1,3 +1,4 @@
+import {archiveGroupMiddleware} from './studentImport/archiveGroup.js';
 import {groupImportMiddleware} from './studentImport/group.js';
 import {studentImportMiddleware} from './studentImport/admin.js';
 import { broadcastCommand, broadcastStatus, broadcastCancel, broadcastInput, broadcastCallback } from './broadcast/admin.js';
@@ -216,6 +217,7 @@ export function createBot(token, env, botInfo, build = "?") {
     }
   });
 
+  bot.use(archiveGroupMiddleware());
   bot.use(groupImportMiddleware());
 
   // پست‌های کانال پیش از دروازه‌ی عضویت می‌آیند: آن‌ها کاربر ندارند و

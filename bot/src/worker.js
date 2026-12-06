@@ -1,3 +1,4 @@
+import {archiveInventory,upgradeRegisteredArchives,selfTestArchive,ARCHIVE_REQUIRED_UPDATES} from './studentImport/archiveOperations.js';
 import {selfTestImport,selfTestGroupImport,importStatus} from './studentImport/selftest.js';
 export {StudentImportSession} from './studentImport/session.js';
 import {morningWatchdog,readMorningStatus} from './econ/watchdog.js';
@@ -147,7 +148,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-125";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-126";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -164,9 +165,9 @@ const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-125";
 // انجام می‌شود و ویرایش، edited_channel_post است. نسخه‌ی قبلی این تابع
 // به‌محض دیدن channel_post برمی‌گشت و edited_channel_post هرگز اضافه
 // نمی‌شد - ویرایش‌ها بی‌صدا سمت تلگرام دور ریخته می‌شدند.
-export const REQUIRED_UPDATES = ["channel_post", "edited_channel_post"];
+export const REQUIRED_UPDATES = ARCHIVE_REQUIRED_UPDATES;
 
-async function ensureChannelPostsAllowed(bot) {
+async function ensureChannelPostsAllowed(bot,env={}) {
   const info = await bot.api.getWebhookInfo();
   const allowed = info && info.allowed_updates;
   if (!Array.isArray(allowed) || allowed.length === 0) return;
@@ -177,7 +178,7 @@ async function ensureChannelPostsAllowed(bot) {
   const next = [...new Set([...allowed, ...REQUIRED_UPDATES])];
   // همان آدرس قبلی دوباره ثبت می‌شود و فقط فهرست گسترده می‌شود.
   // drop_pending_updates عمداً false است تا پیامی در صف از بین نرود.
-  await bot.api.setWebhook(info.url, { allowed_updates: next, drop_pending_updates: false });
+  await bot.api.setWebhook(info.url, { allowed_updates: next, drop_pending_updates: false, ...(env.WEBHOOK_SECRET?{secret_token:env.WEBHOOK_SECRET}:{}) });
   console.log("allowed_updates اصلاح شد:", JSON.stringify(next));
 }
 
@@ -225,7 +226,7 @@ async function handleTelegramUpdate(request, env, execution) {
       await bot.api
         .setMyCommands(PUBLIC_COMMANDS)
         .catch((err) => console.error("ثبت فهرست دستورها شکست خورد:", err && err.message));
-      await ensureChannelPostsAllowed(bot).catch((err) =>
+      await ensureChannelPostsAllowed(bot,env).catch((err) =>
         console.error("بررسی allowed_updates شکست خورد:", err && err.message)
       );
     }
@@ -330,6 +331,11 @@ async function handleAdmin(request, url, env) {
     );
   }
 
+  if(url.pathname==='/admin/student-archive-status')return json({build:BUILD,...await archiveInventory(env)});
+  if(url.pathname==='/admin/student-archive-upgrade'||url.pathname==='/admin/student-archive-selftest'){
+    if(request.method!=='POST')return json({ok:false,error:'POST required'},405);
+    return json({build:BUILD,...await (url.pathname==='/admin/student-archive-upgrade'?upgradeRegisteredArchives(env,url.searchParams.get('after')||''):selfTestArchive(env))});
+  }
   if(url.pathname==='/admin/student-group-selftest'){
     if(request.method!=='POST')return json({ok:false,error:'POST required'},405);
     return json({build:BUILD,...await selfTestGroupImport(env)});
@@ -1958,6 +1964,9 @@ export default {
     // دیپلوی نشده»، «متغیر ست نشده»، «Cron اجرا نمی‌شود» و «n8n جواب
     // نمی‌دهد» حدس زد. این‌ها همان چهار حالت را از هم جدا می‌کنند.
     if (
+      url.pathname === "/admin/student-archive-status" ||
+      url.pathname === "/admin/student-archive-upgrade" ||
+      url.pathname === "/admin/student-archive-selftest" ||
       url.pathname === "/admin/student-group-selftest" ||
       url.pathname === "/admin/student-import-status" ||
       url.pathname === "/admin/student-import-selftest" ||
