@@ -1,3 +1,4 @@
+import {handleArchiveRequest} from './archiveActor.js';
 import {readConfig} from '../content/channel.js';
 import {parseFlexibleStudentMessage} from './flexible.js';
 import {buildStudentWorkbook} from './workbook.js';
@@ -9,9 +10,9 @@ const MAX_LIFETIME=60*60*1000,MAX_MESSAGES=50,MAX_ROWS=100;
 const safeReply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 const safeRows=rows=>rows.map(r=>({id:r.id,messageIndex:r.messageIndex,login:r.login,originalName:r.originalName,latinName:r.latinName,platform:r.platform,server:r.server,ready:r.ready,issues:r.issues}));
 
-// A Durable Object provides one live actor across Worker isolates. Its storage,
-// SQL, alarms and hibernation are deliberately never used. Eviction/deployment
-// loses this batch and requires a fresh import; credentials are not recovered.
+// Private and legacy sessions stay in RAM without Durable Object storage.
+// Archive-scope requests use a separate encrypted D1 store, serialized by this
+// actor; no raw message or plaintext credential is persisted.
 export class StudentImportSession {
   constructor(ctx,env){this.env=env;this.groupGeneration=0;this.groupNonce='';this.session=null;this.timer=null;this.queue=Promise.resolve();}
   destroy(){if(this.timer)clearTimeout(this.timer);this.timer=null;this.session=null;}
@@ -19,6 +20,7 @@ export class StudentImportSession {
   fetch(request){const pending=this.queue.then(()=>this.handle(request)).catch(()=>safeReply({ok:false,error:'unavailable'},503));this.queue=pending.then(()=>undefined,()=>undefined);return pending;}
   async handle(request){
     let body;try{body=await request.json();}catch{return safeReply({ok:false,error:'invalid'},400);}
+    if(body?.scope==='archive')return handleArchiveRequest(this.env,body);
     if(!importIdentity(body))return safeReply({ok:false,error:'forbidden'},403);
     if(body.scope==='group'&&body.bindingKey!==undefined){
       if(body.bindingKey!=='student_group_'+body.chat)return safeReply({ok:false,error:'forbidden'},403);
