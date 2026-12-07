@@ -147,7 +147,7 @@ function parseOne(lines,index,confirmed,master) {
   if(master)canonical.push('Master Password:');
   const result=parseStudentMessage(canonical.join('\n'),index);
   const ambiguous=namePartsAmbiguous||(!explicit&&accountCandidates.length>1)||(!fields.name.length&&names.length>1)||passwords.length>1&& !fields.investor.length;
-  for(const r of result){if(ambiguous)r.issues.push(association);r.passwordSource=master?'':fields.investor.length?(confirmed&&!lines.some(s=>/^.*(?:invest(?:or|ot)|read.only|اینوستور|سرمایه).*[:：=]/iu.test(s))?'confirmed':'explicit'):'';}
+  for(const r of result){if(!ambiguous&&!master&&fields.investor.length>1&&fields.login.length===1&&!fields.generic.length)r.investorCandidates=uniq(fields.investor);if(ambiguous)r.issues.push(association);r.passwordSource=master?'':fields.investor.length?(confirmed&&!lines.some(s=>/^.*(?:invest(?:or|ot)|read.only|اینوستور|سرمایه).*[:：=]/iu.test(s))?'confirmed':'explicit'):'';}
   return result;
 }
 export function parseFlexibleStudentMessage(text,messageIndex=1,{investorConfirmed=false}={}) {

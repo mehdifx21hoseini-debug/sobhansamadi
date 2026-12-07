@@ -65,8 +65,14 @@ export async function selfTestArchive(env){
   stage='short-labels';
   const aliases=await(await call({action:'ingest',messageId:7,order:7,text:'Name: Synthetic\nLast name: Compact\nlog: 00444447\ninvestor pass: SyntheticAlias7##\nMT5: FundedNext-Server\n\nSynthetic Short\nAccount Number: 00444448\npass: SyntheticShort<&8!\nBroker Name: motamed\nServer: WMMarkets-Demo\nPlatform: MT5',mentor:{id:OWNER_ID,name:'Synthetic Mentor'}})).json();if(!aliases.ok||aliases.receivedRows!==2)throw 0;
   const aliasExcel=await call({action:'excel'}),aliasXml=new TextDecoder().decode(await aliasExcel.arrayBuffer());if(!aliasXml.includes('SyntheticAlias7##')||!aliasXml.includes('SyntheticShort&lt;&amp;8!')||!aliasXml.includes('Synthetic Compact')||!aliasXml.includes('FundedNext-Server'))throw 0;
+  stage='linked-name-and-candidates';
+  const receivedAt=Math.floor(Date.now()/1000);
+  const account=await(await call({action:'ingest',messageId:8,order:8,threadId:'55',receivedAt,text:'Account Number: 00444449\nInvestor Password: SyntheticOption1<&9!\nInvestor Password: SyntheticOption2#8!\nServer: Synthetic-Demo\nPlatform: MT5',mentor:{id:OWNER_ID,name:'Synthetic Mentor'}})).json();if(!account.ok)throw 0;
+  const name=await(await call({action:'ingest',messageId:9,order:9,threadId:'55',receivedAt:receivedAt+1,replyToMessageId:8,text:'Name: Synthetic Linked',mentor:{id:OWNER_ID,name:'Synthetic Mentor'}})).json();if(!name.ok||!name.changed)throw 0;
+  const linkedExport=await call({action:'excel'}),linkedXml=new TextDecoder().decode(await linkedExport.arrayBuffer());if(!linkedXml.includes('Synthetic Linked')||!linkedXml.includes('SyntheticOption1&lt;&amp;9!')||!linkedXml.includes('SyntheticOption2#8!')||!linkedXml.includes('InvestorAlternatives'))throw 0;
+  const linkedErrors=await(await call({action:'issues'})).json();if(linkedErrors.summary?.accounts!==8||linkedErrors.summary?.passwordTests!==1||JSON.stringify(linkedErrors).includes('SyntheticOption'))throw 0;
   stage='erase';await store.clear(groupId);if((await store.status(groupId)).totalRows!==0)throw 0;
-  return{ok:true,encrypted_persistence:true,accounts_verified:7,short_labels:true,split_names:true,compact_platform_server:true,flexible_formats:true,ambiguous_quarantined:true,excel_password_exact:true,mentor_report:true,minimal_errors:true,irrelevant_ignored:true,test_rows_erased:true,telegram_messages_sent:0};
+  return{ok:true,encrypted_persistence:true,accounts_verified:8,linked_name:true,candidate_passwords_preserved:true,unique_accounts:8,short_labels:true,split_names:true,compact_platform_server:true,flexible_formats:true,ambiguous_quarantined:true,excel_password_exact:true,mentor_report:true,minimal_errors:true,irrelevant_ignored:true,test_rows_erased:true,telegram_messages_sent:0};
  }catch{return{ok:false,stage};}
  finally{await store.clear(groupId).catch(()=>{});if(config)await env.DB.prepare('DELETE FROM bot_config WHERE key=? AND json_extract(value,\'$.nonce\')=?').bind(archiveConfigKey(groupId),config.nonce).run().catch(()=>{});}
 }

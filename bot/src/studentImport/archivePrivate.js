@@ -33,7 +33,7 @@ async function deliver(ctx,groupId,nonce,action='excel'){
  const data=new FormData(),stamp=result.generatedAt||new Date().toISOString();
  data.set('chat_id',String(ctx.chat.id));data.set('document',new Blob([result.bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'MetaFactory-'+stamp.replace(/[:.]/g,'-')+'.xlsx');
  data.set('reply_markup',JSON.stringify({inline_keyboard:[[{text:'دریافت مجدد اکسل به‌روز',callback_data:`AX:${groupId}:${config.nonce}:${ctx.from.id}:excel`}],[{text:'موارد نیاز به اصلاح',callback_data:`AX:${groupId}:${config.nonce}:${ctx.from.id}:issues`}]]}));
- data.set('caption',`اکسل کامل آرشیو تا لحظهٔ درخواست · ${stamp} UTC\nStudents: آماده · Review: نام، شماره‌حساب و منتور موارد ناقص.`);
+ data.set('caption',`اکسل کامل آرشیو تا لحظهٔ درخواست · ${stamp} UTC\nAccounts: ${result.summary?.accounts??result.totalRows} حساب یکتا · MetaFactory: آزمون گزینه‌های رمز · Students: تک‌رمزی · Review: نام، شماره‌حساب و منتور موارد ناقص.`);
  try{
   const response=await memberFetch(ctx.env,`https://api.telegram.org/bot${ctx.env.BOT_TOKEN}/sendDocument`,{method:'POST',body:data,signal:AbortSignal.timeout(20000)});
   if(!(await response.json()).ok)await tell(ctx,'ارسال فایل انجام نشد؛ دوباره خروجی بگیرید.');
