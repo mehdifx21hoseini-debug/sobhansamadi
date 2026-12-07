@@ -1,3 +1,4 @@
+import {parseNameNote} from './archiveNames.js';
 import {isInvestorAdminId} from './archiveAccess.js';
 import {createArchiveStore} from './archiveStore.js';
 import {buildArchiveView,buildArchiveWorkbook,errorPages} from './archiveView.js';
@@ -26,7 +27,10 @@ export async function handleArchiveRequest(env,body){
   if(!config.receive)return result({ok:false,error:'paused'},409);
   if(typeof body.text!=='string'||body.text.length>12000||!Number.isSafeInteger(body.messageId)||body.messageId<=0||!Number.isSafeInteger(body.order)||body.order<0)return result({ok:false,error:'input'},400);
   if(String(body.mentor?.id)!==String(body.caller))return result({ok:false,error:'forbidden'},403);
-  const rows=investorArchiveRows(body.text,body.messageId);
+  let rows=investorArchiveRows(body.text,body.messageId);
+  const context={threadId:String(body.threadId||'0'),receivedAt:Number.isSafeInteger(body.receivedAt)&&body.receivedAt>0?body.receivedAt:Math.floor(Date.now()/1000),replyToMessageId:body.replyToMessageId?String(body.replyToMessageId):'',replyLogins:body.replyLogins||[]};
+  if(!rows.length){const note=parseNameNote(body.text);if(note){const candidate={...note,...context,id:body.messageId+'.0',sourceMessageId:String(body.messageId),mentor:body.mentor,origin:body.origin};if(note.nameExplicit||candidate.replyToMessageId||candidate.replyLogins.length)rows=[note];else {const recent=(await store.readWindow(body.groupId,body.messageId)).filter(r=>r.kind!=='name');const pending=recent.some(r=>r.login&&(!r.latinName||r.issues?.includes('نام کامل مشخص یا بدون ابهام نیست.'))&&String(r.mentor?.id)===String(body.caller)&&String(r.threadId||'0')===context.threadId&&r.receivedAt&&context.receivedAt>=r.receivedAt&&context.receivedAt-r.receivedAt<=300);if(pending)rows=[note];}}}
+  rows=rows.map(row=>({...row,...context}));
   if(!rows.length){
    if(body.edited===true&&await store.hasMessage(body.groupId,body.messageId)){const saved=await store.deleteMessage(body.groupId,body.messageId,body.order);return result({ok:true,changed:!!saved.changed,removed:true,...await store.status(body.groupId)});}
    return result({ok:true,changed:false,ignored:true});
@@ -41,9 +45,9 @@ export async function handleArchiveRequest(env,body){
  if(body.action==='issues'||body.action==='excel'){
   const page=await store.readAll(body.groupId);
   const view=buildArchiveView(page),generatedAt=new Date().toISOString();
-  if(body.action==='issues')return result({ok:true,errors:view.errors,pages:errorPages(view),nextCursor:view.nextCursor||'',totalRows:view.totalRows,totalMessages:view.totalMessages});
+  if(body.action==='issues')return result({ok:true,errors:view.errors,pages:errorPages(view),summary:view.summary,nextCursor:view.nextCursor||'',totalRows:view.totalRows,totalMessages:view.totalMessages});
   const bytes=buildArchiveWorkbook(view);
-  return new Response(bytes,{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Cache-Control':'no-store','X-Archive-Next':view.nextCursor||'','X-Archive-Total':String(view.totalRows||0),'X-Archive-Generated-At':generatedAt}});
+  return new Response(bytes,{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Cache-Control':'no-store','X-Archive-Next':view.nextCursor||'','X-Archive-Total':String(view.totalRows||0),'X-Archive-Generated-At':generatedAt,'X-Archive-Summary':JSON.stringify(view.summary)}});
  }
  return result({ok:false,error:'invalid'},400);
 }

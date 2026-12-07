@@ -80,14 +80,14 @@ test('XLSX exact Students contract, Review only three fields, no review credenti
   assert.ok(!f['xl/worksheets/sheet2.xml'].includes('Investor'));
   assert.ok(!f['xl/worksheets/sheet2.xml'].includes('Reason'));
   assert.equal(students.length, 2);
-  assert.deepEqual([...f['xl/workbook.xml'].matchAll(/<sheet name="([^"]+)"/g)].map(m => m[1]), ['Students','Review','Sources','Guide']);
+  assert.deepEqual([...f['xl/workbook.xml'].matchAll(/<sheet name="([^"]+)"/g)].map(m => m[1]), ['Students','Review','Sources','Accounts','MetaFactory','Guide']);
   const sources = xmlRows(f['xl/worksheets/sheet3.xml']);
   assert.deepEqual(sources, [['Name','Login','Mentor'],
     ['Synthetic Student','00123456','Synthetic Mentor (@mentor_test / ID 12345)'],
     ['Synthetic Student','00222222','Synthetic Mentor (@mentor_test / ID 12345)']]);
   assert.ok(!f['xl/worksheets/sheet3.xml'].includes('Synthetic&lt;'));
   assert.ok(!f['xl/worksheets/sheet3.xml'].includes('ReviewSecretOnly9!'));
-  assert.match(f['xl/worksheets/sheet4.xml'], /فقط Students/);
+  assert.match(f['xl/worksheets/sheet6.xml'], /InvestorAlternatives/);
 });
 test('sourceMessageId and rowNo override textual IDs for ordering and empty archive builds', () => {
   const later = record('a', { sourceMessageId: 30, rowNo: 0 }), earlier = record('b', { sourceMessageId: 2, rowNo: 1 });
@@ -100,8 +100,8 @@ test('Sources traces every row including duplicates and never uses forward origi
   const v = buildArchiveView(page([record('1.0'), record('2.0', {mentor: undefined, forward_origin: {id: 77777, name:'Hidden Student'}})]));
   const f = unzip(buildArchiveWorkbook(v));
   const sources = xmlRows(f['xl/worksheets/sheet3.xml']);
-  assert.equal(sources.length, 3);
-  assert.equal(sources[2][2], 'منتور نامشخص');
+  assert.equal(sources.length, 2);
+  assert.match(sources[1][2], /Synthetic Mentor/);
   assert.equal(xmlRows(f['xl/worksheets/sheet1.xml']).length, 2);
   assert.ok(!f['xl/worksheets/sheet3.xml'].includes('77777'));
 });

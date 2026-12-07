@@ -13,6 +13,12 @@ function normalize(r,mentor,origin){
  const master=issues.some(x=>/master|مستر|رمز اصلی/i.test(x));
  const out={};for(const k of ['originalName','latinName','platform','login','server','passwordSource'])out[k]=str(r[k]);
  out.investorPassword=master?'':str(r.investorPassword);out.issues=issues;
+ if(!master&&Array.isArray(r.investorCandidates))out.investorCandidates=[...new Set(r.investorCandidates.filter(v=>typeof v==='string'&&v.length&&v.length<=3000))];
+ if(r.kind==='name')out.kind='name';
+ for(const k of ['threadId','replyToMessageId'])if(/^\d+$/.test(String(r[k]||'')))out[k]=String(r[k]);
+ if(Number.isSafeInteger(r.receivedAt)&&r.receivedAt>0)out.receivedAt=r.receivedAt;
+ if(Array.isArray(r.replyLogins))out.replyLogins=r.replyLogins.filter(v=>typeof v==='string'&&/^\d{4,20}$/.test(v));
+ if(r.nameExplicit===true)out.nameExplicit=true;
  if(Number.isSafeInteger(r.messageIndex))out.messageIndex=r.messageIndex;
  out.mentor=person(mentor);if(origin)out.origin=person(origin);
  return out;
@@ -53,6 +59,7 @@ export function createArchiveStore(env){
  saveMessage:safe(input=>write(input,1)),
  deleteMessage:safe((groupId,messageId,order)=>write({groupId,messageId,order},0)),
  hasMessage:safe(async(groupId,messageId)=>{await init();return !!await db.prepare('SELECT message_id FROM student_archive_messages WHERE group_id=? AND message_id=?').bind(id(groupId),id(messageId)).first();}),
+ readWindow:safe(async(groupId,before)=>{await init();const g=id(groupId),m=num(before);const found=(await db.prepare('SELECT * FROM student_archive_items WHERE group_id=? AND message_id<? AND message_id>=? ORDER BY message_id,row_no').bind(g,m,Math.max(1,m-5)).all()).results;return Promise.all(found.map(row=>decode(g,row)));}),
  readAll:safe(async groupId=>{await init();const g=id(groupId),rows=[];let m=-1,r=-1;
   while(true){const found=(await db.prepare('SELECT * FROM student_archive_items WHERE group_id=? AND (message_id>? OR (message_id=? AND row_no>?)) ORDER BY message_id,row_no LIMIT 200').bind(g,m,m,r).all()).results;
    rows.push(...await Promise.all(found.map(row=>decode(g,row))));if(found.length<200)break;const last=found.at(-1);m=Number(last.message_id);r=last.row_no;}

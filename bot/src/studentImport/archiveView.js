@@ -1,3 +1,5 @@
+import {resolveAccountNames} from './archiveNames.js';
+import {archivePortfolio} from './archivePortfolio.js';
 import { reviewRecords, escapeHTML } from './parser.js';
 import { buildWorkbook } from '../xlsx.js';
 
@@ -40,15 +42,20 @@ export function buildArchiveView(page) {
   const pageIds = new Set(pageRows.map(row => row.id));
   const combined = new Map((page.related || []).map(row => [row.id, row]));
   for (const row of pageRows) combined.set(row.id, row);
-  const reviewed = reviewRecords([...combined.values()].sort(compare));
+  const resolved=resolveAccountNames([...combined.values()].sort(compare));
+  const reviewed = reviewRecords(resolved.accounts);
+  const portfolio=archivePortfolio(resolved.accounts,reviewed.ready);
   const rows = reviewed.rows.filter(row => pageIds.has(row.id));
-  const ready = reviewed.ready.filter(row => pageIds.has(row.id));
-  const errors = rows.filter(row => !row.ready).map(row => ({
+  const waiting=new Set(portfolio.accounts.filter(row=>row.status!=='ready').map(row=>JSON.stringify([row.platform,row.login,row.server])));
+  const ready = reviewed.ready.filter(row => pageIds.has(row.id)&&!waiting.has(JSON.stringify([row.platform,row.login,row.server])));
+  const visibleKeys=new Set(pageRows.filter(r=>r.kind!=='name').map(r=>r.login?JSON.stringify([r.platform,r.login,r.server]):'unknown:'+r.id));
+  const errorRows=portfolio.accounts.filter(row=>row.status!=='ready'&&visibleKeys.has(row.identity));
+  const errors = [...errorRows,...resolved.unlinked.filter(row=>pageIds.has(row.id))].map(row => ({
     name: displayName(row.originalName || row.latinName),
     login: typeof row.login === 'string' && /^\d{1,32}$/.test(row.login) ? row.login : '',
     mentor: mentorOf(row),
   }));
-  return { rows, ready, errors, nextCursor: page.nextCursor, totalRows: page.totalRows, totalMessages: page.totalMessages };
+  return { rows, ready, errors, accounts:portfolio.accounts,imports:portfolio.imports,candidateAccounts:portfolio.candidateAccounts,summary:{accounts:portfolio.accounts.length,ready:portfolio.accounts.filter(r=>r.status==='ready').length,passwordTests:portfolio.candidateAccounts.length,review:portfolio.accounts.filter(r=>r.status==='review').length,unlinkedNames:resolved.unlinked.length}, nextCursor: page.nextCursor, totalRows: page.totalRows, totalMessages: page.totalMessages };
 }
 
 export function errorPages(view) {
@@ -76,10 +83,13 @@ export function buildArchiveWorkbook(view) {
       rows: view.errors.map(r => [displayName(r.name), /^\d{1,32}$/.test(r.login) ? r.login : '', mentorLabel(r.mentor)]),
       freezeRows: 1, autoFilter: true },
     { name: 'Sources', headers: ['Name','Login','Mentor'],
-      rows: view.rows.map(r => [displayName(r.originalName || r.latinName), typeof r.login === 'string' && /^\d{1,32}$/.test(r.login) ? r.login : '', mentorLabel(r.mentor)]),
+      rows: (view.accounts||view.rows).map(r => [displayName(r.originalName || r.latinName), typeof r.login === 'string' && /^\d{1,32}$/.test(r.login) ? r.login : '', mentorLabel(r.mentor)]),
       freezeRows: 1, autoFilter: true },
+    {name:'Accounts',headers:['Name','Platform','Login','Server','Status','Mentor','PasswordCandidates'],rows:(view.accounts||[]).map(r=>[displayName(r.originalName||r.latinName),r.platform,r.login,r.server,r.status,mentorLabel(r.mentor),String(r.candidateCount||0)]),freezeRows:1,autoFilter:true},
+    {name:'MetaFactory',headers:['Name','Platform','Login','Server','Investor','Folder','Mode','Master','InvestorAlternatives'],rows:(view.imports||[]).map(r=>[r.latinName,r.platform,r.login,r.server,r.investorPassword,'','investor','',JSON.stringify(r.investorCandidates||[r.investorPassword])]),freezeRows:1,autoFilter:true},
     { name: 'Guide', headers: ['راهنما'], rightToLeft: true, widths: [100], rows: [
-      ['فقط Students برای ورود به MetaFactory است؛ حساب‌های آماده و بدون تکرار این آرشیو. تأیید اتصال در MetaFactory انجام می‌شود.'],
+      ['Students: حساب‌های تک‌رمزی آمادهٔ قالب. MetaFactory: همه موارد قابل آزمون، یک ردیف برای هر حساب و گزینه‌های رمز در InvestorAlternatives؛ فقط با نسخهٔ سازگار برنامه وارد شود.'],
+      ['Accounts: همه حساب‌های یکتا؛ password-test یعنی رمزها هنوز با ورود واقعی آزموده نشده‌اند. review یعنی اطلاعات ناقص یا متناقض است.'],
       ['Sources: مشخصات منتور ارسال‌کننده برای همه حساب‌های این آرشیو؛ فقط برای پیگیری و نه ورود به MetaFactory.'],
       ['Review: فقط نام دانشجو، شماره‌حساب و مشخصات منتور ارسال‌کننده.'],
       ['Folder و Master خالی؛ Mode برابر investor. فایل حاوی اطلاعات محرمانه است.'],
