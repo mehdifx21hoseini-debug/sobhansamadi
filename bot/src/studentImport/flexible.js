@@ -105,6 +105,11 @@ function parseOne(lines,index,confirmed,master) {
     if(fullServerRE.test(line)||/^(?:real|demo)[ -]?\d+\s+wm\s*markets?$/iu.test(line)||/^wm\s*markets?[-_.]/iu.test(line)){fields.server.push(line);continue;}
     remaining.push(line);
   }
+  // An explicitly supplied full server can delimit an unfamiliar broker line
+  // (e.g. SyntheticPlanet / SyntheticPlanet-mt5) without inventing a server.
+  const brand=s=>s.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+  const brokerFromServer=line=>/^[\p{L}][\p{L} ]*$/u.test(line)&&fields.server.some(server=>fullServerRE.test(server)&&brand(server.split(/[-_.]/)[0])===brand(line));
+  for(let i=remaining.length-1;i>=0;i--)if(brokerFromServer(remaining[i])){fields.broker.push(remaining[i]);remaining.splice(i,1);}
   for(const b of fields.broker){const p=b.match(platformRE);if(p)fields.platform.push('MT'+digits(p[1]));}
   const explicit=fields.login.length>0;
   const accountCandidates=remaining.filter(s=>loginRE.test(digits(s))&&!phoneRE.test(digits(s)));
@@ -120,7 +125,7 @@ function parseOne(lines,index,confirmed,master) {
   const loginPosition=lines.findIndex(s=>fields.login.some(v=>digits(s)===digits(v)||new RegExp('^(?:Account(?: Number| No\\.?)?|Login|Log|شماره حساب|اکانت)\\s*[:：=]\\s*'+digits(v)+'$','iu').test(digits(s))||new RegExp('^'+digits(v)+'\\s+شماره\\s*حساب(?:\\s+(?:Real|Demo))?$','iu').test(digits(s))));
   const slot=[]; let bounded=false;
   if(loginPosition>=0) for(const line of lines.slice(loginPosition+1)) {
-    if(brokerRE.test(line)||typeOf(line)||platformRE.test(line)||/^(?:broker(?: name)?|بروکر|نام بروکر|server|سرور|نوع حساب)\s*[:：=]/iu.test(line)){bounded=true;break;}
+    if(brokerRE.test(line)||brokerFromServer(line)||typeOf(line)||platformRE.test(line)||/^(?:broker(?: name)?|بروکر|نام بروکر|server|سرور|نوع حساب)\s*[:：=]/iu.test(line)){bounded=true;break;}
     if(!noise(line)) slot.push(line);
   }
   // Free-form passwords require a unique slot with an already identified name.
