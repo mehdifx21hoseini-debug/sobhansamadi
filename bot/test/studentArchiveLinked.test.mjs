@@ -31,3 +31,8 @@ test('one thousand unique accounts plus duplicates and later names remain comple
  const v=view(rows);assert.equal(v.accounts.length,1000);assert.equal(v.imports.length,1000);assert.equal(v.candidateAccounts.length,1000);assert.equal(v.summary.passwordTests,1000);
  const bytes=buildArchiveWorkbook(v);assert.ok(bytes.length<20*1024*1024);fs.mkdirSync('/workspace/reports/investor-linked-2026-12-07',{recursive:true});fs.writeFileSync('/workspace/reports/investor-linked-2026-12-07/synthetic-1000.xlsx',bytes);
 });
+test('unlabelled unfamiliar broker with explicitly matching server preserves the real server and password',()=>{
+ const raw='Synthetic Student\n00801963\nSyntheticPlanet75@@\nSyntheticPlanet\nSyntheticPlanet-mt5\nMT5';
+ const row=investorArchiveRows(raw)[0],r=view([{...row,id:'1.0'}]);assert.equal(r.ready.length,1);assert.equal(r.ready[0].investorPassword,'SyntheticPlanet75@@');assert.equal(r.ready[0].server,'SyntheticPlanet-mt5');
+ const unknown=investorArchiveRows(raw.replace('SyntheticPlanet-mt5','Demo'))[0];assert.equal(view([{...unknown,id:'2.0'}]).ready.length,0);
+});
