@@ -1,4 +1,5 @@
-import {transliterateName,reviewRecords} from '../studentImport/parser.js';
+import {formHelp,isFormQuestion} from './help.js';
+import {transliterateName,reviewRecords,escapeHTML,rawBlock} from '../studentImport/parser.js';
 export const TTL=30*60*1000;
 const digits=value=>value.replace(/[۰-۹٠-٩]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.includes(c)?'۰۱۲۳۴۵۶۷۸۹'.indexOf(c):'٠١٢٣٤٥٦٧٨٩'.indexOf(c)));
 const fields=['name','latin','platform','broker','type','login','server','password'];
@@ -32,18 +33,19 @@ export function validateField(field,input,s){
 export function advance(s,event){
  const {action,text}=event;
  if(action==='cancel')return {cancelled:true};
+ if(action==='help'||action==='text'&&isFormQuestion(text))return {help:formHelp(s.phase,text,action==='help')};
  if(action==='begin'&&s.phase==='invited'){s.phase='name';s.revision++;return {};}
  if(action==='edit'&&s.phase==='review'){s.phase='edit';s.revision++;return {};}
  if(action?.startsWith('field_')&&s.phase==='edit'&&fields.includes(action.slice(6))){s.phase=action.slice(6);s.editing=true;s.revision++;return {};}
  if(action==='review'&&['edit','secondOffer'].includes(s.phase)){s.phase='review';s.revision++;return {};}
- if(action==='second'&&s.phase==='review'){s.phase='second';s.editing=true;s.revision++;return {};}
+ if(action==='second'&&['review','edit'].includes(s.phase)){s.phase='second';s.editing=true;s.revision++;return {};}
  if(action==='confirm'&&s.phase==='review'){
   const record=formRecord(s);if(!reviewRecords([record]).ready.length||!s.fields.broker||!s.fields.type||s.fields.type==='Demo'&&/real|live/i.test(record.server)||s.fields.type==='Real'&&/demo/i.test(record.server))return {error:'اطلاعات کامل یا سازگار نیست؛ از اصلاح اطلاعات استفاده کنید.'};return {commit:true,record};
  }
  let value=text;
  if(action==='latin_ok'&&s.phase==='latin')value=s.fields.latin;
  else if(['MT4','MT5'].includes(action)&&s.phase==='platform')value=action;
- else if(action==='trusted'&&s.phase==='broker')value='WM Markets';
+
  else if(['Demo','Real'].includes(action)&&s.phase==='type')value=action;
  else if(action&&action!=='text')return {error:'از دکمه‌های همین مرحله استفاده کنید.'};
  if(![...fields,'second'].includes(s.phase))return {error:'از دکمه‌های همین مرحله استفاده کنید.'};
@@ -57,17 +59,22 @@ export function advance(s,event){
 export function prompt(s){
  const rows=[],button=(text,action)=>({text,callback_data:`BF:${s.nonce}:${s.revision.toString(36)}:${action}`});
  let text='';
- if(s.phase==='invited'){text='برای ثبت اطلاعات حساب معاملاتی، مراحل را همین‌جا تکمیل کنید. فقط رمز Investor / Read-only لازم است؛ رمز Master نفرستید. تا تأیید نهایی امکان اصلاح دارید. پیام‌ها در تاریخچهٔ خصوصی تلگرام باقی می‌مانند.';rows.push([button('شروع تکمیل اطلاعات','begin')]);}
+ if(s.phase==='invited'){text='اطلاعات حسابتان را در چند مرحله وارد کنید. پیش از ثبت نهایی می‌توانید آن را اصلاح کنید.';rows.push([button('شروع تکمیل اطلاعات','begin')]);}
  else if(s.phase==='review'){
-  const f=s.fields;text=`پیش‌نمایش اطلاعات\nنام: ${f.name}\nنام لاتین: ${f.latin}\nپلتفرم: ${f.platform}\nبروکر: ${f.broker}\nنوع حساب: ${f.type}\nشماره‌حساب: ${f.login}\nسرور: ${f.server}\nرمز Investor: ••••••••${f.second?'\nرمز جایگزین: ثبت شده':''}\n\nتأیید نهایی یعنی ثبت اطلاعات؛ صحت اتصال بعداً در MetaFactory بررسی می‌شود.`;
-  rows.push([button('تأیید نهایی','confirm')],[button('اصلاح اطلاعات','edit'),button('رمز دوم هم دارم','second')]);
- }else if(s.phase==='edit'){text='کدام قسمت را اصلاح می‌کنید؟';for(const field of fields)rows.push([button(labels[field],'field_'+field)]);rows.push([button('بازگشت به پیش‌نمایش','review')]);}
+  const f=s.fields;text=`پیش‌نمایش اطلاعات\nنام: ${f.name}\nنام لاتین: ${f.latin}\nپلتفرم: ${f.platform}\nبروکر: ${f.broker}\nنوع حساب: ${f.type}\nشماره‌حساب: ${f.login}\nسرور: ${f.server}\nرمز Investor: ••••••••${f.second?'\nرمز جایگزین: ثبت شده':''}`;
+  rows.push([button('تأیید نهایی','confirm')],[button('اصلاح اطلاعات','edit')]);
+ }else if(s.phase==='edit'){text='کدام قسمت را اصلاح می‌کنید؟';for(const field of fields)rows.push([button(labels[field],'field_'+field)]);rows.push([button('رمز دوم هم دارم','second')],[button('بازگشت به پیش‌نمایش','review')]);}
  else{
-  text={name:'نام و نام خانوادگی کامل خود را بنویسید.',latin:`نام اصلی: ${s.fields.name}\nنام لاتین پیشنهادی: ${s.fields.latin||'نامشخص'}\nاملای درست انگلیسی را بنویسید یا پیشنهاد را تأیید کنید.`,platform:'پلتفرم حساب شما کدام است؟',broker:'بروکر حساب را انتخاب کنید یا نام آن را بنویسید.',type:'نوع حساب را انتخاب کنید.',login:'شماره‌حساب / Login معاملاتی را بنویسید. صفرهای اول شماره حفظ می‌شوند.',server:'نام کامل سرور را عیناً از قسمت ورود متاتریدر کپی کنید؛ مانند WMMarkets-Demo. فقط Demo یا Real کافی نیست. سرور حدس زده نمی‌شود.',password:'فقط خود رمز Investor / Read-only را بفرستید. رمز Master یا رمز معامله‌گری نفرستید. حروف بزرگ و کوچک، فاصله‌های داخلی و علائم عیناً حفظ می‌شوند.',second:'فقط خود رمز Investor جایگزین را بفرستید؛ هر دو گزینه برای آزمون بعدی نگهداری می‌شوند.'}[s.phase]||'دوباره شروع کنید.';
+  text={name:'نام و نام خانوادگی‌تان را بنویسید.',latin:`نام اصلی: ${s.fields.name}\nنام لاتین پیشنهادی: ${s.fields.latin||'نامشخص'}\nتأیید کنید یا املای درست را بنویسید.`,platform:'از کدام متاتریدر استفاده می‌کنید؟',broker:'نام بروکرتان را بنویسید.',type:'نوع حساب را انتخاب کنید.',login:'شماره‌حساب (Login) را بنویسید.',server:'نام کامل سرور حسابتان را بفرستید.',password:'رمز Investor (مشاهدهٔ حساب) را بفرستید؛ رمز اصلی را نفرستید.',second:'رمز Investor جایگزین را بفرستید.'}[s.phase]||'دوباره شروع کنید.';
   if(s.phase==='latin'&&latin(s.fields.latin||''))rows.push([button('تأیید املای لاتین','latin_ok')]);
   if(s.phase==='platform')rows.push([button('MT4','MT4'),button('MT5','MT5')]);
-  if(s.phase==='broker')rows.push([button('بروکر معتمد','trusted')]);
   if(s.phase==='type')rows.push([button('Demo','Demo'),button('Real','Real')]);
  }
- rows.push([button('انصراف','cancel')]);return {text,reply_markup:{inline_keyboard:rows}};
+ rows.push([button('سؤال دارم','help'),button('انصراف','cancel')]);return {text,reply_markup:{inline_keyboard:rows}};
+}
+
+// The copy block is produced only after a successful save, in the same bound chat.
+export function accountReceipt(s){
+ const block=rawBlock(formRecord(s));
+ return {text:'اطلاعات حساب ثبت شد ✅\n\n<pre>'+escapeHTML(block)+'</pre>'+(s.fields.second?'\nرمز جایگزین هم ثبت شد.':''),parse_mode:'HTML'};
 }

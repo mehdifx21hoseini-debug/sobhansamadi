@@ -1,12 +1,12 @@
 import {businessAccess,selectedDestination,groupAccess,membership,telegram} from './access.js';
-import {createDraft,advance,prompt,TTL} from './form.js';
+import {createDraft,advance,prompt,accountReceipt,TTL} from './form.js';
 import {grantFor} from './commit.js';
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 export class BusinessStudentSession {
  constructor(env){this.env=env;this.draft=null;this.timer=null;}
  destroy(){if(this.timer)clearTimeout(this.timer);this.timer=null;this.draft=null;}
  arm(){if(this.timer)clearTimeout(this.timer);this.timer=setTimeout(()=>this.destroy(),Math.max(1,this.draft.expiresAt-Date.now()));this.timer?.unref?.();}
- async send(meta,text,reply_markup){return telegram(this.env,'sendMessage',{business_connection_id:meta.connectionId,chat_id:meta.student,text,...(reply_markup?{reply_markup}:{})});}
+ async send(meta,text,reply_markup,parse_mode){return telegram(this.env,'sendMessage',{business_connection_id:meta.connectionId,chat_id:meta.student,text,...(reply_markup?{reply_markup}:{}),...(parse_mode?{parse_mode}:{})});}
  async show(s,error){const p=prompt(s),result=await this.send(s,(error?error+'\n\n':'')+p.text,p.reply_markup);if(result.ok&&Number.isSafeInteger(result.result?.message_id))s.promptMessageId=result.result.message_id;return result;}
  async cancel(meta,status='cancelled'){await this.env.DB.prepare("UPDATE business_student_grants SET status=? WHERE connection_id=? AND student_id=? AND status IN ('active','committing')").bind(status,meta.connectionId,String(meta.student)).run();this.destroy();}
  async handle(body){
@@ -65,8 +65,8 @@ export class BusinessStudentSession {
    const response=await actor.fetch(new Request('https://student-import.internal/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope:'business_commit',...s,fields:s.fields})}));
    const result=await response.json();
    if(!result.ok){if(['account_conflict','input','forbidden','stale','expired'].includes(result.error))s.locked=false;await this.show(s,result.error==='account_conflict'?'این شماره‌حساب قبلاً با اطلاعات متفاوت ثبت شده است؛ منتور باید آن را بررسی کند. اطلاعات قبلی تغییر نکرد.':'ثبت نهایی انجام نشد؛ دوباره تأیید را بزنید یا با منتور تماس بگیرید.');return json({ok:false,error:result.error},409);}
-   this.destroy();await this.send(meta,'اطلاعات حساب ثبت شد. صحت اتصال و رمز بعداً در MetaFactory بررسی می‌شود. برای اصلاح بعدی با منتور هماهنگ کنید.');return json({ok:true,saved:true});
+   const receipt=accountReceipt(s);this.destroy();if(await businessAccess(this.env,meta)&&await membership(this.env,meta.owner,meta.student))await this.send(meta,receipt.text,undefined,receipt.parse_mode);return json({ok:true,saved:true});
   }
-  s.seen.push(body.updateId);if(!body.callback)s.seenMessages.push(body.messageId);s.seen=s.seen.slice(-100);s.seenMessages=s.seenMessages.slice(-100);this.arm();await this.show(s,out.error);return json({ok:true});
+  s.seen.push(body.updateId);if(!body.callback)s.seenMessages.push(body.messageId);s.seen=s.seen.slice(-100);s.seenMessages=s.seenMessages.slice(-100);this.arm();await this.show(s,out.error||out.help);return json({ok:true});
  }
 }

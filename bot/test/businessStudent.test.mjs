@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {createDraft,advance,formRecord,prompt,validateField} from '../src/businessStudent/form.js';
+import {createDraft,advance,formRecord,prompt,validateField,accountReceipt} from '../src/businessStudent/form.js';
 import {BusinessStudentSession} from '../src/businessStudent/actor.js';
 import {commitBusinessForm,FORM_MESSAGE_BASE,grantFor} from '../src/businessStudent/commit.js';
 import {businessStudentMiddleware} from '../src/businessStudent/middleware.js';
@@ -35,7 +35,7 @@ function callback(actor,action,updateId=200,extra={}){return {connectionId,owner
 
 test('guided fields preserve leading zeros, Persian name and literal password characters',()=>{
  const s=createDraft({});advance(s,{action:'begin'});advance(s,{action:'text',text:'علی رضایی'});assert.equal(s.phase,'latin');assert.equal(s.fields.latin,'Ali Rezaei');
- for(const [action,text]of [['latin_ok'],['MT5'],['trusted'],['Demo'],['text','۰۰۱۲۳۴۵۶'],['text','WMMarkets-Demo'],['text',fields.password]])assert.ok(!advance(s,{action,text}).error);
+ for(const [action,text]of [['latin_ok'],['MT5'],['text','WM Markets'],['Demo'],['text','۰۰۱۲۳۴۵۶'],['text','WMMarkets-Demo'],['text',fields.password]])assert.ok(!advance(s,{action,text}).error);
  assert.equal(s.phase,'review');assert.equal(s.fields.login,'00123456');assert.equal(formRecord(s).investorPassword,fields.password);assert.ok(!prompt(s).text.includes(fields.password));assert.ok(advance(s,{action:'confirm'}).commit);
 });
 test('server and platform are explicit; incomplete, phone and scientific logins rejected',()=>{
@@ -122,4 +122,47 @@ test('expired committing metadata reconciles an already saved row and allows a n
  const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);await request(a,callback(a,'confirm'));
  await f.env.DB.prepare("UPDATE business_student_grants SET status='committing',expires_at=1").run();
  const b=new BusinessStudentSession(f.env);t.after(()=>b.destroy());assert.ok((await request(b,start({updateId:101,messageId:200}))).ok);assert.equal((await createArchiveStore(f.env).status(groupId)).totalRows,1);assert.equal((await grantFor(f.env,connectionId,student)).start_message,200);
+});
+test('student screens are concise, neutral and never name backend software or a preferred broker',()=>{
+ const s=createDraft({});s.fields={...fields};
+ for(const phase of ['invited','name','latin','platform','broker','type','login','server','password','second','review','edit']){
+  s.phase=phase;const view=prompt(s),text=JSON.stringify(view);assert.ok(!/MetaFactory|متافکتوری|بروکر معتمد|سرور حدس|صفرهای اول|آزمون بعدی/i.test(text));assert.ok(!text.includes(fields.password));assert.ok(view.reply_markup.inline_keyboard.flat().some(b=>b.text==='سؤال دارم'));
+ }
+ s.phase='broker';assert.equal(prompt(s).text,'نام بروکرتان را بنویسید.');assert.ok(!prompt(s).reply_markup.inline_keyboard.flat().some(b=>b.callback_data.endsWith(':trusted')));
+});
+test('questions and the help button leave the current step, saved values and revision intact',()=>{
+ const s=createDraft({});s.fields={...fields};s.phase='password';const before=JSON.stringify(s);
+ for(const text of ['پسورد رو از کجا باید پیدا کنم؟','رمز ندارم','چطور رمز اینوستور بسازم؟','Where can I find my investor password?']){
+  const out=advance(s,{action:'text',text});assert.ok(out.help);assert.ok(!out.error);assert.equal(JSON.stringify(s),before);assert.ok(!out.help.includes(fields.password));
+ }
+ assert.ok(advance(s,{action:'help'}).help);assert.equal(JSON.stringify(s),before);
+ const result=advance(s,{action:'text',text:'Question?Pass<&9!'});assert.ok(!result.error);assert.equal(s.fields.password,'Question?Pass<&9!');assert.equal(s.phase,'review');
+});
+test('ordinary English password symbols are not mistaken for single-word questions',()=>{
+ for(const value of ['What?Pass9!','Where?Pass<&9!','Why?Both&9!','Synthetic? Internal9!']){
+  const s=createDraft({});s.phase='password';s.fields={...fields};const out=advance(s,{action:'text',text:value});assert.ok(!out.help);assert.equal(s.fields.password,value);assert.equal(s.phase,'review');
+ }
+});
+test('unrelated questions are referred to the mentor without being saved as account data',()=>{
+ const s=createDraft({});s.phase='broker';s.fields={name:'Synthetic Student'};const before=JSON.stringify(s);
+ const out=advance(s,{action:'text',text:'آیا فردا بازار باز است؟'});assert.ok(out.help.includes('منتور'));assert.equal(JSON.stringify(s),before);
+ const second=advance(s,{action:'text',text:'چی بنویسم؟'});assert.ok(second.help);assert.equal(JSON.stringify(s),before);
+ advance(s,{action:'text',text:'آلپاری'});assert.equal(s.fields.broker,'آلپاری');assert.equal(s.phase,'type');
+});
+test('help can be requested for another field without consuming its value or moving the form',()=>{
+ const s=createDraft({});s.fields={...fields};s.phase='login';const before=JSON.stringify(s);const out=advance(s,{action:'text',text:'سرور رو از کجا بیارم؟'});assert.ok(out.help.includes('Server'));assert.equal(JSON.stringify(s),before);
+});
+test('final copy block has five complete fields and escapes password characters losslessly',()=>{
+ const s=createDraft({});s.fields={...fields,second:'SyntheticAlternative9!'};s.phase='review';const receipt=accountReceipt(s);
+ assert.equal(receipt.parse_mode,'HTML');assert.ok(!/MetaFactory|متافکتوری|بروکر معتمد/i.test(receipt.text));const block=receipt.text.match(/<pre>([\s\S]*?)<\/pre>/)[1].replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&');assert.deepEqual(block.split('\n'),['Name: Ali Rezaei','Platform: MT5','Account Number: 00123456','Server: WMMarkets-Demo','Investor Password: '+fields.password]);assert.ok(!receipt.text.includes('SyntheticAlternative9!'));assert.ok(receipt.text.length<4096);
+});
+test('help in business chat preserves draft privacy and allows the same password step to continue',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.phase='password';delete a.draft.fields.password;
+ const before=f.calls.length;await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),text:'پسورد رو از کجا پیدا کنم؟'});assert.equal(a.draft.phase,'password');assert.equal(a.draft.fields.password,undefined);assert.ok(!JSON.stringify(f.binds).includes('پسورد رو از کجا'));
+ assert.ok(f.calls.slice(before).some(c=>c.method==='sendMessage'&&c.body.text.includes('کابین')));
+ await request(a,{...start(),caller:student,action:'text',updateId:112,messageId:125,date:Math.floor(Date.now()/1000),text:fields.password});assert.equal(a.draft.phase,'review');assert.equal(a.draft.fields.password,fields.password);
+});
+test('successful save sends the copyable receipt only to the same student business chat',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);const before=f.calls.length;assert.ok((await request(a,callback(a,'confirm'))).saved);
+ const receipt=f.calls.slice(before).find(c=>c.method==='sendMessage'&&c.body.parse_mode==='HTML');assert.ok(receipt);assert.equal(receipt.body.chat_id,student);assert.equal(receipt.body.business_connection_id,connectionId);assert.ok(receipt.body.text.includes('Synthetic&lt;&amp; Internal9!'));assert.ok(!receipt.body.text.includes('MetaFactory'));
 });
