@@ -9,7 +9,7 @@ async function tell(ctx,text,reply_markup){
  if(!archivePrivateAdmin(ctx)||!await checkChannelMembership(ctx.env,ctx.from.id).then(x=>x.member))return;
  try{await memberFetch(ctx.env,`https://api.telegram.org/bot${ctx.env.BOT_TOKEN}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:ctx.chat.id,text,...(reply_markup?{reply_markup}:{})})});}catch{}
 }
-const instructions='فرم دانشجو در پیوی منتور\n\n۱. در BotFather قابلیت اتصال ربات به حساب / Business Mode را فعال کنید.\n۲. در تنظیمات تلگرام حساب منتور، بخش اتصال ربات به حساب (Telegram Business / Chatbots یا دستیار حساب)، همین ربات را وصل کنید و دسترسی را فقط به گفت‌وگوهای مورد نظر بدهید؛ مجوز پاسخ‌دادن لازم است.\n۳. در همان پیوی دانشجو /student_form را بفرستید. فرم مرحله‌ای همان‌جا نمایش داده می‌شود؛ آیدی یا لینک لازم نیست.\n۴. دانشجو مراحل را تکمیل و تأیید نهایی می‌کند. خروجی به همان اکسل Investor اضافه می‌شود.\n\nبرای لغو فرم در همان پیوی /student_cancel را بفرستید.\nفقط حساب منتورِ ثبت‌شده مجاز است. دانشجو و منتور باید عضو کانال باشند. برای پاسخ‌گویی اتصال حساب، دانشجو باید در ۲۴ ساعت اخیر پیام داده باشد. فرم پس از ۳۰ دقیقه منقضی می‌شود؛ پیام‌ها در تاریخچهٔ خصوصی تلگرام باقی می‌مانند. رمز Master دریافت نمی‌شود.';
+const instructions='فرم دانشجو در پیوی منتور\n\n۱. در BotFather قابلیت اتصال ربات به حساب / Business Mode را فعال کنید.\n۲. در تنظیمات تلگرام حساب منتور، بخش اتصال ربات به حساب (Telegram Business / Chatbots یا دستیار حساب)، همین ربات را وصل کنید و دسترسی را فقط به گفت‌وگوهای مورد نظر بدهید؛ مجوز پاسخ‌دادن لازم است.\n۳. در همان پیوی دانشجو /student_form را بفرستید. فرم مرحله‌ای همان‌جا نمایش داده می‌شود؛ آیدی یا لینک لازم نیست.\n۴. دانشجو مراحل را تکمیل و تأیید نهایی می‌کند. خروجی به همان اکسل Investor اضافه می‌شود.\n\nبرای لغو فرم در همان پیوی /student_cancel را بفرستید.\nفقط حساب منتورِ ثبت‌شده مجاز است. دانشجو و منتور باید عضو کانال باشند. برای پاسخ‌گویی اتصال حساب، دانشجو باید در ۲۴ ساعت اخیر پیام داده باشد. فرم پس از ۳۰ دقیقه منقضی می‌شود. دسترسی حذف پیام‌های ارسالی و دریافتی برای پاک‌سازی فرم لازم است؛ پس از ثبت موفق فقط خروجی نهایی می‌ماند. رمز Master دریافت نمی‌شود.';
 async function setup(ctx){
  if(!archivePrivateAdmin(ctx))return answer(ctx,'فقط مدیر ثبت‌شده در پیوی ربات مجاز است.');
  await ensureAdminCommands(ctx,isOwner(ctx)?undefined:INVESTOR_COMMANDS);
@@ -51,14 +51,15 @@ export function businessStudentMiddleware(){return async(ctx,next)=>{
    }
   }else if(callback){
    const m=/^BF:([a-f0-9]{16}):([0-9a-z]+):([a-zA-Z0-9_]+)$/.exec(data);
-   if(!m||caller!==student){await answer(ctx,'این دکمه برای دانشجوی همین گفت‌وگو است.');return;}
-   nonce=m[1];revision=parseInt(m[2],36);action=m[3];await answer(ctx);
+   if(!m||caller!==student&&!(['cleanup','delete_receipt'].includes(m[3])&&caller===owner)){await answer(ctx,'این دکمه برای دانشجوی همین گفت‌وگو است.');return;}
+   nonce=m[1];revision=parseInt(m[2],36);action=m[3];if(!['cleanup','delete_receipt'].includes(action))await answer(ctx);
   }else if(deleted)action='deleted';
   else if(caller!==student||msg?.forward_origin||typeof msg?.text!=='string')return;
   const ns=ctx.env.STUDENT_IMPORT_SESSIONS;if(!ns)return;
   const actor=ns.get(ns.idFromName('business:'+connectionId+':'+student));
   const response=await actor.fetch(new Request('https://student-import.internal/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope:'business',connectionId,owner,student,caller,action,updateId:u.update_id,messageId:msg?.message_id||message?.message_id||deleted?.message_ids?.[0],date:msg?.date,callback:!!callback,nonce,revision,text:msg?.text,replyToMessageId:msg?.reply_to_message?.message_id,deletedIds:deleted?.message_ids})}));
   const out=await response.json();
-  if(!out.ok&&action==='start')await telegram(ctx.env,'sendMessage',{business_connection_id:connectionId,chat_id:student,text:out.error==='membership'?'پس از عضویت در کانال، منتور دوباره فرم را شروع می‌کند.':out.error==='pending_commit'?'ثبت قبلی هنوز در حال بررسی است؛ دوباره دکمهٔ تأیید نهایی را بزنید.':'شروع فرم انجام نشد. منتور تنظیمات را در پیوی ربات با /student_form بررسی کند.'});
+  if(callback&&['cleanup','delete_receipt'].includes(action))await answer(ctx,out.ok?(out.deleted?'پیام حذف شد.':'پیام‌های فرم پاک شدند.'):out.error==='cleanup_permissions'?'منتور باید دسترسی حذف پیام‌های ارسالی و دریافتی را فعال کند.':'حذف کامل نشد؛ دوباره امتحان کنید.');
+  if(!out.ok&&action==='start')await telegram(ctx.env,'sendMessage',{business_connection_id:connectionId,chat_id:student,text:out.error==='cleanup_permissions'?'منتور باید در Chat Automation دسترسی Delete Sent Messages و Delete Received Messages را فعال کند؛ سپس فرم را دوباره شروع کند.':out.error==='membership'?'پس از عضویت در کانال، منتور دوباره فرم را شروع می‌کند.':out.error==='pending_commit'?'ثبت قبلی هنوز در حال بررسی است؛ دوباره دکمهٔ تأیید نهایی را بزنید.':'شروع فرم انجام نشد. منتور تنظیمات را در پیوی ربات با /student_form بررسی کند.'});
  }catch{await answer(ctx,'عملیات انجام نشد؛ دوباره امتحان کنید.');}
 };}
