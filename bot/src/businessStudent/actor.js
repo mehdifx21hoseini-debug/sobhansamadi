@@ -1,3 +1,4 @@
+import {handoffStore} from './handoff.js';
 import {ACCOUNT_GUIDE_URL,SERVER_GUIDE_URL} from './serverGuide.js';
 import {cleanupStore,cleanupRights,receiptKeyboard} from './cleanup.js';
 import {businessAccess,selectedDestination,groupAccess,membership,telegram} from './access.js';
@@ -5,7 +6,7 @@ import {createDraft,advance,prompt,accountReceipt,TTL} from './form.js';
 import {grantFor} from './commit.js';
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 export class BusinessStudentSession {
- constructor(env){this.env=env;this.messages=cleanupStore(env);this.draft=null;this.timer=null;}
+ constructor(env){this.env=env;this.messages=cleanupStore(env);this.handoff=handoffStore(env);this.draft=null;this.timer=null;}
  destroy(){if(this.timer)clearTimeout(this.timer);this.timer=null;this.draft=null;}
  arm(){if(this.timer)clearTimeout(this.timer);this.timer=setTimeout(()=>this.destroy(),Math.max(1,this.draft.expiresAt-Date.now()));this.timer?.unref?.();}
  async send(meta,text,reply_markup,parse_mode){return telegram(this.env,'sendMessage',{business_connection_id:meta.connectionId,chat_id:meta.student,text,...(reply_markup?{reply_markup}:{}),...(parse_mode?{parse_mode}:{})});}
@@ -32,25 +33,37 @@ export class BusinessStudentSession {
  async cancelForm(s,text){await this.cancel(s);const sent=await this.send(s,text,receiptKeyboard(s.nonce,true));if(sent.ok&&Number.isSafeInteger(sent.result?.message_id))await this.messages.add(s,sent.result.message_id,'receipt');const cleaned=sent.ok?await this.clearForm(s):{ok:false};if(sent.ok)await telegram(this.env,'editMessageReplyMarkup',{business_connection_id:s.connectionId,chat_id:s.student,message_id:sent.result.message_id,reply_markup:receiptKeyboard(s.nonce,!cleaned.ok)});return json({ok:sent.ok,cancelled:true,cleaned:cleaned.ok});}
  async deliverReceipt(s){
   if(!await businessAccess(this.env,s)||!await membership(this.env,s.owner,s.student))return json({ok:false,error:'forbidden'},403);
-  let last=await this.messages.receipt(s);
+  const receipt=accountReceipt(s);let last=await this.messages.receipt(s);
   if(!last&&s.receiptMessageId){await this.messages.add(s,s.receiptMessageId,'receipt');last={message_id:s.receiptMessageId};}
-  if(!last){const receipt=accountReceipt(s),sent=await this.send(s,receipt.text,receiptKeyboard(s.nonce,true),receipt.parse_mode);if(!sent.ok||!Number.isSafeInteger(sent.result?.message_id))return json({ok:false,error:'receipt_delivery'},503);s.receiptMessageId=sent.result.message_id;await this.messages.add(s,sent.result.message_id,'receipt');last={message_id:sent.result.message_id};}
-  this.destroy();const cleaned=await this.clearForm(s);
-  await telegram(this.env,'editMessageReplyMarkup',{business_connection_id:s.connectionId,chat_id:s.student,message_id:last.message_id,reply_markup:receiptKeyboard(s.nonce,!cleaned.ok)});
-  return json({ok:true,saved:true,cleaned:cleaned.ok});
+  if(!last){const sent=await this.send(s,receipt.text,receiptKeyboard(s.nonce,true,receipt.block),receipt.parse_mode);if(!sent.ok||!Number.isSafeInteger(sent.result?.message_id))return json({ok:false,error:'receipt_delivery'},503);s.receiptMessageId=sent.result.message_id;await this.messages.add(s,sent.result.message_id,'receipt');last={message_id:sent.result.message_id};}
+  await this.handoff.prepare(s,receipt.block,last.message_id);this.destroy();const cleaned=await this.clearForm(s);
+  await telegram(this.env,'editMessageReplyMarkup',{business_connection_id:s.connectionId,chat_id:s.student,message_id:last.message_id,reply_markup:receiptKeyboard(s.nonce,!cleaned.ok,receipt.block)});
+  return json({ok:true,saved:true,cleaned:cleaned.ok,awaitingStudentSend:true});
+ }
+ async acceptStudentMessage(meta,body,grant){
+  const scope={...meta,nonce:grant.nonce},row=await this.handoff.get(scope);
+  if(!row||body.messageId<=row.source_message_id||row.student_message_id&&row.student_message_id!==body.messageId||!await this.handoff.matches(scope,row,body.text))return json({ok:true,ignored:true});
+  if(!await membership(this.env,meta.owner,meta.student)||!await groupAccess(this.env,meta.owner,grant.group_id,grant.group_nonce))return json({ok:false,error:'forbidden'},403);
+  // The actual user-authored message is already in this same chat. Protect it
+  // before making the temporary bot copy eligible for narrowly scoped cleanup.
+  await this.messages.add(scope,body.messageId,'receipt');await this.handoff.accept(scope,body.messageId);await this.messages.makePrompt(scope,row.source_message_id);
+  const cleaned=await this.clearForm(scope);
+  if(!cleaned.ok)await telegram(this.env,'editMessageReplyMarkup',{business_connection_id:meta.connectionId,chat_id:meta.student,message_id:row.source_message_id,reply_markup:receiptKeyboard(scope.nonce,true)});
+  return json({ok:true,studentFinal:true,cleaned:cleaned.ok});
  }
  async receiptAction(meta,body,connection){
   if(!body.callback||body.revision!==0||!/^[a-f0-9]{16}$/.test(body.nonce||''))return json({ok:false,error:'forbidden'},403);
   const scope={...meta,nonce:body.nonce},receipt=await this.messages.receipt(scope);
-  if(!receipt||receipt.message_id!==body.messageId)return json({ok:false,error:'forbidden'},403);
+  if(!receipt||receipt.message_id!==body.messageId){const h=body.action==='cleanup'?await this.handoff.get(scope):null;if(!h?.student_message_id||h.source_message_id!==body.messageId)return json({ok:false,error:'forbidden'},403);}
   if(!cleanupRights(connection))return json({ok:false,error:'cleanup_permissions'},403);
   const cleaned=await this.clearForm(scope);if(!cleaned.ok)return json({ok:false,error:'cleanup_failed'},503);
   if(body.action==='delete_receipt'){
+   const h=await this.handoff.get(scope);if(h?.student_message_id===body.messageId)return json({ok:false,error:'forbidden'},403);
    const deleted=await telegram(this.env,'deleteBusinessMessages',{business_connection_id:meta.connectionId,message_ids:[receipt.message_id]});
    if(!deleted.ok)return json({ok:false,error:'cleanup_failed'},503);
    await this.messages.forget(scope,[receipt.message_id]);return json({ok:true,deleted:true});
   }
-  await telegram(this.env,'editMessageReplyMarkup',{business_connection_id:meta.connectionId,chat_id:meta.student,message_id:receipt.message_id,reply_markup:receiptKeyboard(body.nonce)});return json({ok:true,cleaned:true});
+  const completed=await this.handoff.get(scope);if(!completed?.student_message_id)await telegram(this.env,'editMessageReplyMarkup',{business_connection_id:meta.connectionId,chat_id:meta.student,message_id:receipt.message_id,reply_markup:receiptKeyboard(body.nonce)});return json({ok:true,cleaned:true});
  }
  async cancel(meta,status='cancelled'){await this.env.DB.prepare("UPDATE business_student_grants SET status=? WHERE connection_id=? AND student_id=? AND status IN ('active','committing')").bind(status,meta.connectionId,String(meta.student)).run();this.destroy();}
  async handle(body){
@@ -63,6 +76,7 @@ export class BusinessStudentSession {
   if(receiptControl)return this.receiptAction(meta,body,connection);
   if(this.draft&&Date.now()>=this.draft.expiresAt)this.destroy();
   let grant=await grantFor(this.env,meta.connectionId,meta.student);
+  if(body.action==='text'&&grant?.status==='submitted')return this.acceptStudentMessage(meta,body,grant);
   if(body.action==='owner_cancel'){
    if(grant?.status==='submitted')return json({ok:false,error:'already_submitted'},409);
    if(grant?.status==='committing')return json({ok:false,error:'pending_commit'},409);

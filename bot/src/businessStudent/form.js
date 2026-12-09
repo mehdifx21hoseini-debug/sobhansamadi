@@ -75,7 +75,7 @@ export function prompt(s){
  else if(s.phase==='review'){
   const f=s.fields;text=`بررسی نهایی اطلاعات\nنام: ${f.name}\nپلتفرم: ${f.platform}\nبروکر: ${f.broker}\nنوع حساب: ${f.type}\nشماره‌حساب: ${f.login}\nسرور: ${f.server}\nرمز Investor: ••••••••${f.second?'\nرمز جایگزین: ثبت شده':''}`;
   rows.push([button('تأیید نهایی','confirm')],[button('اصلاح اطلاعات','edit')]);
- }else if(s.phase==='edit'){text='کدام قسمت را اصلاح می‌کنید؟';for(const field of fields)rows.push([button(labels[field],'field_'+field)]);rows.push([button(s.fields.second?'تغییر رمز جایگزین':'رمز دوم هم دارم','second')]);if(s.fields.second)rows.push([button('حذف رمز جایگزین','clear_second')]);}
+ }else if(s.phase==='edit'){text='کدام قسمت را اصلاح می‌کنید؟';for(const field of fields)rows.push([button(labels[field],'field_'+field)]);rows.push([button(s.fields.second?'تغییر رمز جایگزین':'رمز دوم هم دارم','second')]);}
  else{
   text={name:'۱ از ۷ — نام کامل\nنام و نام خانوادگی خودتان را بنویسید.',platform:'۲ از ۷ — نسخهٔ متاتریدر\nحسابتان در MT4 است یا MT5؟',broker:'۳ از ۷ — بروکر\nنام بروکر حسابتان را فارسی یا انگلیسی بنویسید.',type:'۴ از ۷ — نوع حساب\nحسابتان آزمایشی است یا واقعی؟',login:'۵ از ۷ — شماره‌حساب\nشماره‌حساب خودتان را از محل فلش «شماره حساب» بنویسید.',server:'۶ از ۷ — سرور\nنام سرور حساب خودتان را از محل مشخص‌شده در تصویر بنویسید.',password:'۷ از ۷ — رمز مشاهده\nرمز Investor / Read-only را بفرستید؛ رمز اصلی حساب را نفرستید.',second:'رمز Investor جایگزین را بفرستید.'}[s.phase]||'دوباره شروع کنید.';
   if(s.phase==='platform')rows.push([button('MT4','MT4'),button('MT5','MT5')]);
@@ -85,12 +85,11 @@ export function prompt(s){
   if(s.phase!=='password')text+='\nمقدار فعلی: '+s.fields[s.phase];
   rows.push([button(s.phase==='password'?'استفاده از رمز قبلی':'بدون تغییر، ادامه','keep')]);
  }
- if(s.phase==='second'&&s.fields.second)rows.push([button('حذف رمز جایگزین','clear_second')]);
- const navigation=[];if(s.phase!=='invited')navigation.push(button('بازگشت','back'));navigation.push(button('انصراف و حذف فرم','cancel'));rows.push(navigation);return {text,reply_markup:{inline_keyboard:rows}};
+ const navigation=[];if(s.phase!=='invited')navigation.push(button('بازگشت','back'));navigation.push(button('انصراف','cancel'));rows.push(navigation);return {text,reply_markup:{inline_keyboard:rows}};
 }
 
 // The copy block is produced only after a successful save, in the same bound chat.
 export function accountReceipt(s){
  const block=rawBlock(formRecord(s));
- return {text:'اطلاعات حساب ثبت شد ✅\n\n<pre>'+escapeHTML(block)+'</pre>'+(s.fields.second?'\nرمز جایگزین هم ثبت شد.':''),parse_mode:'HTML'};
+ return {text:'ثبت شد. متن زیر را کپی و همین‌جا ارسال کنید.\n\n<pre>'+escapeHTML(block)+'</pre>',parse_mode:'HTML',block};
 }
