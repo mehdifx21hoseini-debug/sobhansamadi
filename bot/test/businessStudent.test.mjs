@@ -14,7 +14,7 @@ const fields={name:'علی رضایی',latin:'Ali Rezaei',platform:'MT5',broker:
 function fixture(t){
  const raw=new DatabaseSync(':memory:'),binds=[],calls=[],actors=new Map();
  const DB={prepare(sql){let values=[];return {bind(...v){values=v;binds.push(v);return this;},async first(){return raw.prepare(sql).get(...values)||null;},async all(){return {results:raw.prepare(sql).all(...values)};},async run(){return {meta:{changes:Number(raw.prepare(sql).run(...values).changes)}};}};},async batch(stmts){raw.exec('BEGIN');try{const result=[];for(const stmt of stmts)result.push(await stmt.run());raw.exec('COMMIT');return result;}catch(e){raw.exec('ROLLBACK');throw e;}}};
- const env={DB,STUDENT_ARCHIVE_KEY:'synthetic-key',BOT_TOKEN:'synthetic-token'},control={enabled:true,canReply:true,canDelete:true,deleteOk:true,editOk:true,sendCount:0,nextMessageId:123,ownerMember:true,studentMember:true,groupAdmin:true,delivery:true};
+ const env={DB,STUDENT_ARCHIVE_KEY:'synthetic-key',BOT_TOKEN:'synthetic-token'},control={enabled:true,canReply:true,canDelete:true,deleteOk:true,editOk:true,sendCount:0,photoOk:true,nextMessageId:123,ownerMember:true,studentMember:true,groupAdmin:true,delivery:true};
  const original=globalThis.fetch;globalThis.fetch=async(url,init)=>{
   const method=String(url).split('/').pop(),body=JSON.parse(init?.body||'{}');calls.push({method,body});
   if(method==='getBusinessConnection')return Response.json({ok:true,result:{id:connectionId,user:{id:Number(owner),first_name:'Synthetic',last_name:'Mentor'},is_enabled:control.enabled,rights:{can_reply:control.canReply,can_delete_sent_messages:control.canDelete,can_delete_all_messages:control.canDelete}}});
@@ -22,6 +22,8 @@ function fixture(t){
   if(method==='getChat')return Response.json({ok:true,result:{type:'supergroup'}});
   if(method==='getChatMember'){let status='member';if(String(body.chat_id)===groupId)status=control.groupAdmin?'administrator':'left';else if(String(body.user_id)===owner&&!control.ownerMember||String(body.user_id)===student&&!control.studentMember)status='left';return Response.json({ok:true,result:{status}});}
   if(method==='sendMessage'){control.sendCount++;return Response.json({ok:control.delivery,result:{message_id:control.nextMessageId++}});}
+  if(method==='sendPhoto'){control.sendCount++;return Response.json({ok:control.delivery&&control.photoOk,result:{message_id:control.nextMessageId++,photo:[{file_id:'synthetic-guide-photo'}]}});}
+  if(method==='editMessageCaption')return Response.json({ok:control.editOk,result:{message_id:body.message_id}});
   if(method==='editMessageText')return Response.json({ok:control.editOk,result:{message_id:body.message_id}});
   if(method==='editMessageReplyMarkup')return Response.json({ok:true,result:true});
   if(method==='deleteBusinessMessages')return Response.json({ok:control.deleteOk&&control.canDelete,result:true});
@@ -258,4 +260,18 @@ test('all seven student steps have consistent progress labels without asking for
 });
 test('automatic name conversion handles Arabic letter variants and Persian diacritics without changing the original',()=>{
  const s=createDraft({});advance(s,{action:'begin'});advance(s,{action:'text',text:'عَلِيّ رضايي'});assert.equal(s.fields.name,'عَلِيّ رضايي');assert.equal(s.fields.latin,'Ali Rezaei');assert.equal(s.phase,'platform');
+});
+test('server step sends the annotated guide photo with the bound form caption and buttons',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.phase='login';await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),text:'00123456'});
+ assert.equal(a.draft.phase,'server');assert.equal(a.draft.promptKind,'photo');const photo=f.calls.find(c=>c.method==='sendPhoto');assert.ok(photo);assert.equal(photo.body.chat_id,student);assert.equal(photo.body.business_connection_id,connectionId);assert.ok(photo.body.photo.endsWith('/assets/student/server-location-guide.png'));assert.ok(photo.body.caption.startsWith('۶ از ۷'));assert.ok(photo.body.reply_markup.inline_keyboard.flat().every(b=>b.callback_data.startsWith('BF:'+a.draft.nonce+':')));assert.ok(!photo.body.caption.includes(fields.password));
+});
+test('photo prompt updates use captions and valid server input returns to a text password prompt',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.phase='review';await request(a,callback(a,'edit',111));await request(a,callback(a,'field_server',112));assert.equal(a.draft.promptKind,'photo');const photoId=a.draft.promptMessageId;
+ await request(a,callback(a,'help',113));assert.ok(f.calls.some(c=>c.method==='editMessageCaption'&&c.body.message_id===photoId));assert.ok(!f.calls.some(c=>c.method==='editMessageText'&&c.body.message_id===photoId));
+ // In edit mode a corrected server returns directly to the text review.
+ await request(a,{...start(),caller:student,action:'text',updateId:114,messageId:f.control.nextMessageId,date:Math.floor(Date.now()/1000),text:'WMMarkets-Demo'});assert.equal(a.draft.phase,'review');assert.equal(a.draft.promptKind,'text');assert.ok(f.calls.some(c=>c.method==='deleteBusinessMessages'&&c.body.message_ids.includes(photoId)));
+});
+test('image failure falls back to a usable text question without inventing account data',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.phase='login';f.control.photoOk=false;
+ await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),text:'00123456'});assert.equal(a.draft.phase,'server');assert.equal(a.draft.promptKind,'text');const fallback=f.calls.findLast(c=>c.method==='sendMessage');assert.ok(fallback.body.text.includes('نام کامل سرور'));assert.ok(!fallback.body.text.includes('در تصویر'));assert.equal(a.draft.fields.server,fields.server);
 });
