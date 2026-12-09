@@ -1,5 +1,5 @@
 import {isInvestorAdminId} from './archiveAccess.js';
-export const ARCHIVE_REQUIRED_UPDATES=['message','edited_message','callback_query','channel_post','edited_channel_post','my_chat_member'];
+export const ARCHIVE_REQUIRED_UPDATES=['message','edited_message','callback_query','channel_post','edited_channel_post','my_chat_member','business_connection','business_message','edited_business_message','deleted_business_messages'];
 import {OWNER_ID} from '../owner.js';
 import {readArchiveConfig,ensureArchiveConfig,archiveConfigKey,hasArchiveKey} from './archiveConfig.js';
 import {createArchiveStore} from './archiveStore.js';

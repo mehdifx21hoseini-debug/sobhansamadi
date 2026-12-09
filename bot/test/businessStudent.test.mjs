@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createDraft,advance,formRecord,prompt,validateField} from '../src/businessStudent/form.js';
+import {BusinessStudentSession} from '../src/businessStudent/actor.js';
+import {commitBusinessForm,FORM_MESSAGE_BASE,grantFor} from '../src/businessStudent/commit.js';
+import {businessStudentMiddleware} from '../src/businessStudent/middleware.js';
+import {createArchiveStore} from '../src/studentImport/archiveStore.js';
+import {ensureArchiveConfig} from '../src/studentImport/archiveConfig.js';
+import {saveDestination,businessAccess} from '../src/businessStudent/access.js';
+import {buildArchiveView,buildArchiveWorkbook} from '../src/studentImport/archiveView.js';
+const owner='6923823275',student='555001',groupId='-100987654',connectionId='synthetic-business';
+const fields={name:'علی رضایی',latin:'Ali Rezaei',platform:'MT5',broker:'WM Markets',type:'Demo',login:'00123456',server:'WMMarkets-Demo',password:'Synthetic<& Internal9!'};
+function fixture(t){
+ const raw=new DatabaseSync(':memory:'),binds=[],calls=[],actors=new Map();
+ const DB={prepare(sql){let values=[];return {bind(...v){values=v;binds.push(v);return this;},async first(){return raw.prepare(sql).get(...values)||null;},async all(){return {results:raw.prepare(sql).all(...values)};},async run(){return {meta:{changes:Number(raw.prepare(sql).run(...values).changes)}};}};},async batch(stmts){raw.exec('BEGIN');try{const result=[];for(const stmt of stmts)result.push(await stmt.run());raw.exec('COMMIT');return result;}catch(e){raw.exec('ROLLBACK');throw e;}}};
+ const env={DB,STUDENT_ARCHIVE_KEY:'synthetic-key',BOT_TOKEN:'synthetic-token'},control={enabled:true,canReply:true,ownerMember:true,studentMember:true,groupAdmin:true,delivery:true};
+ const original=globalThis.fetch;globalThis.fetch=async(url,init)=>{
+  const method=String(url).split('/').pop(),body=JSON.parse(init?.body||'{}');calls.push({method,body});
+  if(method==='getBusinessConnection')return Response.json({ok:true,result:{id:connectionId,user:{id:Number(owner),first_name:'Synthetic',last_name:'Mentor'},is_enabled:control.enabled,rights:{can_reply:control.canReply}}});
+  if(method==='getMe')return Response.json({ok:true,result:{id:99,is_bot:true,username:'synthetic_bot'}});
+  if(method==='getChat')return Response.json({ok:true,result:{type:'supergroup'}});
+  if(method==='getChatMember'){let status='member';if(String(body.chat_id)===groupId)status=control.groupAdmin?'administrator':'left';else if(String(body.user_id)===owner&&!control.ownerMember||String(body.user_id)===student&&!control.studentMember)status='left';return Response.json({ok:true,result:{status}});}
+  if(method==='sendMessage')return Response.json({ok:control.delivery,result:{message_id:123}});
+  assert.fail('Unexpected Telegram method '+method);
+ };
+ env.STUDENT_IMPORT_SESSIONS={idFromName:name=>name,get(name){return {fetch:async req=>{const b=await req.json();if(b.scope==='business_commit')return commitBusinessForm(env,b);if(!actors.has(name))actors.set(name,new BusinessStudentSession(env));return actors.get(name).handle(b);}};}};
+ t.after(()=>{globalThis.fetch=original;for(const actor of actors.values())actor.destroy();raw.close();});
+ return {env,raw,binds,calls,control,actors,async setup(){const c=await ensureArchiveConfig(env,groupId,owner,{receive:true});await saveDestination(env,owner,{groupId,nonce:c.nonce});return c;}};
+}
+const start=(more={})=>({connectionId,owner,student,caller:owner,action:'start',updateId:100,messageId:10,...more});
+async function request(actor,body){return (await actor.handle(body)).json();}
+async function fill(actor){actor.draft.fields={...fields};actor.draft.phase='review';}
+function callback(actor,action,updateId=200,extra={}){return {connectionId,owner,student,caller:student,action,callback:true,updateId,messageId:123,nonce:actor.draft.nonce,revision:actor.draft.revision,...extra};}
+
+test('guided fields preserve leading zeros, Persian name and literal password characters',()=>{
+ const s=createDraft({});advance(s,{action:'begin'});advance(s,{action:'text',text:'علی رضایی'});assert.equal(s.phase,'latin');assert.equal(s.fields.latin,'Ali Rezaei');
+ for(const [action,text]of [['latin_ok'],['MT5'],['trusted'],['Demo'],['text','۰۰۱۲۳۴۵۶'],['text','WMMarkets-Demo'],['text',fields.password]])assert.ok(!advance(s,{action,text}).error);
+ assert.equal(s.phase,'review');assert.equal(s.fields.login,'00123456');assert.equal(formRecord(s).investorPassword,fields.password);assert.ok(!prompt(s).text.includes(fields.password));assert.ok(advance(s,{action:'confirm'}).commit);
+});
+test('server and platform are explicit; incomplete, phone and scientific logins rejected',()=>{
+ for(const value of ['Demo','Real','WM Markets'])assert.ok(validateField('server',value,{fields}).error);
+ for(const value of ['12','000000','09123456789','1.23E+7','00123 شماره حساب'])assert.ok(validateField('login',value,{fields}).error);
+ assert.ok(validateField('server','WMMarkets-Real6',{fields}).error);assert.ok(validateField('platform','MT6',{fields}).error);assert.ok(validateField('password','Synthetic۱۲۳',{fields}).error);
+});
+test('master declaration clears secret candidates; generic labels are not treated as values',()=>{
+ const s=createDraft({});s.fields={...fields,second:'SyntheticSecond8!'};s.phase='password';const out=advance(s,{action:'text',text:'Master Password: ForbiddenSynthetic!'});assert.ok(out.master);assert.equal(s.fields.password,undefined);assert.equal(s.fields.second,undefined);assert.ok(!JSON.stringify(s).includes('ForbiddenSynthetic!'));assert.ok(validateField('password','password: SomeSynthetic!',s).error);
+});
+test('individual edits and second candidate keep primary unchanged and never show secrets',()=>{
+ const s=createDraft({});s.fields={...fields};s.phase='review';advance(s,{action:'edit'});advance(s,{action:'field_login'});advance(s,{action:'text',text:'۰۰۹۹۸۸۷۷'});assert.equal(s.phase,'review');assert.equal(s.fields.login,'00998877');advance(s,{action:'second'});advance(s,{action:'text',text:'OtherSynthetic<&9!'});assert.equal(s.fields.password,fields.password);assert.equal(formRecord(s).investorCandidates.length,2);assert.ok(!prompt(s).text.includes('OtherSynthetic'));
+});
+test('connection requires a registered operator, current rights and enabled business connection',async t=>{
+ const f=fixture(t);assert.ok(await businessAccess(f.env,{connectionId,owner,student}));assert.equal(await businessAccess(f.env,{connectionId,owner:'555002',student}),null);f.control.canReply=false;assert.equal(await businessAccess(f.env,{connectionId,owner,student}),null);f.control.canReply=true;f.control.enabled=false;assert.equal(await businessAccess(f.env,{connectionId,owner,student}),null);
+});
+test('draft passwords live only in RAM; cancellation wipes the draft and SQL contains no fields',async t=>{
+ const f=fixture(t);await f.setup();const actor=new BusinessStudentSession(f.env);await request(actor,start());await fill(actor);const serialized=JSON.stringify(f.binds);for(const secret of [fields.password,fields.login,fields.name,fields.latin,fields.server])assert.ok(!serialized.includes(secret));await request(actor,callback(actor,'cancel'));assert.equal(actor.draft,null);assert.equal((await grantFor(f.env,connectionId,student)).status,'cancelled');
+});
+test('buttons bind nonce, student and revision; strangers and old buttons cannot mutate state',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());let r=await request(a,callback(a,'begin',110,{caller:'555002'}));assert.equal(r.error,'forbidden');r=await request(a,callback(a,'begin',111,{nonce:'0000000000000000'}));assert.equal(r.error,'stale');await request(a,callback(a,'begin',112));assert.equal(a.draft.phase,'name');r=await request(a,callback(a,'cancel',113,{revision:0}));assert.equal(r.error,'stale');assert.equal(a.draft.phase,'name');
+});
+test('membership is checked per answer; group privilege loss cancels access',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());f.control.studentMember=false;assert.equal((await request(a,callback(a,'begin',110))).error,'membership');assert.equal(a.draft.phase,'invited');f.control.studentMember=true;f.control.groupAdmin=false;assert.equal((await request(a,callback(a,'begin',111))).error,'forbidden');assert.equal(a.draft,null);
+});
+test('final confirmation writes one encrypted record, exports MetaFactory fields and survives retries',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);const cb=callback(a,'confirm');assert.ok((await request(a,cb)).saved);assert.equal(a.draft,null);
+ const store=createArchiveStore(f.env),page=await store.readAll(groupId);assert.equal(page.rows.length,1);assert.equal(page.rows[0].login,'00123456');assert.equal(page.rows[0].investorPassword,fields.password);assert.equal(page.rows[0].mentor.id,owner);assert.equal(page.rows[0].origin.id,student);assert.equal(page.rows[0].broker,fields.broker);assert.equal(Number(page.rows[0].sourceMessageId),FORM_MESSAGE_BASE+1);
+ const sql=JSON.stringify(f.binds);for(const secret of [fields.password,fields.name,fields.latin,fields.login,fields.server])assert.ok(!sql.includes(secret));
+ assert.ok((await request(a,cb)).ignored);assert.equal((await store.status(groupId)).totalRows,1);
+ const workbook=new TextDecoder().decode(buildArchiveWorkbook(buildArchiveView(page)));assert.ok(workbook.includes('name="MetaFactory"'));assert.ok(workbook.includes('Synthetic&lt;&amp; Internal9!'));assert.ok(workbook.includes('00123456'));assert.ok(workbook.includes('InvestorAlternatives'));
+});
+test('same login with conflicting information is never overwritten',async t=>{
+ const f=fixture(t);await f.setup();await createArchiveStore(f.env).saveMessage({groupId,messageId:1,order:1,rows:[{...formRecord({fields}),investorPassword:'PriorSynthetic9!',investorCandidates:['PriorSynthetic9!']}],mentor:{id:owner}});
+ const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);assert.equal((await request(a,callback(a,'confirm'))).error,'account_conflict');assert.equal((await createArchiveStore(f.env).status(groupId)).totalRows,1);
+});
+test('actor restart expires unconfirmed memory without resurrecting an old start update',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());a.destroy();const b=new BusinessStudentSession(f.env);t.after(()=>b.destroy());assert.ok((await request(b,start())).replayed);assert.equal(b.draft,null);assert.ok((await request(b,start({updateId:101,messageId:11}))).ok);assert.ok(b.draft);
+});
+test('business traffic never falls through to CRM/AI; owner command starts selected chat only',async t=>{
+ const f=fixture(t);await f.setup();let next=0;const middleware=businessStudentMiddleware();
+ const ctx={env:f.env,update:{update_id:100,business_message:{business_connection_id:connectionId,message_id:10,date:Math.floor(Date.now()/1000),from:{id:Number(owner)},chat:{id:Number(student),type:'private'},text:'/student_form'}},from:{id:Number(owner)}};
+ await middleware(ctx,()=>next++);assert.equal(next,0);assert.equal(f.actors.size,1);
+ await middleware({...ctx,update:{update_id:101,business_message:{...ctx.update.business_message,message_id:11,from:{id:Number(student)},text:'Unrelated synthetic text'}}},()=>next++);assert.equal(next,0);
+ await middleware({env:f.env,update:{update_id:102},chat:{id:123,type:'group'},message:{text:'hello'}},()=>next++);assert.equal(next,1);
+});
+test('forwards, media and edits cannot silently fill form fields',async t=>{
+ const f=fixture(t);await f.setup();const mid=businessStudentMiddleware();let next=0;const base={business_connection_id:connectionId,message_id:10,date:Math.floor(Date.now()/1000),from:{id:Number(student)},chat:{id:Number(student),type:'private'},text:fields.password};
+ for(const message of [{...base,forward_origin:{type:'hidden_user'}},{...base,text:undefined,document:{file_id:'synthetic'}}])await mid({env:f.env,update:{update_id:150,business_message:message}},()=>next++);
+ await mid({env:f.env,update:{update_id:151,edited_business_message:base}},()=>next++);assert.equal(next,0);assert.equal(f.actors.size,0);
+});
+test('lost commit response recovers the existing encrypted row after actor restart',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);const old=f.env.STUDENT_IMPORT_SESSIONS.get;
+ f.env.STUDENT_IMPORT_SESSIONS.get=name=>({fetch:async req=>{const response=await old(name).fetch(req);if((await response.clone().json()).saved)throw Error('Synthetic transport loss');return response;}});
+ await assert.rejects(()=>a.handle(callback(a,'confirm')));a.destroy();f.env.STUDENT_IMPORT_SESSIONS.get=old;
+ assert.equal((await createArchiveStore(f.env).status(groupId)).totalRows,1);
+ const b=new BusinessStudentSession(f.env);t.after(()=>b.destroy());assert.ok((await request(b,start({updateId:101,messageId:11}))).ok);assert.equal((await createArchiveStore(f.env).status(groupId)).totalRows,1);
+});
+test('a crash before encrypted save can recover a committing grant without retaining the password',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());a.destroy();await f.env.DB.prepare("UPDATE business_student_grants SET status='committing'").run();
+ const b=new BusinessStudentSession(f.env);t.after(()=>b.destroy());assert.ok((await request(b,start({updateId:101,messageId:11}))).ok);assert.equal((await grantFor(f.env,connectionId,student)).start_message,11);assert.ok(!JSON.stringify(f.binds).includes(fields.password));
+});
+test('reused/randomized Telegram update IDs use distinct reserved source IDs and message ordering',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);await request(a,callback(a,'confirm'));
+ assert.ok((await request(a,start({updateId:50,messageId:200}))).ok);await fill(a);a.draft.fields.login='00987654';assert.ok((await request(a,callback(a,'confirm',51))).saved);
+ const page=await createArchiveStore(f.env).readAll(groupId);assert.equal(page.rows.length,2);assert.equal(new Set(page.rows.map(r=>r.sourceMessageId)).size,2);
+});
+test('plain typed answers require the latest prompt; expiry and deletions erase draft memory',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await request(a,callback(a,'begin',110));
+ let r=await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),replyToMessageId:122,text:'Ali Rezaei'});assert.ok(r.ignored);assert.equal(a.draft.phase,'name');
+ r=await request(a,{...start(),caller:student,action:'text',updateId:112,messageId:125,date:Math.floor(Date.now()/1000),replyToMessageId:123,text:'Ali Rezaei'});assert.ok(r.ok);assert.equal(a.draft.phase,'latin');
+ await request(a,{...start(),caller:student,action:'deleted',updateId:113,messageId:125,deletedIds:[125]});assert.equal(a.draft,null);
+ await request(a,start({updateId:114,messageId:126}));a.draft.expiresAt=Date.now()-1;const cb=callback(a,'begin',115);assert.ok((await request(a,cb)).ignored);assert.equal(a.draft,null);
+});
+test('revoked business rights deny subsequent input without saving any credentials',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);const cb=callback(a,'confirm');f.control.enabled=false;assert.equal((await request(a,cb)).error,'forbidden');assert.equal(a.draft,null);assert.equal(f.raw.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name='student_archive_items'").get().n,0);
+});
+test('status endpoint is authenticated and enabling webhook updates is POST only',async t=>{
+ const f=fixture(t);const {default:worker}=await import('../src/worker.js');f.env.ADMIN_KEY='synthetic-admin';
+ for(const path of ['status','enable'])assert.equal((await worker.fetch(new Request('https://synthetic.invalid/admin/business-student-'+path),f.env,{})).status,401);
+ assert.equal((await worker.fetch(new Request('https://synthetic.invalid/admin/business-student-enable',{headers:{'x-admin-key':'synthetic-admin'}}),f.env,{})).status,405);
+});
+test('expired committing metadata reconciles an already saved row and allows a new invitation',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);await request(a,callback(a,'confirm'));
+ await f.env.DB.prepare("UPDATE business_student_grants SET status='committing',expires_at=1").run();
+ const b=new BusinessStudentSession(f.env);t.after(()=>b.destroy());assert.ok((await request(b,start({updateId:101,messageId:200}))).ok);assert.equal((await createArchiveStore(f.env).status(groupId)).totalRows,1);assert.equal((await grantFor(f.env,connectionId,student)).start_message,200);
+});

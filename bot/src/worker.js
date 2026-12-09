@@ -1,3 +1,4 @@
+import {businessStudentStatus} from './businessStudent/operations.js';
 import {archiveInventory,upgradeRegisteredArchives,selfTestArchive,ARCHIVE_REQUIRED_UPDATES} from './studentImport/archiveOperations.js';
 import {selfTestImport,selfTestGroupImport,importStatus} from './studentImport/selftest.js';
 export {StudentImportSession} from './studentImport/session.js';
@@ -148,7 +149,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-132";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-133-business-student";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -329,6 +330,12 @@ async function handleAdmin(request, url, env) {
       },
       401
     );
+  }
+
+  if(url.pathname==='/admin/business-student-status')return json({build:BUILD,...await businessStudentStatus(env)});
+  if(url.pathname==='/admin/business-student-enable'){
+    if(request.method!=='POST')return json({ok:false,error:'POST required'},405);
+    return json({build:BUILD,...await businessStudentStatus(env,{apply:true})});
   }
 
   if(url.pathname==='/admin/student-archive-status')return json({build:BUILD,...await archiveInventory(env)});
@@ -1964,6 +1971,8 @@ export default {
     // دیپلوی نشده»، «متغیر ست نشده»، «Cron اجرا نمی‌شود» و «n8n جواب
     // نمی‌دهد» حدس زد. این‌ها همان چهار حالت را از هم جدا می‌کنند.
     if (
+      url.pathname === "/admin/business-student-status" ||
+      url.pathname === "/admin/business-student-enable" ||
       url.pathname === "/admin/student-archive-status" ||
       url.pathname === "/admin/student-archive-upgrade" ||
       url.pathname === "/admin/student-archive-selftest" ||
