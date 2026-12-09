@@ -10,7 +10,7 @@ export class BusinessStudentSession {
  arm(){if(this.timer)clearTimeout(this.timer);this.timer=setTimeout(()=>this.destroy(),Math.max(1,this.draft.expiresAt-Date.now()));this.timer?.unref?.();}
  async send(meta,text,reply_markup,parse_mode){return telegram(this.env,'sendMessage',{business_connection_id:meta.connectionId,chat_id:meta.student,text,...(reply_markup?{reply_markup}:{}),...(parse_mode?{parse_mode}:{})});}
  async show(s,error){
-  const p=prompt(s),text=(error?error+'\n\n':'')+p.text,desired=s.phase==='server'?'photo':'text',rendered=JSON.stringify([text,p.reply_markup,desired]),previous=s.promptMessageId,raise=s.raisePrompt;
+  const p=prompt(s),text=(error?error+'\n\n':'')+p.text,desired=['login','server'].includes(s.phase)?'photo':'text',rendered=JSON.stringify([text,p.reply_markup,desired]),previous=s.promptMessageId,raise=s.raisePrompt;
   if(previous&&!raise&&s.promptKind===desired&&s.rendered===rendered)return {ok:true,result:{message_id:previous}};
   if(previous&&!raise&&s.promptKind===desired){
    const edited=await telegram(this.env,desired==='photo'?'editMessageCaption':'editMessageText',{business_connection_id:s.connectionId,chat_id:s.student,message_id:previous,...(desired==='photo'?{caption:text}:{text}),reply_markup:p.reply_markup});
@@ -19,7 +19,7 @@ export class BusinessStudentSession {
   let actual=desired,result;
   if(desired==='photo')result=await telegram(this.env,'sendPhoto',{business_connection_id:s.connectionId,chat_id:s.student,photo:SERVER_GUIDE_URL,caption:text,reply_markup:p.reply_markup});
   // An unavailable example image must not trap a student or change account data.
-  if(!result?.ok){actual='text';const fallback=desired==='photo'?text.replace('نام سرور حساب خودتان را از محل مشخص‌شده در تصویر بنویسید.','نام کامل سرور حساب خودتان را از مشخصات متاتریدر کپی کنید.'):text;result=await this.send(s,fallback,p.reply_markup);}
+  if(!result?.ok){actual='text';const fallback=desired==='photo'?text.replace('نام سرور حساب خودتان را از محل مشخص‌شده در تصویر بنویسید.','نام کامل سرور حساب خودتان را از مشخصات متاتریدر کپی کنید.').replace('شماره‌حساب خودتان را از محل فلش «شماره حساب» بنویسید.','شمارهٔ ورود حساب (Login) را از مشخصات متاتریدر کپی کنید.'):text;result=await this.send(s,fallback,p.reply_markup);}
   if(result.ok&&Number.isSafeInteger(result.result?.message_id)){
    await this.messages.add(s,result.result.message_id,'prompt');s.promptMessageId=result.result.message_id;s.promptKind=actual;s.rendered=rendered;delete s.raisePrompt;
    // Only the superseded bot question is removed during entry. Student answers
