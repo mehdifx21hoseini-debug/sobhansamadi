@@ -2,7 +2,7 @@ import {formHelp,isFormQuestion} from './help.js';
 import {transliterateName,reviewRecords,escapeHTML,rawBlock} from '../studentImport/parser.js';
 export const TTL=30*60*1000;
 const digits=value=>value.replace(/[۰-۹٠-٩]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.includes(c)?'۰۱۲۳۴۵۶۷۸۹'.indexOf(c):'٠١٢٣٤٥٦٧٨٩'.indexOf(c)));
-const fields=['name','latin','platform','broker','type','login','server','password'];
+const fields=['name','platform','broker','type','login','server','password'];
 const labels={name:'نام و نام خانوادگی',latin:'نام به حروف لاتین',platform:'متاتریدر',broker:'بروکر',type:'نوع حساب',login:'شماره‌حساب',server:'نام کامل سرور',password:'رمز Investor'};
 const names=value=>value.length<=150&&/^[\p{L}\p{M} .()’'\-\u200c]+$/u.test(value)&&value.trim().split(/\s+/).length>=2;
 const latin=value=>names(value)&&/^[A-Za-z .()’'\-]+$/.test(value);
@@ -43,15 +43,14 @@ export function advance(s,event){
   const record=formRecord(s);if(!reviewRecords([record]).ready.length||!s.fields.broker||!s.fields.type||s.fields.type==='Demo'&&/real|live/i.test(record.server)||s.fields.type==='Real'&&/demo/i.test(record.server))return {error:'اطلاعات کامل یا سازگار نیست؛ از اصلاح اطلاعات استفاده کنید.'};return {commit:true,record};
  }
  let value=text;
- if(action==='latin_ok'&&s.phase==='latin')value=s.fields.latin;
- else if(['MT4','MT5'].includes(action)&&s.phase==='platform')value=action;
+ if(['MT4','MT5'].includes(action)&&s.phase==='platform')value=action;
 
  else if(['Demo','Real'].includes(action)&&s.phase==='type')value=action;
  else if(action&&action!=='text')return {error:'از دکمه‌های همین مرحله استفاده کنید.'};
  if(![...fields,'second'].includes(s.phase))return {error:'از دکمه‌های همین مرحله استفاده کنید.'};
  const checked=validateField(s.phase,value,s);if(checked.error){if(checked.master){delete s.fields.password;delete s.fields.second;s.phase='password';s.editing=true;s.revision++;}return checked;}
  const field=s.phase;s.fields[field]=checked.value;
- if(field==='name'){s.fields.latin=latin(checked.value)?checked.value:transliterateName(checked.value);s.phase='latin';}
+ if(field==='name'){s.fields.latin=latin(checked.value)?checked.value:transliterateName(checked.value.replace(/[\u064b-\u065f\u0670\u06d6-\u06ed\u0640]/gu,'').replace(/ى/g,'ی').replace(/ة/g,'ه'));s.phase=s.editing?'review':'platform';delete s.editing;}
  else if(s.editing){s.phase='review';delete s.editing;}
  else s.phase=fields[fields.indexOf(field)+1]||'review';
  s.revision++;return {};
@@ -59,14 +58,13 @@ export function advance(s,event){
 export function prompt(s){
  const rows=[],button=(text,action)=>({text,callback_data:`BF:${s.nonce}:${s.revision.toString(36)}:${action}`});
  let text='';
- if(s.phase==='invited'){text='اطلاعات حساب معاملاتی خود را در ۸ مرحله وارد کنید؛ در پایان می‌توانید آن را بررسی و اصلاح کنید.';rows.push([button('شروع تکمیل اطلاعات','begin')]);}
+ if(s.phase==='invited'){text='اطلاعات حساب معاملاتی خود را در ۷ مرحله وارد کنید؛ در پایان می‌توانید آن را بررسی و اصلاح کنید.';rows.push([button('شروع تکمیل اطلاعات','begin')]);}
  else if(s.phase==='review'){
-  const f=s.fields;text=`بررسی نهایی اطلاعات\nنام: ${f.name}\nنام لاتین: ${f.latin}\nپلتفرم: ${f.platform}\nبروکر: ${f.broker}\nنوع حساب: ${f.type}\nشماره‌حساب: ${f.login}\nسرور: ${f.server}\nرمز Investor: ••••••••${f.second?'\nرمز جایگزین: ثبت شده':''}`;
+  const f=s.fields;text=`بررسی نهایی اطلاعات\nنام: ${f.name}\nپلتفرم: ${f.platform}\nبروکر: ${f.broker}\nنوع حساب: ${f.type}\nشماره‌حساب: ${f.login}\nسرور: ${f.server}\nرمز Investor: ••••••••${f.second?'\nرمز جایگزین: ثبت شده':''}`;
   rows.push([button('تأیید نهایی','confirm')],[button('اصلاح اطلاعات','edit')]);
  }else if(s.phase==='edit'){text='کدام قسمت را اصلاح می‌کنید؟';for(const field of fields)rows.push([button(labels[field],'field_'+field)]);rows.push([button('رمز دوم هم دارم','second')],[button('بازگشت به پیش‌نمایش','review')]);}
  else{
-  text={name:'۱ از ۸ — نام کامل\nنام و نام خانوادگی خودتان را بنویسید.',latin:`۲ از ۸ — نام انگلیسی\nنام اصلی: ${s.fields.name}\nنام لاتین پیشنهادی: ${s.fields.latin||'نامشخص'}\nتأیید کنید یا املای درست را بنویسید.`,platform:'۳ از ۸ — نسخهٔ متاتریدر\nحسابتان در MT4 است یا MT5؟',broker:'۴ از ۸ — بروکر\nنام بروکر حسابتان را فارسی یا انگلیسی بنویسید.',type:'۵ از ۸ — نوع حساب\nحسابتان آزمایشی است یا واقعی؟',login:'۶ از ۸ — شماره‌حساب\nشمارهٔ ورود حساب (Login) را بنویسید.',server:'۷ از ۸ — سرور\nنام کامل Server را از مشخصات حساب متاتریدر کپی کنید.',password:'۸ از ۸ — رمز مشاهده\nرمز Investor / Read-only را بفرستید؛ رمز اصلی حساب را نفرستید.',second:'رمز Investor جایگزین را بفرستید.'}[s.phase]||'دوباره شروع کنید.';
-  if(s.phase==='latin'&&latin(s.fields.latin||''))rows.push([button('تأیید املای لاتین','latin_ok')]);
+  text={name:'۱ از ۷ — نام کامل\nنام و نام خانوادگی خودتان را بنویسید.',platform:'۲ از ۷ — نسخهٔ متاتریدر\nحسابتان در MT4 است یا MT5؟',broker:'۳ از ۷ — بروکر\nنام بروکر حسابتان را فارسی یا انگلیسی بنویسید.',type:'۴ از ۷ — نوع حساب\nحسابتان آزمایشی است یا واقعی؟',login:'۵ از ۷ — شماره‌حساب\nشمارهٔ ورود حساب (Login) را بنویسید.',server:'۶ از ۷ — سرور\nنام کامل Server را از مشخصات حساب متاتریدر کپی کنید.',password:'۷ از ۷ — رمز مشاهده\nرمز Investor / Read-only را بفرستید؛ رمز اصلی حساب را نفرستید.',second:'رمز Investor جایگزین را بفرستید.'}[s.phase]||'دوباره شروع کنید.';
   if(s.phase==='platform')rows.push([button('MT4','MT4'),button('MT5','MT5')]);
   if(s.phase==='type')rows.push([button('آزمایشی (Demo)','Demo'),button('واقعی (Real)','Real')]);
  }
