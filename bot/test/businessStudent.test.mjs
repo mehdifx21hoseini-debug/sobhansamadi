@@ -14,24 +14,28 @@ const fields={name:'علی رضایی',latin:'Ali Rezaei',platform:'MT5',broker:
 function fixture(t){
  const raw=new DatabaseSync(':memory:'),binds=[],calls=[],actors=new Map();
  const DB={prepare(sql){let values=[];return {bind(...v){values=v;binds.push(v);return this;},async first(){return raw.prepare(sql).get(...values)||null;},async all(){return {results:raw.prepare(sql).all(...values)};},async run(){return {meta:{changes:Number(raw.prepare(sql).run(...values).changes)}};}};},async batch(stmts){raw.exec('BEGIN');try{const result=[];for(const stmt of stmts)result.push(await stmt.run());raw.exec('COMMIT');return result;}catch(e){raw.exec('ROLLBACK');throw e;}}};
- const env={DB,STUDENT_ARCHIVE_KEY:'synthetic-key',BOT_TOKEN:'synthetic-token'},control={enabled:true,canReply:true,ownerMember:true,studentMember:true,groupAdmin:true,delivery:true};
+ const env={DB,STUDENT_ARCHIVE_KEY:'synthetic-key',BOT_TOKEN:'synthetic-token'},control={enabled:true,canReply:true,canDelete:true,deleteOk:true,editOk:true,sendCount:0,nextMessageId:123,ownerMember:true,studentMember:true,groupAdmin:true,delivery:true};
  const original=globalThis.fetch;globalThis.fetch=async(url,init)=>{
   const method=String(url).split('/').pop(),body=JSON.parse(init?.body||'{}');calls.push({method,body});
-  if(method==='getBusinessConnection')return Response.json({ok:true,result:{id:connectionId,user:{id:Number(owner),first_name:'Synthetic',last_name:'Mentor'},is_enabled:control.enabled,rights:{can_reply:control.canReply}}});
+  if(method==='getBusinessConnection')return Response.json({ok:true,result:{id:connectionId,user:{id:Number(owner),first_name:'Synthetic',last_name:'Mentor'},is_enabled:control.enabled,rights:{can_reply:control.canReply,can_delete_sent_messages:control.canDelete,can_delete_all_messages:control.canDelete}}});
   if(method==='getMe')return Response.json({ok:true,result:{id:99,is_bot:true,username:'synthetic_bot'}});
   if(method==='getChat')return Response.json({ok:true,result:{type:'supergroup'}});
   if(method==='getChatMember'){let status='member';if(String(body.chat_id)===groupId)status=control.groupAdmin?'administrator':'left';else if(String(body.user_id)===owner&&!control.ownerMember||String(body.user_id)===student&&!control.studentMember)status='left';return Response.json({ok:true,result:{status}});}
-  if(method==='sendMessage')return Response.json({ok:control.delivery,result:{message_id:123}});
+  if(method==='sendMessage'){control.sendCount++;return Response.json({ok:control.delivery,result:{message_id:control.nextMessageId++}});}
+  if(method==='editMessageText')return Response.json({ok:control.editOk,result:{message_id:body.message_id}});
+  if(method==='editMessageReplyMarkup')return Response.json({ok:true,result:true});
+  if(method==='deleteBusinessMessages')return Response.json({ok:control.deleteOk&&control.canDelete,result:true});
   assert.fail('Unexpected Telegram method '+method);
  };
+ env.__clock=control;
  env.STUDENT_IMPORT_SESSIONS={idFromName:name=>name,get(name){return {fetch:async req=>{const b=await req.json();if(b.scope==='business_commit')return commitBusinessForm(env,b);if(!actors.has(name))actors.set(name,new BusinessStudentSession(env));return actors.get(name).handle(b);}};}};
  t.after(()=>{globalThis.fetch=original;for(const actor of actors.values())actor.destroy();raw.close();});
  return {env,raw,binds,calls,control,actors,async setup(){const c=await ensureArchiveConfig(env,groupId,owner,{receive:true});await saveDestination(env,owner,{groupId,nonce:c.nonce});return c;}};
 }
 const start=(more={})=>({connectionId,owner,student,caller:owner,action:'start',updateId:100,messageId:10,...more});
-async function request(actor,body){return (await actor.handle(body)).json();}
+async function request(actor,body){if(!body.callback&&actor.env.__clock)actor.env.__clock.nextMessageId=Math.max(actor.env.__clock.nextMessageId,Number(body.messageId||0)+1);return (await actor.handle(body)).json();}
 async function fill(actor){actor.draft.fields={...fields};actor.draft.phase='review';}
-function callback(actor,action,updateId=200,extra={}){return {connectionId,owner,student,caller:student,action,callback:true,updateId,messageId:123,nonce:actor.draft.nonce,revision:actor.draft.revision,...extra};}
+function callback(actor,action,updateId=200,extra={}){return {connectionId,owner,student,caller:student,action,callback:true,updateId,messageId:actor.draft.promptMessageId||123,nonce:actor.draft.nonce,revision:actor.draft.revision,...extra};}
 
 test('guided fields preserve leading zeros, Persian name and literal password characters',()=>{
  const s=createDraft({});advance(s,{action:'begin'});advance(s,{action:'text',text:'علی رضایی'});assert.equal(s.phase,'latin');assert.equal(s.fields.latin,'Ali Rezaei');
@@ -126,9 +130,9 @@ test('expired committing metadata reconciles an already saved row and allows a n
 test('student screens are concise, neutral and never name backend software or a preferred broker',()=>{
  const s=createDraft({});s.fields={...fields};
  for(const phase of ['invited','name','latin','platform','broker','type','login','server','password','second','review','edit']){
-  s.phase=phase;const view=prompt(s),text=JSON.stringify(view);assert.ok(!/MetaFactory|متافکتوری|بروکر معتمد|سرور حدس|صفرهای اول|آزمون بعدی/i.test(text));assert.ok(!text.includes(fields.password));assert.ok(view.reply_markup.inline_keyboard.flat().some(b=>b.text==='سؤال دارم'));
+  s.phase=phase;const view=prompt(s),text=JSON.stringify(view);assert.ok(!/MetaFactory|متافکتوری|بروکر معتمد|سرور حدس|صفرهای اول|آزمون بعدی/i.test(text));assert.ok(!text.includes(fields.password));assert.ok(!view.reply_markup.inline_keyboard.flat().some(b=>b.text==='سؤال دارم'));assert.ok(view.reply_markup.inline_keyboard.flat().some(b=>b.text==='انصراف و حذف فرم'));
  }
- s.phase='broker';assert.equal(prompt(s).text,'نام بروکرتان را بنویسید.');assert.ok(!prompt(s).reply_markup.inline_keyboard.flat().some(b=>b.callback_data.endsWith(':trusted')));
+ s.phase='broker';assert.ok(prompt(s).text.includes('نام بروکر حسابتان را فارسی یا انگلیسی بنویسید.'));assert.ok(!prompt(s).reply_markup.inline_keyboard.flat().some(b=>b.callback_data.endsWith(':trusted')));
 });
 test('questions and the help button leave the current step, saved values and revision intact',()=>{
  const s=createDraft({});s.fields={...fields};s.phase='password';const before=JSON.stringify(s);
@@ -159,10 +163,86 @@ test('final copy block has five complete fields and escapes password characters 
 test('help in business chat preserves draft privacy and allows the same password step to continue',async t=>{
  const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.phase='password';delete a.draft.fields.password;
  const before=f.calls.length;await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),text:'پسورد رو از کجا پیدا کنم؟'});assert.equal(a.draft.phase,'password');assert.equal(a.draft.fields.password,undefined);assert.ok(!JSON.stringify(f.binds).includes('پسورد رو از کجا'));
- assert.ok(f.calls.slice(before).some(c=>c.method==='sendMessage'&&c.body.text.includes('کابین')));
- await request(a,{...start(),caller:student,action:'text',updateId:112,messageId:125,date:Math.floor(Date.now()/1000),text:fields.password});assert.equal(a.draft.phase,'review');assert.equal(a.draft.fields.password,fields.password);
+ assert.ok(f.calls.slice(before).some(c=>['sendMessage','editMessageText'].includes(c.method)&&c.body.text.includes('کابین')));
+ await request(a,{...start(),caller:student,action:'text',updateId:112,messageId:a.draft.promptMessageId+1,date:Math.floor(Date.now()/1000),text:fields.password});assert.equal(a.draft.phase,'review');assert.equal(a.draft.fields.password,fields.password);
 });
 test('successful save sends the copyable receipt only to the same student business chat',async t=>{
  const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);const before=f.calls.length;assert.ok((await request(a,callback(a,'confirm'))).saved);
  const receipt=f.calls.slice(before).find(c=>c.method==='sendMessage'&&c.body.parse_mode==='HTML');assert.ok(receipt);assert.equal(receipt.body.chat_id,student);assert.equal(receipt.body.business_connection_id,connectionId);assert.ok(receipt.body.text.includes('Synthetic&lt;&amp; Internal9!'));assert.ok(!receipt.body.text.includes('MetaFactory'));
+});
+test('cleanup requires both deletion rights before starting a new form',async t=>{
+ const f=fixture(t);await f.setup();f.control.canDelete=false;const a=new BusinessStudentSession(f.env);assert.equal((await request(a,start())).error,'cleanup_permissions');assert.equal(a.draft,null);assert.ok(!f.calls.some(c=>c.method==='deleteBusinessMessages'));
+});
+test('button steps edit the prompt and typed answers move only the current question to the bottom',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await request(a,callback(a,'begin',110));await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),text:'Synthetic Student'});
+ assert.equal(f.calls.filter(c=>c.method==='sendMessage').length,2);assert.equal(f.calls.filter(c=>c.method==='editMessageText').length,1);assert.equal(a.draft.promptMessageId,125);assert.ok(f.calls.some(c=>c.method==='deleteBusinessMessages'&&c.body.message_ids.includes(123)));assert.equal(a.draft.phase,'latin');
+});
+test('cleanup deletes only tracked form messages, only after save and successful final delivery',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await request(a,callback(a,'begin',110));await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),text:'Synthetic Student'});await fill(a);const cb=callback(a,'confirm',112),nonce=a.draft.nonce;
+ assert.ok(!f.calls.some(c=>c.method==='deleteBusinessMessages'&&c.body.message_ids.some(id=>[10,124].includes(id))));const result=await request(a,cb);assert.ok(result.saved&&result.cleaned);
+ const receipt=f.calls.find(c=>c.method==='sendMessage'&&c.body.parse_mode==='HTML'),deleted=f.calls.filter(c=>c.method==='deleteBusinessMessages').flatMap(c=>c.body.message_ids);assert.deepEqual([...deleted].sort((a,b)=>a-b),[10,123,124,125]);assert.ok(!deleted.includes(receipt.body.chat_id));assert.ok(!deleted.includes(receipt.body.message_id));assert.ok(!deleted.includes(1));assert.ok(!deleted.includes(122));
+ assert.ok(f.calls.findIndex(c=>c===receipt)<f.calls.findIndex(c=>c.method==='deleteBusinessMessages'&&c.body.message_ids.includes(124)));assert.equal((await createArchiveStore(f.env).status(groupId)).totalRows,1);
+ const remaining=await a.messages.list({connectionId,student,owner,nonce});assert.deepEqual(remaining.map(row=>({...row})),[{message_id:126,kind:'receipt'}]);
+});
+test('failed final delivery keeps form answers and permits confirmation retry without duplicate records',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);const cb=callback(a,'confirm');f.control.delivery=false;
+ assert.equal((await request(a,cb)).error,'receipt_delivery');assert.ok(a.draft?.locked);assert.ok(!f.calls.some(c=>c.method==='deleteBusinessMessages'));assert.equal((await createArchiveStore(f.env).status(groupId)).totalRows,1);
+ f.control.delivery=true;assert.ok((await request(a,cb)).saved);assert.equal(a.draft,null);assert.equal((await createArchiveStore(f.env).status(groupId)).totalRows,1);
+});
+test('failed deletion retains exact IDs and exposes a retry without claiming cleanup success',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);const nonce=a.draft.nonce;f.control.deleteOk=false;const r=await request(a,callback(a,'confirm'));assert.ok(r.saved);assert.equal(r.cleaned,false);
+ const rows=await a.messages.list({connectionId,student,owner,nonce});assert.ok(rows.some(row=>row.kind==='start'));const receipt=rows.find(row=>row.kind==='receipt');assert.ok(receipt);
+ const last=f.calls.findLast(c=>c.method==='editMessageReplyMarkup');assert.ok(last.body.reply_markup.inline_keyboard.flat().some(b=>b.callback_data.endsWith(':cleanup')));
+ f.control.deleteOk=true;const b=new BusinessStudentSession(f.env);const retry={...start(),caller:student,action:'cleanup',callback:true,nonce,revision:0,updateId:210,messageId:receipt.message_id};assert.ok((await request(b,retry)).cleaned);assert.equal((await b.messages.list({connectionId,student,owner,nonce})).length,1);assert.equal((await createArchiveStore(f.env).status(groupId)).totalRows,1);
+});
+test('receipt deletion is bound to the exact chat, sender, nonce and receipt ID and leaves account data intact',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);const nonce=a.draft.nonce;await request(a,callback(a,'confirm'));const receipt=await a.messages.receipt({connectionId,student,owner,nonce});
+ const action={...start(),caller:student,action:'delete_receipt',callback:true,nonce,revision:0,updateId:220,messageId:receipt.message_id};const before=f.calls.filter(c=>c.method==='deleteBusinessMessages').length;
+ for(const extra of [{caller:'555002'},{student:'555002',caller:'555002'},{nonce:'0000000000000000'},{messageId:receipt.message_id-1},{revision:1}])assert.equal((await request(a,{...action,...extra})).error,'forbidden');
+ assert.equal(f.calls.filter(c=>c.method==='deleteBusinessMessages').length,before);assert.ok((await request(a,action)).deleted);assert.equal((await createArchiveStore(f.env).status(groupId)).totalRows,1);assert.equal(await a.messages.receipt({connectionId,student,owner,nonce}),null);
+});
+test('mentor can remove their own receipt without gaining student form editing privileges',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);const nonce=a.draft.nonce;await request(a,callback(a,'confirm'));const receipt=await a.messages.receipt({connectionId,student,owner,nonce});assert.ok((await request(a,{...start(),action:'delete_receipt',callback:true,nonce,revision:0,updateId:250,messageId:receipt.message_id})).deleted);
+});
+test('cancellation removes the current draft transcript but preserves ordinary chat and saved accounts',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await request(a,callback(a,'begin',110));await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),text:'Synthetic Student'});const nonce=a.draft.nonce;
+ assert.ok((await request(a,callback(a,'cancel',112))).cancelled);assert.equal(a.draft,null);const deleted=f.calls.filter(c=>c.method==='deleteBusinessMessages').flatMap(c=>c.body.message_ids);assert.deepEqual([...deleted].sort((a,b)=>a-b),[10,123,124,125]);assert.ok(!deleted.includes(122));assert.ok(!JSON.stringify(f.binds).includes('Synthetic Student'));assert.equal((await grantFor(f.env,connectionId,student)).status,'cancelled');
+ assert.deepEqual((await a.messages.list({connectionId,student,owner,nonce})).map(row=>row.kind),['receipt']);
+});
+test('unrelated student questions and mentor conversation are never registered for deletion',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());const nonce=a.draft.nonce;
+ await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),text:'آیا فردا بازار باز است؟'});
+ assert.ok(!(await a.messages.list({connectionId,student,owner,nonce})).some(row=>row.message_id===124));
+});
+test('bulk cleanup stays within Telegram limit and never mixes another student chat',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env),scope={connectionId,student,owner,nonce:'1234567890abcdef'};
+ for(let id=1;id<=205;id++)await a.messages.add(scope,id,'answer');await a.messages.add({...scope,student:'555002'},999,'answer');await a.messages.add(scope,300,'receipt');
+ const out=await a.messages.cleanup(scope);assert.deepEqual(out,{ok:true,removed:205,pending:0});const calls=f.calls.filter(c=>c.method==='deleteBusinessMessages');assert.deepEqual(calls.map(c=>c.body.message_ids.length),[100,100,5]);assert.ok(!calls.some(c=>c.body.message_ids.includes(999)||c.body.message_ids.includes(300)));assert.equal((await a.messages.list({...scope,student:'555002'})).length,1);
+});
+test('repeating confirmation after a failed cleanup retries without adding a second receipt or status message',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);const cb=callback(a,'confirm');f.control.deleteOk=false;await request(a,cb);const before=f.calls.filter(c=>c.method==='sendMessage').length;
+ f.control.deleteOk=true;const r=await request(a,cb);assert.ok(r.saved&&r.cleaned);assert.equal(f.calls.filter(c=>c.method==='sendMessage').length,before);assert.equal((await createArchiveStore(f.env).status(groupId)).totalRows,1);
+});
+test('deletion rights revoked after confirmation cannot remove any receipt or metadata',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);const nonce=a.draft.nonce;await request(a,callback(a,'confirm'));const receipt=await a.messages.receipt({connectionId,student,owner,nonce});f.control.canDelete=false;
+ const before=f.calls.filter(c=>c.method==='deleteBusinessMessages').length;assert.equal((await request(a,{...start(),caller:student,action:'delete_receipt',callback:true,nonce,revision:0,updateId:230,messageId:receipt.message_id})).error,'cleanup_permissions');assert.equal(f.calls.filter(c=>c.method==='deleteBusinessMessages').length,before);assert.ok(await a.messages.receipt({connectionId,student,owner,nonce}));
+});
+test('receipt controls through middleware permit only the two actual chat participants',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);const nonce=a.draft.nonce;await request(a,callback(a,'confirm'));const receipt=await a.messages.receipt({connectionId,student,owner,nonce});
+ const middleware=businessStudentMiddleware(),answers=[];let next=0;const ctx={env:f.env,update:{update_id:300},callbackQuery:{from:{id:Number(owner)},data:`BF:${nonce}:0:delete_receipt`,message:{message_id:receipt.message_id,business_connection_id:connectionId,chat:{id:Number(student),type:'private'}}},answerCallbackQuery:async body=>answers.push(body)};
+ await middleware(ctx,()=>next++);assert.equal(next,0);assert.equal(await a.messages.receipt({connectionId,student,owner,nonce}),null);assert.ok(answers.some(value=>value.text==='پیام حذف شد.'));
+});
+test('complete eight-stage conversation leaves exactly the final receipt tracked and preserves all account fields',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());let update=110;const nonce=a.draft.nonce,answers=[];
+ const click=action=>request(a,callback(a,action,update++));
+ const text=async value=>{const messageId=f.control.nextMessageId;answers.push(messageId);return request(a,{...start(),caller:student,action:'text',updateId:update++,messageId,date:Math.floor(Date.now()/1000),text:value});};
+ await click('begin');await text('علی رضایی');await click('latin_ok');await click('MT5');await text('WM Markets');await click('Demo');await text('۰۰۱۲۳۴۵۶');await text('WMMarkets-Demo');await text(fields.password);assert.equal(a.draft.phase,'review');
+ const deletedBefore=f.calls.filter(c=>c.method==='deleteBusinessMessages').flatMap(c=>c.body.message_ids);assert.ok(answers.every(id=>!deletedBefore.includes(id)));assert.ok(!deletedBefore.includes(10));
+ const result=await click('confirm');assert.ok(result.saved&&result.cleaned);const remaining=await a.messages.list({connectionId,owner,student,nonce});assert.equal(remaining.length,1);assert.equal(remaining[0].kind,'receipt');
+ const deletedAfter=f.calls.filter(c=>c.method==='deleteBusinessMessages').flatMap(c=>c.body.message_ids);assert.ok(answers.every(id=>deletedAfter.includes(id)));assert.ok(deletedAfter.includes(10));assert.ok(!deletedAfter.includes(9));assert.ok(!deletedAfter.includes(remaining[0].message_id));
+ const [row]=(await createArchiveStore(f.env).readAll(groupId)).rows;for(const key of ['originalName','latinName','platform','login','server','investorPassword'])assert.equal(row[key],({originalName:fields.name,latinName:fields.latin,platform:fields.platform,login:fields.login,server:fields.server,investorPassword:fields.password})[key]);
+});
+test('a failed replacement-question deletion remains tracked for final cleanup',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());const nonce=a.draft.nonce;await request(a,callback(a,'begin',110));f.control.deleteOk=false;await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),text:'Synthetic Student'});
+ assert.equal((await a.messages.list({connectionId,student,owner,nonce})).filter(row=>row.kind==='prompt').length,2);f.control.deleteOk=true;await fill(a);assert.ok((await request(a,callback(a,'confirm',112))).cleaned);assert.deepEqual((await a.messages.list({connectionId,student,owner,nonce})).map(row=>row.kind),['receipt']);
 });

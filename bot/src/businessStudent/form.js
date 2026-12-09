@@ -33,7 +33,7 @@ export function validateField(field,input,s){
 export function advance(s,event){
  const {action,text}=event;
  if(action==='cancel')return {cancelled:true};
- if(action==='help'||action==='text'&&isFormQuestion(text))return {help:formHelp(s.phase,text,action==='help')};
+ if(action==='help'||action==='text'&&isFormQuestion(text)){const help=formHelp(s.phase,text,action==='help');return {help,unrelated:help.startsWith('برای این سؤال')};}
  if(action==='begin'&&s.phase==='invited'){s.phase='name';s.revision++;return {};}
  if(action==='edit'&&s.phase==='review'){s.phase='edit';s.revision++;return {};}
  if(action?.startsWith('field_')&&s.phase==='edit'&&fields.includes(action.slice(6))){s.phase=action.slice(6);s.editing=true;s.revision++;return {};}
@@ -59,18 +59,18 @@ export function advance(s,event){
 export function prompt(s){
  const rows=[],button=(text,action)=>({text,callback_data:`BF:${s.nonce}:${s.revision.toString(36)}:${action}`});
  let text='';
- if(s.phase==='invited'){text='اطلاعات حسابتان را در چند مرحله وارد کنید. پیش از ثبت نهایی می‌توانید آن را اصلاح کنید.';rows.push([button('شروع تکمیل اطلاعات','begin')]);}
+ if(s.phase==='invited'){text='اطلاعات حساب معاملاتی خود را در ۸ مرحله وارد کنید؛ در پایان می‌توانید آن را بررسی و اصلاح کنید.';rows.push([button('شروع تکمیل اطلاعات','begin')]);}
  else if(s.phase==='review'){
-  const f=s.fields;text=`پیش‌نمایش اطلاعات\nنام: ${f.name}\nنام لاتین: ${f.latin}\nپلتفرم: ${f.platform}\nبروکر: ${f.broker}\nنوع حساب: ${f.type}\nشماره‌حساب: ${f.login}\nسرور: ${f.server}\nرمز Investor: ••••••••${f.second?'\nرمز جایگزین: ثبت شده':''}`;
+  const f=s.fields;text=`بررسی نهایی اطلاعات\nنام: ${f.name}\nنام لاتین: ${f.latin}\nپلتفرم: ${f.platform}\nبروکر: ${f.broker}\nنوع حساب: ${f.type}\nشماره‌حساب: ${f.login}\nسرور: ${f.server}\nرمز Investor: ••••••••${f.second?'\nرمز جایگزین: ثبت شده':''}`;
   rows.push([button('تأیید نهایی','confirm')],[button('اصلاح اطلاعات','edit')]);
  }else if(s.phase==='edit'){text='کدام قسمت را اصلاح می‌کنید؟';for(const field of fields)rows.push([button(labels[field],'field_'+field)]);rows.push([button('رمز دوم هم دارم','second')],[button('بازگشت به پیش‌نمایش','review')]);}
  else{
-  text={name:'نام و نام خانوادگی‌تان را بنویسید.',latin:`نام اصلی: ${s.fields.name}\nنام لاتین پیشنهادی: ${s.fields.latin||'نامشخص'}\nتأیید کنید یا املای درست را بنویسید.`,platform:'از کدام متاتریدر استفاده می‌کنید؟',broker:'نام بروکرتان را بنویسید.',type:'نوع حساب را انتخاب کنید.',login:'شماره‌حساب (Login) را بنویسید.',server:'نام کامل سرور حسابتان را بفرستید.',password:'رمز Investor (مشاهدهٔ حساب) را بفرستید؛ رمز اصلی را نفرستید.',second:'رمز Investor جایگزین را بفرستید.'}[s.phase]||'دوباره شروع کنید.';
+  text={name:'۱ از ۸ — نام کامل\nنام و نام خانوادگی خودتان را بنویسید.',latin:`۲ از ۸ — نام انگلیسی\nنام اصلی: ${s.fields.name}\nنام لاتین پیشنهادی: ${s.fields.latin||'نامشخص'}\nتأیید کنید یا املای درست را بنویسید.`,platform:'۳ از ۸ — نسخهٔ متاتریدر\nحسابتان در MT4 است یا MT5؟',broker:'۴ از ۸ — بروکر\nنام بروکر حسابتان را فارسی یا انگلیسی بنویسید.',type:'۵ از ۸ — نوع حساب\nحسابتان آزمایشی است یا واقعی؟',login:'۶ از ۸ — شماره‌حساب\nشمارهٔ ورود حساب (Login) را بنویسید.',server:'۷ از ۸ — سرور\nنام کامل Server را از مشخصات حساب متاتریدر کپی کنید.',password:'۸ از ۸ — رمز مشاهده\nرمز Investor / Read-only را بفرستید؛ رمز اصلی حساب را نفرستید.',second:'رمز Investor جایگزین را بفرستید.'}[s.phase]||'دوباره شروع کنید.';
   if(s.phase==='latin'&&latin(s.fields.latin||''))rows.push([button('تأیید املای لاتین','latin_ok')]);
   if(s.phase==='platform')rows.push([button('MT4','MT4'),button('MT5','MT5')]);
-  if(s.phase==='type')rows.push([button('Demo','Demo'),button('Real','Real')]);
+  if(s.phase==='type')rows.push([button('آزمایشی (Demo)','Demo'),button('واقعی (Real)','Real')]);
  }
- rows.push([button('سؤال دارم','help'),button('انصراف','cancel')]);return {text,reply_markup:{inline_keyboard:rows}};
+ rows.push([button('انصراف و حذف فرم','cancel')]);return {text,reply_markup:{inline_keyboard:rows}};
 }
 
 // The copy block is produced only after a successful save, in the same bound chat.
