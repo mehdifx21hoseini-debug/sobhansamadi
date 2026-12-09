@@ -64,7 +64,7 @@ export function prompt(s){
   rows.push([button('تأیید نهایی','confirm')],[button('اصلاح اطلاعات','edit')]);
  }else if(s.phase==='edit'){text='کدام قسمت را اصلاح می‌کنید؟';for(const field of fields)rows.push([button(labels[field],'field_'+field)]);rows.push([button('رمز دوم هم دارم','second')],[button('بازگشت به پیش‌نمایش','review')]);}
  else{
-  text={name:'۱ از ۷ — نام کامل\nنام و نام خانوادگی خودتان را بنویسید.',platform:'۲ از ۷ — نسخهٔ متاتریدر\nحسابتان در MT4 است یا MT5؟',broker:'۳ از ۷ — بروکر\nنام بروکر حسابتان را فارسی یا انگلیسی بنویسید.',type:'۴ از ۷ — نوع حساب\nحسابتان آزمایشی است یا واقعی؟',login:'۵ از ۷ — شماره‌حساب\nشمارهٔ ورود حساب (Login) را بنویسید.',server:'۶ از ۷ — سرور\nنام کامل Server را از مشخصات حساب متاتریدر کپی کنید.',password:'۷ از ۷ — رمز مشاهده\nرمز Investor / Read-only را بفرستید؛ رمز اصلی حساب را نفرستید.',second:'رمز Investor جایگزین را بفرستید.'}[s.phase]||'دوباره شروع کنید.';
+  text={name:'۱ از ۷ — نام کامل\nنام و نام خانوادگی خودتان را بنویسید.',platform:'۲ از ۷ — نسخهٔ متاتریدر\nحسابتان در MT4 است یا MT5؟',broker:'۳ از ۷ — بروکر\nنام بروکر حسابتان را فارسی یا انگلیسی بنویسید.',type:'۴ از ۷ — نوع حساب\nحسابتان آزمایشی است یا واقعی؟',login:'۵ از ۷ — شماره‌حساب\nشمارهٔ ورود حساب (Login) را بنویسید.',server:'۶ از ۷ — سرور\nنام سرور حساب خودتان را از محل مشخص‌شده در تصویر بنویسید.',password:'۷ از ۷ — رمز مشاهده\nرمز Investor / Read-only را بفرستید؛ رمز اصلی حساب را نفرستید.',second:'رمز Investor جایگزین را بفرستید.'}[s.phase]||'دوباره شروع کنید.';
   if(s.phase==='platform')rows.push([button('MT4','MT4'),button('MT5','MT5')]);
   if(s.phase==='type')rows.push([button('آزمایشی (Demo)','Demo'),button('واقعی (Real)','Real')]);
  }
