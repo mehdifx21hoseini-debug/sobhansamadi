@@ -263,7 +263,7 @@ test('automatic name conversion handles Arabic letter variants and Persian diacr
 });
 test('server step sends the annotated guide photo with the bound form caption and buttons',async t=>{
  const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.phase='login';await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),text:'00123456'});
- assert.equal(a.draft.phase,'server');assert.equal(a.draft.promptKind,'photo');const photo=f.calls.find(c=>c.method==='sendPhoto');assert.ok(photo);assert.equal(photo.body.chat_id,student);assert.equal(photo.body.business_connection_id,connectionId);assert.ok(photo.body.photo.endsWith('/assets/student/server-location-guide.png'));assert.ok(photo.body.caption.startsWith('۶ از ۷'));assert.ok(photo.body.reply_markup.inline_keyboard.flat().every(b=>b.callback_data.startsWith('BF:'+a.draft.nonce+':')));assert.ok(!photo.body.caption.includes(fields.password));
+ assert.equal(a.draft.phase,'server');assert.equal(a.draft.promptKind,'photo');const photo=f.calls.find(c=>c.method==='sendPhoto');assert.ok(photo);assert.equal(photo.body.chat_id,student);assert.equal(photo.body.business_connection_id,connectionId);assert.ok(photo.body.photo.endsWith('/assets/student/server-name-guide.png'));assert.ok(photo.body.caption.startsWith('۶ از ۷'));assert.ok(photo.body.reply_markup.inline_keyboard.flat().every(b=>b.callback_data.startsWith('BF:'+a.draft.nonce+':')));assert.ok(!photo.body.caption.includes(fields.password));
 });
 test('photo prompt updates use captions and valid server input returns to a text password prompt',async t=>{
  const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.phase='review';await request(a,callback(a,'edit',111));await request(a,callback(a,'field_server',112));assert.equal(a.draft.promptKind,'photo');const photoId=a.draft.promptMessageId;
@@ -275,12 +275,51 @@ test('image failure falls back to a usable text question without inventing accou
  const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.phase='login';f.control.photoOk=false;
  await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:124,date:Math.floor(Date.now()/1000),text:'00123456'});assert.equal(a.draft.phase,'server');assert.equal(a.draft.promptKind,'text');const fallback=f.calls.findLast(c=>c.method==='sendMessage');assert.ok(fallback.body.text.includes('نام کامل سرور'));assert.ok(!fallback.body.text.includes('در تصویر'));assert.equal(a.draft.fields.server,fields.server);
 });
-test('account number stage shows the same guide before requesting the first login value',async t=>{
+test('account number and server stages show their distinct guides with correct captions',async t=>{
  const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.phase='type';await request(a,callback(a,'Demo',111));
  assert.equal(a.draft.phase,'login');assert.equal(a.draft.promptKind,'photo');const photo=f.calls.findLast(c=>c.method==='sendPhoto');assert.ok(photo.body.caption.startsWith('۵ از ۷'));assert.ok(photo.body.caption.includes('فلش «شماره حساب»'));assert.ok(!photo.body.caption.includes(fields.password));assert.equal(photo.body.chat_id,student);assert.equal(photo.body.business_connection_id,connectionId);
  const first=photo.body.photo,old=a.draft.promptMessageId;await request(a,{...start(),caller:student,action:'text',updateId:112,messageId:f.control.nextMessageId,date:Math.floor(Date.now()/1000),text:'۰۰۱۲۳۴۵۶'});
- assert.equal(a.draft.phase,'server');assert.equal(a.draft.fields.login,'00123456');assert.equal(a.draft.promptKind,'photo');const next=f.calls.findLast(c=>c.method==='sendPhoto');assert.equal(next.body.photo,first);assert.ok(next.body.caption.startsWith('۶ از ۷'));assert.ok(f.calls.some(c=>c.method==='deleteBusinessMessages'&&c.body.message_ids.includes(old)));
+ assert.equal(a.draft.phase,'server');assert.equal(a.draft.fields.login,'00123456');assert.equal(a.draft.promptKind,'photo');const next=f.calls.findLast(c=>c.method==='sendPhoto');assert.notEqual(next.body.photo,first);assert.ok(first.endsWith('/account-number-guide.png'));assert.ok(next.body.photo.endsWith('/server-name-guide.png'));assert.ok(next.body.caption.startsWith('۶ از ۷'));assert.ok(f.calls.some(c=>c.method==='deleteBusinessMessages'&&c.body.message_ids.includes(old)));
 });
 test('account guide delivery failure still asks for login without referring to a missing picture',async t=>{
  const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.phase='type';f.control.photoOk=false;await request(a,callback(a,'Demo',111));assert.equal(a.draft.phase,'login');assert.equal(a.draft.promptKind,'text');const fallback=f.calls.findLast(c=>c.method==='sendMessage');assert.ok(fallback.body.text.includes('(Login)'));assert.ok(!/فلش|تصویر/.test(fallback.body.text));assert.equal(a.draft.fields.login,fields.login);
+});
+test('back navigation preserves every field and reaches the previous step without clearing passwords',()=>{
+ const s=createDraft({});s.fields={...fields,second:'SyntheticSecond9!'};s.phase='password';const before=JSON.stringify(s.fields);
+ for(const phase of ['server','login','type','broker','platform','name','invited']){const rev=s.revision;assert.ok(!advance(s,{action:'back'}).error);assert.equal(s.phase,phase);assert.equal(s.revision,rev+1);assert.equal(JSON.stringify(s.fields),before);}
+ assert.ok(!prompt(s).reply_markup.inline_keyboard.flat().some(b=>b.callback_data.endsWith(':back')));
+});
+test('returning to a populated field offers validated continuation without exposing passwords',()=>{
+ const s=createDraft({});s.fields={...fields,second:'SyntheticSecond9!'};s.phase='review';advance(s,{action:'back'});assert.equal(s.phase,'password');const view=prompt(s);assert.ok(view.reply_markup.inline_keyboard.flat().some(b=>b.callback_data.endsWith(':keep')));assert.ok(!JSON.stringify(view).includes(fields.password));assert.ok(!JSON.stringify(view).includes(s.fields.second));
+ advance(s,{action:'keep'});assert.equal(s.phase,'review');assert.equal(s.fields.password,fields.password);assert.equal(s.fields.second,'SyntheticSecond9!');
+ s.phase='server';advance(s,{action:'back'});assert.equal(s.phase,'login');advance(s,{action:'keep'});assert.equal(s.phase,'server');assert.equal(s.fields.login,fields.login);
+});
+test('back out of edits returns to its starting panel without replacing any data',()=>{
+ const s=createDraft({});s.fields={...fields};s.phase='review';const before=JSON.stringify(s.fields);advance(s,{action:'edit'});advance(s,{action:'field_login'});advance(s,{action:'back'});assert.equal(s.phase,'edit');assert.equal(JSON.stringify(s.fields),before);advance(s,{action:'back'});assert.equal(s.phase,'review');
+ advance(s,{action:'second'});advance(s,{action:'back'});assert.equal(s.phase,'review');assert.equal(JSON.stringify(s.fields),before);
+});
+test('remove alternate password changes only the alternate and hides its delete button afterwards',()=>{
+ const s=createDraft({});s.fields={...fields,second:'SyntheticSecond9!'};s.phase='review';advance(s,{action:'edit'});assert.ok(prompt(s).reply_markup.inline_keyboard.flat().some(b=>b.callback_data.endsWith(':clear_second')));const prior={...s.fields};advance(s,{action:'clear_second'});assert.equal(s.phase,'review');assert.equal(s.fields.second,undefined);delete prior.second;assert.deepEqual(s.fields,prior);assert.deepEqual(formRecord(s).investorCandidates,[fields.password]);advance(s,{action:'edit'});assert.ok(!prompt(s).reply_markup.inline_keyboard.flat().some(b=>b.callback_data.endsWith(':clear_second')));
+});
+test('alternate deletion is not accepted while receiving an unrelated field',()=>{
+ const s=createDraft({});s.fields={...fields,second:'SyntheticSecond9!'};s.phase='login';const before=JSON.stringify(s);assert.ok(advance(s,{action:'clear_second'}).error);assert.equal(JSON.stringify(s),before);
+});
+test('back between photo stages actually switches the image rather than only changing its caption',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.phase='login';await request(a,{...start(),caller:student,action:'text',updateId:111,messageId:f.control.nextMessageId,date:Math.floor(Date.now()/1000),text:fields.login});assert.equal(a.draft.phase,'server');const serverPhoto=a.draft.promptMessageId;assert.ok(a.draft.promptGuide.endsWith('/server-name-guide.png'));
+ await request(a,callback(a,'back',112));assert.equal(a.draft.phase,'login');assert.ok(a.draft.promptGuide.endsWith('/account-number-guide.png'));assert.notEqual(a.draft.promptMessageId,serverPhoto);assert.ok(f.calls.some(c=>c.method==='deleteBusinessMessages'&&c.body.message_ids.includes(serverPhoto)));
+ await request(a,callback(a,'keep',113));assert.equal(a.draft.phase,'server');assert.ok(a.draft.promptGuide.endsWith('/server-name-guide.png'));assert.equal(a.draft.fields.login,fields.login);
+});
+test('back and alternate removal continue to enforce per-student revision and identity checks',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);t.after(()=>a.destroy());await request(a,start());await fill(a);a.draft.fields.second='SyntheticSecond9!';a.draft.phase='edit';const old=callback(a,'clear_second',111);assert.equal((await request(a,{...old,caller:'555002'})).error,'forbidden');await request(a,callback(a,'back',112));assert.equal((await request(a,old)).error,'stale');assert.equal(a.draft.fields.second,'SyntheticSecond9!');
+});
+test('confirmed export after removing an alternate contains only the unchanged primary password',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());await fill(a);a.draft.fields.second='SyntheticRemovedAlternative9!';a.draft.phase='edit';await request(a,callback(a,'clear_second',111));assert.equal(a.draft.phase,'review');assert.ok((await request(a,callback(a,'confirm',112))).saved);
+ const page=await createArchiveStore(f.env).readAll(groupId);assert.equal(page.rows.length,1);assert.equal(page.rows[0].investorPassword,fields.password);assert.deepEqual(page.rows[0].investorCandidates,[fields.password]);const workbook=new TextDecoder().decode(buildArchiveWorkbook(buildArchiveView(page)));assert.ok(!workbook.includes('SyntheticRemovedAlternative9!'));assert.ok(workbook.includes('Synthetic&lt;&amp; Internal9!'));
+});
+test('full navigation with both photos, backtracking and alternate deletion leaves only one final receipt',async t=>{
+ const f=fixture(t);await f.setup();const a=new BusinessStudentSession(f.env);await request(a,start());const nonce=a.draft.nonce;let seq=110;
+ const click=action=>request(a,callback(a,action,seq++));const text=value=>request(a,{...start(),caller:student,action:'text',updateId:seq++,messageId:f.control.nextMessageId,date:Math.floor(Date.now()/1000),text:value});
+ await click('begin');await text('علی رضایی');await click('MT5');await text('WM Markets');await click('Demo');await text('۰۰۱۲۳۴۵۶');await click('back');await click('keep');await text('WMMarkets-Demo');await text(fields.password);await click('edit');await click('second');await text('SyntheticRemove9!');await click('edit');await click('clear_second');await click('back');await click('keep');const out=await click('confirm');assert.ok(out.saved&&out.cleaned);assert.equal(a.draft,null);
+ const remaining=await a.messages.list({connectionId,student,owner,nonce});assert.deepEqual(remaining.map(r=>r.kind),['receipt']);const rows=(await createArchiveStore(f.env).readAll(groupId)).rows;assert.equal(rows.length,1);assert.deepEqual(rows[0].investorCandidates,[fields.password]);assert.equal(rows[0].login,'00123456');
+ const photoUrls=new Set(f.calls.filter(c=>c.method==='sendPhoto').map(c=>c.body.photo));assert.equal(photoUrls.size,2);const deleted=f.calls.filter(c=>c.method==='deleteBusinessMessages').flatMap(c=>c.body.message_ids);assert.ok(!deleted.includes(remaining[0].message_id));assert.ok(!deleted.includes(9));
 });
