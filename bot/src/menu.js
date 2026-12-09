@@ -76,7 +76,7 @@ export async function mainMenuKeyboard(env,ctx=null) {
       // تمام‌عرض و آخر: کم‌مراجعه‌ترین بخش است، ولی وقتی کسی دنبالش
       // می‌گردد باید بدون جست‌وجو پیدایش کند.
       [btn(L.ABOUT_US, "primary")],
-      ...(importAdmin(ctx)?[[btn("دریافت اکسل Investor","primary")]]:[]),
+      ...(importAdmin(ctx)?[[btn("دریافت اکسل Investor","primary")],[btn("فرم دانشجو در پیوی منتور","primary")]]:[]),
     ],
     resize_keyboard: true,
     one_time_keyboard: false,

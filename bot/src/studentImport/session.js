@@ -1,3 +1,5 @@
+import {BusinessStudentSession} from '../businessStudent/actor.js';
+import {commitBusinessForm} from '../businessStudent/commit.js';
 import {handleArchiveRequest} from './archiveActor.js';
 import {readConfig} from '../content/channel.js';
 import {parseFlexibleStudentMessage} from './flexible.js';
@@ -14,12 +16,14 @@ const safeRows=rows=>rows.map(r=>({id:r.id,messageIndex:r.messageIndex,login:r.l
 // Archive-scope requests use a separate encrypted D1 store, serialized by this
 // actor; no raw message or plaintext credential is persisted.
 export class StudentImportSession {
-  constructor(ctx,env){this.env=env;this.groupGeneration=0;this.groupNonce='';this.session=null;this.timer=null;this.queue=Promise.resolve();}
-  destroy(){if(this.timer)clearTimeout(this.timer);this.timer=null;this.session=null;}
+  constructor(ctx,env){this.businessForm=new BusinessStudentSession(env);this.env=env;this.groupGeneration=0;this.groupNonce='';this.session=null;this.timer=null;this.queue=Promise.resolve();}
+  destroy(){this.businessForm?.destroy();if(this.timer)clearTimeout(this.timer);this.timer=null;this.session=null;}
   arm(){if(this.timer)clearTimeout(this.timer);this.timer=setTimeout(()=>this.destroy(),Math.max(1,this.session.expiresAt-Date.now()));this.timer?.unref?.();}
   fetch(request){const pending=this.queue.then(()=>this.handle(request)).catch(()=>safeReply({ok:false,error:'unavailable'},503));this.queue=pending.then(()=>undefined,()=>undefined);return pending;}
   async handle(request){
     let body;try{body=await request.json();}catch{return safeReply({ok:false,error:'invalid'},400);}
+    if(body?.scope==='business')return this.businessForm.handle(body);
+    if(body?.scope==='business_commit')return commitBusinessForm(this.env,body);
     if(body?.scope==='archive')return handleArchiveRequest(this.env,body);
     if(!importIdentity(body))return safeReply({ok:false,error:'forbidden'},403);
     if(body.scope==='group'&&body.bindingKey!==undefined){

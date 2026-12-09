@@ -11,7 +11,7 @@ function normalize(r,mentor,origin){
  const issues=Array.isArray(r.issues)?r.issues.filter(x=>typeof x==='string'):[];
  // Master declarations are forbidden even when a caller accidentally supplies a value.
  const master=issues.some(x=>/master|مستر|رمز اصلی/i.test(x));
- const out={};for(const k of ['originalName','latinName','platform','login','server','passwordSource'])out[k]=str(r[k]);
+ const out={};for(const k of ['originalName','latinName','platform','login','server','passwordSource','broker','accountType','studentTelegramId'])out[k]=str(r[k]);
  out.investorPassword=master?'':str(r.investorPassword);out.issues=issues;
  if(!master&&Array.isArray(r.investorCandidates))out.investorCandidates=[...new Set(r.investorCandidates.filter(v=>typeof v==='string'&&v.length&&v.length<=3000))];
  if(r.kind==='name')out.kind='name';
@@ -57,6 +57,7 @@ export function createArchiveStore(env){
  const result=await db.batch(statements);const changed=Number(result[0]?.meta?.changes||0)>0;return {changed,rows:changed?clean.length:0,count:(await counts(g)).totalRows};}
  return {
  saveMessage:safe(input=>write(input,1)),
+ findLogin:safe(async(groupId,login)=>{await init();const g=id(groupId);if(!/^\d{4,20}$/.test(login))throw Error();const indexes=[...new Set(await Promise.all([...new Set(roots)].map(root=>index(root,g,login))))];const found=(await db.prepare(`SELECT * FROM student_archive_items WHERE group_id=? AND login_key IN (${indexes.map(()=>'?').join(',')}) ORDER BY message_id,row_no`).bind(g,...indexes).all()).results;return Promise.all(found.map(row=>decode(g,row)));}),
  deleteMessage:safe((groupId,messageId,order)=>write({groupId,messageId,order},0)),
  hasMessage:safe(async(groupId,messageId)=>{await init();return !!await db.prepare('SELECT message_id FROM student_archive_messages WHERE group_id=? AND message_id=?').bind(id(groupId),id(messageId)).first();}),
  readWindow:safe(async(groupId,before)=>{await init();const g=id(groupId),m=num(before);const found=(await db.prepare('SELECT * FROM student_archive_items WHERE group_id=? AND message_id<? AND message_id>=? ORDER BY message_id,row_no').bind(g,m,Math.max(1,m-5)).all()).results;return Promise.all(found.map(row=>decode(g,row)));}),

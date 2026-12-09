@@ -293,7 +293,7 @@ await test('Investor-only private operator gets current Excel and only the scope
  const {createBot}=await import('../src/bot.js');const bot=createBot(TOKEN,env,{id:BOT,is_bot:true,first_name:'Synthetic',username:'synthetic_bot'});
  let n=7601;const update=async text=>{const id=n++;await bot.handleUpdate({update_id:id,message:{message_id:id,date:0,chat:{id:Number(LIMITED),type:'private'},from:{id:Number(LIMITED),is_bot:false,first_name:'Scoped Operator'},text,...(text.startsWith('/')?{entities:[{type:'bot_command',offset:0,length:text.length}]}:{})}});};
  await update('/investor_excel');const doc=calls.findLast(c=>c.method==='sendDocument');assert.equal(String(doc.body.chat_id),LIMITED);assert.equal(rows(unzip(new Uint8Array(await doc.body.document.arrayBuffer()))['xl/worksheets/sheet1.xml']).length,2);
- const commands=calls.findLast(c=>c.method==='setMyCommands'&&String(c.body.scope?.chat_id)===LIMITED)?.body.commands;assert.deepEqual(commands.map(c=>c.command),['start','help','investor_excel']);
+ const commands=calls.findLast(c=>c.method==='setMyCommands'&&String(c.body.scope?.chat_id)===LIMITED)?.body.commands;assert.deepEqual(commands.map(c=>c.command),['start','help','student_form','investor_excel']);
  const before=calls.length;for(const cmd of ['/broadcast','/broadcast_status','/edit','/diag','/members','/phones','/cert','/certassets'])await update(cmd);
  assert.ok(!calls.slice(before).some(c=>/sendDocument|copyMessage|forwardMessage|generateContent/.test(c.method)));assert.ok(!env.DB.raw.prepare("SELECT name FROM sqlite_master WHERE name='telegram_broadcasts'").get());
  roles.set(LIMITED,'member');const blocked=calls.length;await update('/investor_excel');assert.ok(!calls.slice(blocked).some(c=>c.method==='sendDocument'));

@@ -1,3 +1,4 @@
+import {businessStudentMiddleware} from './businessStudent/middleware.js';
 import {isInvestorAdmin} from './studentImport/archiveAccess.js';
 import {archiveGroupMiddleware} from './studentImport/archiveGroup.js';
 import {archivePrivateMiddleware} from './studentImport/archivePrivate.js';
@@ -217,6 +218,7 @@ export function createBot(token, env, botInfo, build = "?") {
     }
   });
 
+  bot.use(businessStudentMiddleware());
   bot.use(archiveGroupMiddleware());
   bot.use(archivePrivateMiddleware());
 

@@ -14,6 +14,7 @@ export const PUBLIC_COMMANDS = [
 
 export const ADMIN_COMMANDS = [
   ...PUBLIC_COMMANDS,
+  { command: "student_form", description: "فرم اطلاعات دانشجو در پیوی منتور" },
   { command: "investor_excel", description: "دریافت اکسل به‌روز Investor گروه" },
   { command: "broadcast", description: "📣 ارسال متن یا پست برای کاربران ربات" },
   { command: "broadcast_status", description: "📊 گزارش و توقف ارسال همگانی" },
@@ -38,7 +39,7 @@ export const ADMIN_COMMANDS = [
 ];
 
 // Investor archive operators never receive general admin command menus.
-export const INVESTOR_COMMANDS=[...PUBLIC_COMMANDS,{command:'investor_excel',description:'دریافت اکسل به‌روز Investor گروه'}];
+export const INVESTOR_COMMANDS=[...PUBLIC_COMMANDS,{command:'student_form',description:'فرم اطلاعات دانشجو در پیوی منتور'},{command:'investor_excel',description:'دریافت اکسل به‌روز Investor گروه'}];
 
 // منوی «/» برای کسی که فقط گواهی دارد.
 export const CERT_COMMANDS = [
