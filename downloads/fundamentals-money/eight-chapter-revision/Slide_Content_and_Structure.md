@@ -2442,7 +2442,7 @@
 [۱۵] فدرال رزرو، وظایف نهاد — Board of Governors of the Federal Reserve System. Official institutional overview. The Fed Explained — Who We Are. — بند پنج وظیفهٔ اصلی: سیاست پولی، ثبات مالی، نظارت و پرداخت و تسویه؛ نمونهٔ آمریکا — https://www.federalreserve.gov/aboutthefed/fedexplained/who-we-are.htm
 [۱۶] بانک مرکزی اروپا، پول فیات — What is money? — Money has evolved over time / The euro as fiat money — https://www.ecb.europa.eu/ecb-and-you/explainers/tell-me-more/html/what_is_money.en.html
 
-**تطبیق نسخهٔ مبنا**  ۸۵، ۸۶
+**تطبیق نسخهٔ مبنا**  ۸۵، ۸۶، ۸۷
 
 **راهنمای مدرس**  این صفحه محل بازیابی اسناد است. شناسه‌ها در متن و یادداشت‌ها یکسان‌اند.
 
@@ -2464,7 +2464,7 @@
 [۲۰] بانک انگلستان، نرخ بهره — What are interest rates? — Opening definition of lending and savings rates — https://www.bankofengland.co.uk/explainers/what-are-interest-rates
 [۲۱] فدرال رزرو، نرخ پرایم — What is the prime rate, and does the Federal Reserve set the prime rate? — Bank determination of prime; federal funds target — https://www.federalreserve.gov/faqs/credit_12846.htm
 
-**تطبیق نسخهٔ مبنا**  افزوده طبق دستور فصل
+**تطبیق نسخهٔ مبنا**  ۸۷، ۸۸
 
 **راهنمای مدرس**  این صفحه محل بازیابی اسناد است. شناسه‌ها در متن و یادداشت‌ها یکسان‌اند.
 
@@ -2486,7 +2486,7 @@
 [۲۷] مؤسسهٔ CFA، ارزش‌گذاری اوراق — Fixed-Income Bond Valuation: Prices and Yields — YTM as internal rate of return and conditions for realised return — https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/fixed-income-bond-valuation-prices-and-yields
 [۲۸] خزانه‌داری آمریکا، منحنی بازده — Daily Treasury Par Yield Curve Rates — Constant-maturity Treasury rates by term — https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve
 
-**تطبیق نسخهٔ مبنا**  افزوده طبق دستور فصل
+**تطبیق نسخهٔ مبنا**  ۸۹، ۹۰
 
 **راهنمای مدرس**  این صفحه محل بازیابی اسناد است. شناسه‌ها در متن و یادداشت‌ها یکسان‌اند.
 
