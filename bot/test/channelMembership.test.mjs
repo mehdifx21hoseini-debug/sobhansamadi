@@ -95,7 +95,7 @@ await test('leaving after an accepted delivery blocks the very next delivery', a
 await test('commands, old callbacks, owner and certificate admin have no bypass', async () => {
   const env=environment();membership={status:'left'};
   for(const id of [42,6923823275,171937271,6929332443]) {
-    for(const data of [undefined,'CHECK_MEMBERSHIP','EXPERT_DOWNLOAD']) {
+    for(const data of [undefined,'CHECK_MEMBERSHIP','EXPERT_DOWNLOAD','EXPERT_GUIDE','EXPERT_MT4','EXPERT_MT5','EXPERT_VIDEOS']) {
       let passed=false;
       const ctx={env,from:{id},chat:{id,type:'private'},message:{text:'/start'},callbackQuery:data?{data}:undefined,answerCallbackQuery:async()=>{}};
       await membershipGate()(ctx,async()=>{passed=true});assert.equal(passed,false);

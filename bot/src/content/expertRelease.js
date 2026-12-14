@@ -1,0 +1,32 @@
+import { InputFile } from "grammy";
+import { getContent } from "./store.js";
+
+const ROOT = "https://raw.githubusercontent.com/mehdifx21hoseini-debug/sobhansamadi/main/assets/ssprox/v3/";
+export const EXPERT_RELEASE = Object.freeze({
+  MT4: { id: "EXPERT_V3_MT4_FILE", name: "SSProX-v3.ex4" },
+  MT5: { id: "EXPERT_V3_MT5_FILE", name: "SSProX-v3.ex5" },
+  GUIDE: { id: "EXPERT_V3_MANUAL_PDF", name: "SSProX-v3-Guide.pdf" },
+});
+
+// Versioned IDs prevent the old library's V2 archives from overriding V3.
+// Upload binary bytes: Telegram does not accept arbitrary ex4/ex5 document URLs.
+// Cache the returned Telegram file ID for subsequent downloads, without replacing
+// a concurrent channel upload. No student information is read or stored here.
+export async function sendExpertReleaseAsset(ctx, key) {
+  const asset = EXPERT_RELEASE[key];
+  if (!asset) throw new Error("Unknown expert asset");
+  const row = await getContent(ctx.env, asset.id, { includeHidden: true });
+  if (row?.hidden) throw new Error("Expert asset unavailable");
+  if (row?.file_id) return ctx.api.sendDocument(ctx.chat.id, row.file_id);
+  const sent = await ctx.api.sendDocument(ctx.chat.id,
+    new InputFile(new URL(ROOT + asset.name), asset.name));
+  if (sent?.document?.file_id) {
+    await ctx.env.DB.prepare(`INSERT INTO content_library
+      (content_id, title, file_id, file_type, active, updated_at)
+      VALUES (?, NULL, ?, 'document', 1, ?)
+      ON CONFLICT(content_id) DO NOTHING`)
+      .bind(asset.id, sent.document.file_id, new Date().toISOString()).run()
+      .catch(() => {});
+  }
+  return sent;
+}
