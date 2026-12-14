@@ -249,7 +249,13 @@ export async function sendExpertGuide(ctx) {
 export async function sendExpertVideos(ctx) {
   try {
     const sent = await deliverContent(ctx, "EXPERT_MT5_VIDEO", {
-      extra: { caption: "🎬 آموزش نصب اکسپرت SSProX" },
+      extra: { caption: [
+        "آموزش كامل SSProX نسخه 3",
+        "در اين ويديو از صفر نحوه نصب",
+        "تا صد به امكانات اكسپرت پرداخته شده ( بسيارمهم ) حتما مشاهده كنيد",
+        "",
+        "فايل نصب👇",
+      ].join("\n") },
     });
     if (!sent) await ctx.reply("ویدیوی آموزش نصب فعلاً در دسترس نیست؛ لطفاً دوباره امتحان کنید.");
     return sent;
