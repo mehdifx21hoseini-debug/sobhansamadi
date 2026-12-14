@@ -40,3 +40,13 @@ MT4/MT5 now deliver only the selected V3 expert file, with no tutorial or
 caption. The old cached EXPERT_VIDEOS button is silent while the official V3
 video is pending. The guide button and existing access gates remain in place.
 The shared video library entry is retained for later replacement.
+
+## Official V3 tutorial
+
+The owner supplied https://t.me/c/3927858965/626. Both platform paths now copy
+that Telegram post with the exact requested caption, then send the respective
+V3 binary. The temporary V2.1 library video is never used. Large files remain
+inside Telegram and do not pass through the Worker. Keep this source post
+available to the bot. The authenticated read-only `/admin/expert-video-status`
+checks channel access without sending messages; it cannot verify an individual
+post because Telegram has no getMessage API.
