@@ -1,3 +1,4 @@
+import { sendExpertReleaseAsset } from "./content/expertRelease.js";
 import { InlineKeyboard } from "grammy";
 import { logContentRequest } from "./db.js";
 import { deliverContent } from "./content/deliver.js";
@@ -221,227 +222,53 @@ export async function handleLibraryBack(ctx) {
 }
 
 // --- اکسپرت مدیریت سرمایه ---
-
-// شیء خام و نه سازنده‌ی InlineKeyboard: گرامی فیلد style را نمی‌شناسد و
-// بی‌صدا دور می‌ریزد، پس دکمه‌ها بی‌رنگ می‌شوند. نسخه‌ی n8n هم دقیقاً به
-// همین دلیل به‌جای نود تلگرام از httpRequest استفاده می‌کرد.
-//
-// هر دو پلتفرم یک رنگ دارند، و این عوض شد.
-//
-// پیش‌تر متاتریدر ۴ آبی بود و ۵ سبز - هم‌رنگ مربع‌های ایموجی کنارشان.
-// ولی رنگ در بقیه‌ی ربات معنی دارد نه تزئین: سبز یعنی «مسیر
-// پیشنهادی». دو گزینه‌ای که فقط به پلتفرمِ خود کاربر بستگی دارند و
-// هیچ‌کدام بهتر از دیگری نیست، نباید یکی‌شان سبز باشد - کاربرِ
-// متاتریدر ۴ نباید حس کند دارد گزینه‌ی درجه‌دو را می‌زند.
-//
-// دو دکمه‌ی پایین بی‌رنگ‌اند چون هیچ‌کدام انتخابِ این صفحه نیستند: یکی
-// از ربات بیرون می‌برد و یکی به منو برمی‌گردد. اگر آن‌ها هم رنگی
-// می‌شدند، رنگ دیگر چیزی را از هم جدا نمی‌کرد.
-// صفحه‌ی سوالات پرتکرار اکسپرت روی سایت.
-//
-// آدرس از پیش درصدکدشده است و باید همین‌طور بماند: encodeURI روی این
-// رشته % را دوباره کد می‌کند و آدرس را خراب. دکمه‌ی url با آدرس
-// نامعتبر هم کل کیبورد را از سمت تلگرام رد می‌کند، نه فقط خودش را.
-const EXPERT_FAQ_URL =
-  "https://sobhansamadi.com/%D9%85%D8%AF%DB%8C%D8%B1%DB%8C%D8%AA-%D8%AD%D8%B1%D9%81%D9%87-%D8%A7%DB%8C-%D9%85%D8%B9%D8%A7%D9%85%D9%84%D8%A7%D8%AA-%D8%AF%D8%B1-ssprox/";
-
-// دو دکمه‌ی فایل، کنار هم. در هر صفحه‌ای که «قدم بعدی» فایل گرفتن است
-// همین ردیف می‌آید.
-function expertFileRow() {
-  return [
-    { text: "📥 فایل متاتریدر ۴", callback_data: "EXPERT_MT4", style: "primary" },
-    { text: "📥 فایل متاتریدر ۵", callback_data: "EXPERT_MT5", style: "primary" },
-  ];
-}
-
-function expertKeyboard() {
-  return {
-    inline_keyboard: [
-      [{ text: "🎬 رونمایی و آموزش نصب", callback_data: "EXPERT_VIDEOS", style: "primary" }],
-      expertFileRow(),
-      // زیر بقیه و بالای منوی اصلی: این کیبورد بعد از ارسال فایل هم
-      // دوباره نشان داده می‌شود - دقیقاً همان لحظه‌ای که سوال‌ها پیش
-      // می‌آید.
-      [{ text: "❓ سوالات پرتکرار", url: EXPERT_FAQ_URL }],
-      [{ text: "🏠 منوی اصلی", callback_data: "MENU_MAIN" }],
+// Raw keyboard preserves Telegram's primary style on the two platform buttons.
+export function expertKeyboard() {
+  return { inline_keyboard: [
+    [{ text: "📖 راهنمای نصب", callback_data: "EXPERT_GUIDE" }],
+    [
+      { text: "متاتریدر ۴", callback_data: "EXPERT_MT4", style: "primary" },
+      { text: "متاتریدر ۵", callback_data: "EXPERT_MT5", style: "primary" },
     ],
-  };
-}
-
-// هر دو ویدیوی آموزش نصب، پشت سر هم.
-//
-// پیش‌تر ویدیو به فایل چسبیده بود: هر که متاتریدر ۵ را می‌زد، ویدیوی
-// متاتریدر ۴ را هرگز نمی‌دید. ولی این دو، دو نسخه‌ی یک آموزش نیستند که
-// یکی‌شان کافی باشد - آکادمی می‌خواهد مخاطب هر دو را ببیند. پس انتخاب
-// از روی آموزش برداشته شد و فقط روی فایل ماند، جایی که واقعاً انتخاب
-// است: کسی که متاتریدر ۴ دارد نباید فایل ۵ را بگیرد.
-// این دو ویدیو هم‌وزن نیستند و کپشنشان هم نباید باشد: اولی رونمایی
-// است و نصب متاتریدر ۴، دومی فقط نصب متاتریدر ۵. شماره‌گذاری همین را
-// می‌گوید - کسی که قسمت ۲ را جدا ببیند می‌فهمد معرفی را در قسمت ۱ جا
-// گذاشته.
-//
-// کپشن از اینجا می‌آید نه از عنوانِ پست کانال: این دو ویدیو در فهرست
-// ⚙️ مدیر نیستند (آن فهرست فقط ویس‌های روانشناسی و لایو تریدهاست)، پس
-// تنها راه عوض کردن عنوانشان پست دوباره در کانال بود.
-const EXPERT_VIDEOS = [
-  {
-    id: "EXPERT_MT4_VIDEO",
-    label: "رونمایی و نصب متاتریدر ۴",
-    caption: [
-      "🎬 قسمت ۱ — رونمایی از اکسپرت SsProX و نصب روی متاتریدر ۴",
-      "",
-      "اول اکسپرت را معرفی می‌کنم و بعد قدم‌به‌قدم نصبش را روی متاتریدر ۴ نشان می‌دهم.",
-    ].join("\n"),
-  },
-  {
-    id: "EXPERT_MT5_VIDEO",
-    label: "نصب متاتریدر ۵",
-    caption: [
-      "🎬 قسمت ۲ — نصب روی متاتریدر ۵",
-      "",
-      "اگر متاتریدر ۵ استفاده می‌کنی، نصب روی همین نسخه را اینجا ببین. معرفی خودِ اکسپرت در قسمت ۱ گفته شده.",
-    ].join("\n"),
-  },
-];
-
-export async function sendExpertVideos(ctx) {
-  // «سوالات پرتکرار» زیر ویدیوها هم می‌آید، نه فقط سر در بخش.
-  //
-  // درست بعد از دیدن آموزش نصب است که سوال‌ها پیش می‌آید - «اکسپرت در
-  // Navigator نیست»، «چرا معامله باز نمی‌کند» - و اگر کاربر برای پیدا
-  // کردن جوابش باید به صفحه‌ی قبل برگردد، به‌جایش پشتیبانی را می‌زند.
-  const next = {
-    inline_keyboard: [
-      expertFileRow(),
-      [{ text: "❓ سوالات پرتکرار", url: EXPERT_FAQ_URL }],
-      [{ text: "🔙 بازگشت", callback_data: "SEC_EXPERT" }],
-    ],
-  };
-
-  const sent = [];
-  const missing = [];
-  try {
-    await ctx.replyWithChatAction("upload_video").catch(() => {});
-    for (const video of EXPERT_VIDEOS) {
-      // کپشن اینجا جای عنوانِ ردیف کتابخانه را می‌گیرد. سقف کپشن تلگرام
-      // ۱۰۲۴ کاراکتر است و متن بلندتر کل ارسال را رد می‌کند.
-      const n = await deliverContent(ctx, video.id, {
-        extra: { caption: video.caption.slice(0, 1000) },
-      }).catch(() => 0);
-      (n > 0 ? sent : missing).push(video.label);
-    }
-  } catch (err) {
-    console.error("ارسال ویدیوهای اکسپرت شکست خورد:", err && err.message);
-  }
-
-  // متن دقیقاً همان چیزی را می‌گوید که اتفاق افتاده. «هر دو ویدیو ارسال
-  // شد» وقتی یکی‌شان نرفته، کاربر را دنبال چیزی می‌فرستد که نیست.
-  let text;
-  if (missing.length === 0) {
-    text = "👆 هر دو قسمت ارسال شد.\n\nحالا فایل اکسپرت پلتفرم خودتان را بگیرید:";
-  } else if (sent.length > 0) {
-    text =
-      "👆 آموزش نصب " + sent.join(" و ") + " ارسال شد.\n\nویدیوی " + missing.join(" و ") +
-      " هنوز آماده نیست؛ به‌محض آماده شدن همین‌جا می‌فرستیم. 🙏";
-  } else {
-    text = "ویدیوهای آموزش نصب هنوز آماده نیستند؛ به‌محض آماده شدن همین‌جا می‌فرستیم. 🙏";
-  }
-
-  await ctx.reply(text, { reply_markup: next });
-  await sendBrokerNotice(ctx);
-}
-
-/**
- * یادداشتِ بروکر، بعد از تحویلِ اکسپرت.
- *
- * پیامِ جدا و نه چسبیده به فایل: کپشنِ تلگرام سقفِ ۱۰۲۴ کاراکتری دارد و
- * این متن روی متنِ خودِ فایل سوار می‌شد؛ مهم‌تر از آن، یادداشت باید بعد
- * از چیزی که کاربر خواسته بیاید، نه به‌جایش.
- *
- * دکمه به همان SEC_BROKER می‌رود که دکمه‌ی «بروکر معتمد» منوی اصلی
- * می‌رود - یعنی معرفی، لینکِ ثبت‌نام و دو ویدیوی آموزش، همه یک‌جا. مسیرِ
- * دوم ساخته نشد چون هر چه آنجا عوض شود باید اینجا هم عوض می‌شد.
- *
- * شکستنش کارِ اصلی را خراب نمی‌کند: فایل و ویدیو پیش از این رفته‌اند و
- * یادداشت یک افزوده است، پس خطایش فقط ثبت می‌شود.
- */
-async function sendBrokerNotice(ctx) {
-  const { text } = await resolveSection(ctx.env, "EXPERT_BROKER_NOTICE").catch(() => ({
-    text: D.EXPERT_BROKER_NOTICE_TEXT,
-  }));
-  await ctx
-    .reply(text || D.EXPERT_BROKER_NOTICE_TEXT, {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: "🏦 بروکر معتمد", callback_data: "SEC_BROKER", style: "success" }],
-        ],
-      },
-    })
-    .catch((err) => console.error("یادداشت بروکر نرفت:", err && err.message));
+  ] };
 }
 
 export async function sendExpert(ctx) {
   await sendSection(ctx, "EXPERT", expertKeyboard());
 }
 
-// فقط خودِ فایل. آموزش نصب دکمه‌ی خودش را دارد.
+export async function sendExpertGuide(ctx) {
+  try {
+    await sendExpertReleaseAsset(ctx, "GUIDE");
+  } catch {
+    await ctx.reply("ارسال راهنمای نصب انجام نشد؛ لطفاً دوباره امتحان کنید.");
+  }
+}
+
+// Keep old cached video buttons working, but never send the retired MT4 video.
+export async function sendExpertVideos(ctx) {
+  try {
+    const sent = await deliverContent(ctx, "EXPERT_MT5_VIDEO", {
+      extra: { caption: "🎬 آموزش نصب اکسپرت SSProX" },
+    });
+    if (!sent) await ctx.reply("ویدیوی آموزش نصب فعلاً در دسترس نیست؛ لطفاً دوباره امتحان کنید.");
+    return sent;
+  } catch {
+    await ctx.reply("ارسال ویدیوی آموزش نصب انجام نشد؛ لطفاً دوباره امتحان کنید.");
+    return 0;
+  }
+}
+
 export async function handleExpertPlatform(ctx, platform) {
-  const name = platform === "MT4" ? "MetaTrader 4" : "MetaTrader 5";
+  if (platform !== "MT4" && platform !== "MT5") return;
   await logContentRequest(ctx.env, ctx.from.id, ctx.from.username, `EXPERT_${platform}_FILE`);
-
-  // یادداشتِ بروکر پیش از فایل می‌رود، نه بعدش.
-  //
-  // دو دلیل: کسی که فایل را گرفت همان‌جا سراغِ نصب می‌رود و پیامِ بعدی
-  // را نمی‌خواند، پس هشدار باید پیش از فایل دیده شود. و این‌طور فایل
-  // دوباره آخرین پیامِ گفت‌وگو می‌شود - همان چیزی که از اول می‌خواستیم،
-  // تا برای نصب لازم نباشد کاربر در چت بالا برود دنبالش.
-  await sendBrokerNotice(ctx);
-
-  let delivered = 0;
+  // Shared V2.1 MT5 video for now, followed only by the selected V3 binary.
+  await sendExpertVideos(ctx);
   try {
-    await ctx.replyWithChatAction("upload_document").catch(() => {});
-    // فایل بی‌دکمه می‌رود.
-    //
-    // پیش از این کیبوردِ اکسپرت زیرش می‌نشست تا «قدم بعدی» در دسترس
-    // باشد. حالا قدمِ بعدی بالای فایل گفته شده - یادداشتِ بروکر با
-    // دکمه‌ی خودش - و تکرارِ چهار دکمه زیرِ فایل فقط همان پیام را شلوغ
-    // می‌کرد. کاربر در این لحظه یک کار دارد: برداشتنِ فایل.
-    //
-    // راهِ برگشت بسته نمی‌شود: کیبوردِ منوی اصلی همیشه پایین صفحه است.
-    delivered = await deliverContent(ctx, `EXPERT_${platform}_FILE`, {});
-  } catch (err) {
-    console.error("ارسال اکسپرت شکست خورد:", platform, err && err.message);
+    await sendExpertReleaseAsset(ctx, platform);
+  } catch {
+    await ctx.reply("ارسال فایل اکسپرت انجام نشد؛ لطفاً دوباره امتحان کنید.");
   }
-
-  // کتابچه‌ی راهنما، بعد از خودِ فایل و بدونِ هیچ کپشنی.
-  //
-  // چرا جدا، وقتی داخلِ همان rar هست: کسی که فایل را روی گوشی می‌گیرد
-  // معمولاً از حالت فشرده خارجش نمی‌کند - آن را به کامپیوتر می‌فرستد و
-  // راهنما همان‌جا دیده‌نشده می‌ماند. جدا که برود، همان‌جا در تلگرام باز
-  // می‌شود.
-  //
-  // بی‌کپشن، مثلِ خودِ فایل: نامِ فایل خودش می‌گوید چیست و یک بند توضیح
-  // زیرش فقط همان پیام را شلوغ می‌کرد.
-  //
-  // اگر هنوز در کانال گذاشته نشده، بی‌صدا رد می‌شود. کاربر راهنما را
-  // نخواسته بود؛ گفتنِ «راهنما آماده نیست» او را نگرانِ چیزی می‌کند که
-  // در همان آرشیو دارد.
-  try {
-    await deliverContent(ctx, "EXPERT_MANUAL_PDF", {});
-  } catch (err) {
-    console.error("کتابچه‌ی راهنما نرفت:", err && err.message);
-  }
-
-  // پیام تازه و نه ویرایش پیام قبلی: این دکمه ممکن است از زیر یک ویدیو
-  // زده شود، و تلگرام اجازه نمی‌دهد متنِ پیامِ ویدیویی ویرایش شود.
-  // جای‌گزینِ فایل وقتی هنوز آپلود نشده. این هم بی‌دکمه می‌رود، به همان
-  // دلیل: جای فایل را گرفته، پس باید شبیه فایل رفتار کند.
-  if (delivered === 0) {
-    await ctx.reply(
-      `✅ درخواست شما برای اکسپرت هوشمند SsProX نسخه ${name} ثبت شد.\n\nتیم آکادمی به‌زودی فایل رو براتون می‌فرسته. 🙏`
-    );
-  }
-
 }
 
 // --- دوره‌های رایگان (زیرمنو) ---

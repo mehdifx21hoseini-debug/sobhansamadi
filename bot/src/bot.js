@@ -104,6 +104,7 @@ import {
   handleLibraryBack,
   sendExpert,
   sendExpertVideos,
+  sendExpertGuide,
   handleExpertPlatform,
   sendFreeCoursesMenu,
   sendFreeIntro,
@@ -609,6 +610,13 @@ export function createBot(token, env, botInfo, build = "?") {
     if (data === "BOOK_LIST_BACK") {
       await ctx.answerCallbackQuery();
       await handleLibraryBack(ctx);
+      return;
+    }
+
+    if (data === "EXPERT_GUIDE") {
+      if (!(await requirePhone(ctx, "EXPERT"))) return;
+      await ctx.answerCallbackQuery();
+      await sendExpertGuide(ctx);
       return;
     }
 
