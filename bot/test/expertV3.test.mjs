@@ -58,6 +58,7 @@ for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
     await handleExpertPlatform(ctx, platform);
     assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document"]);
     assert.equal(ctx.calls[0].file, "existing-mt5-video");
+    assert.equal(ctx.calls[0].opts.caption, "آموزش كامل SSProX نسخه 3\nدر اين ويديو از صفر نحوه نصب\nتا صد به امكانات اكسپرت پرداخته شده ( بسيارمهم ) حتما مشاهده كنيد\n\nفايل نصب👇");
     assert.ok(ctx.calls[1].file instanceof InputFile);
     assert.equal(ctx.calls[1].file.filename, `SSProX-v3.${extension}`);
     // Subsequent requests reuse Telegram's returned ID instead of uploading again.
