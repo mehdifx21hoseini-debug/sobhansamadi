@@ -1,3 +1,4 @@
+import { sendExpertVideo } from "./content/expertVideo.js";
 import { sendExpertReleaseAsset } from "./content/expertRelease.js";
 import { InlineKeyboard } from "grammy";
 import { logContentRequest } from "./db.js";
@@ -245,16 +246,22 @@ export async function sendExpertGuide(ctx) {
   }
 }
 
-// Video delivery is paused until the official V3 tutorial is supplied.
-// Old cached video buttons must not deliver the temporary V2.1 video either.
+// Legacy callback name is retained for old keyboards; both platforms share V3.
 export async function sendExpertVideos(ctx) {
-  return 0;
+  try {
+    await sendExpertVideo(ctx);
+    return 1;
+  } catch {
+    await ctx.reply("ارسال ویدیوی آموزش نصب انجام نشد؛ لطفاً دوباره امتحان کنید.");
+    return 0;
+  }
 }
 
 export async function handleExpertPlatform(ctx, platform) {
   if (platform !== "MT4" && platform !== "MT5") return;
   await logContentRequest(ctx.env, ctx.from.id, ctx.from.username, `EXPERT_${platform}_FILE`);
-  // Deliver only the selected V3 binary while video delivery is paused.
+  // Wait for video + its caption before delivering the selected platform file.
+  await sendExpertVideos(ctx);
   try {
     await sendExpertReleaseAsset(ctx, platform);
   } catch {

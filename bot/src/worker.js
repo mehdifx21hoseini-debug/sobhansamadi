@@ -1,3 +1,4 @@
+import { expertVideoStatus } from "./content/expertVideo.js";
 import {businessStudentStatus} from './businessStudent/operations.js';
 import {archiveInventory,upgradeRegisteredArchives,selfTestArchive,ARCHIVE_REQUIRED_UPDATES} from './studentImport/archiveOperations.js';
 import {selfTestImport,selfTestGroupImport,importStatus} from './studentImport/selftest.js';
@@ -149,7 +150,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-144-ssprox-files-only";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-145-ssprox-official-video";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -692,6 +693,10 @@ async function handleAdmin(request, url, env) {
   // file_id برگردانده نمی‌شود. راز نیست، ولی چیزی هم به این سؤال اضافه
   // نمی‌کند و این پاسخ از راهِ لاگِ یک ورک‌فلوی عمومی خوانده می‌شود.
   // آنچه لازم است همین سه‌تاست: هست یا نه، از چه نوع، و کِی عوض شد.
+  if (url.pathname === "/admin/expert-video-status") {
+    return json({ ok: true, build: BUILD, ...await expertVideoStatus(env) });
+  }
+
   if (url.pathname === "/admin/content") {
     const prefix = (url.searchParams.get("prefix") || "").slice(0, 60);
     try {
@@ -2018,6 +2023,7 @@ export default {
       url.pathname === "/admin/schema" ||
       url.pathname === "/admin/batch" ||
       url.pathname === "/admin/content" ||
+      url.pathname === "/admin/expert-video-status" ||
       url.pathname === "/admin/econ-day" ||
       url.pathname === "/admin/crm-import" ||
       url.pathname === "/admin/crm-selftest" ||

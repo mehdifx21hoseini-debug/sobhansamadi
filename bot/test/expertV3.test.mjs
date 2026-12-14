@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { EXPERT_VIDEO_SOURCE, EXPERT_VIDEO_CAPTION } from "../src/content/expertVideo.js";
 import { InputFile } from "grammy";
 import { expertKeyboard, sendExpert, sendExpertGuide, sendExpertVideos, handleExpertPlatform } from "../src/contentMenus.js";
 import { upsertContent, upsertTextContent } from "../src/content/store.js";
@@ -25,6 +26,9 @@ async function context({ video = true } = {}) {
     reply: async (text, opts) => { calls.push({ type: "text", text, opts }); },
     replyWithPhoto: async (photo, opts) => { calls.push({ type: "photo", photo, opts }); },
     api: {
+      copyMessage: async (id, from, messageId, opts) => {
+        calls.push({ type: "video", from, messageId, opts }); return { message_id: 100 };
+      },
       sendVideo: async (id, file, opts) => { calls.push({ type: "video", file, opts }); return {}; },
       sendDocument: async (id, file, opts) => {
         calls.push({ type: "document", file, opts });
@@ -53,17 +57,19 @@ test("V3 introduction uses authentic V3 cover and ignores old V2 text/photo", as
   assert.deepEqual(ctx.calls[0].opts.reply_markup, expertKeyboard());
 });
 for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
-  test(`${platform} sends only correct V3 binary, never video, text, old archive or manual`, async () => {
+  test(`${platform} sends official shared video with caption, then only correct V3 binary`, async () => {
     const ctx = await context();
     await handleExpertPlatform(ctx, platform);
-    assert.deepEqual(ctx.calls.map(c => c.type), ["document"]);
-    assert.ok(ctx.calls[0].file instanceof InputFile);
-    assert.equal(ctx.calls[0].file.filename, `SSProX-v3.${extension}`);
-    // Subsequent requests reuse Telegram's returned ID instead of uploading again.
+    assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document"]);
+    assert.equal(ctx.calls[0].from, "-1003927858965");
+    assert.equal(ctx.calls[0].messageId, 626);
+    assert.equal(ctx.calls[0].opts.caption, "آموزش كامل SSProX نسخه 3\nدر اين ويديو از صفر نحوه نصب\nتا صد به امكانات اكسپرت پرداخته شده ( بسيارمهم ) حتما مشاهده كنيد\n\nفايل نصب👇");
+    assert.ok(ctx.calls[1].file instanceof InputFile);
+    assert.equal(ctx.calls[1].file.filename, `SSProX-v3.${extension}`);
     ctx.calls.length = 0;
     await handleExpertPlatform(ctx, platform);
-    assert.deepEqual(ctx.calls.map(c => c.type), ["document"]);
-    assert.equal(ctx.calls[0].file, `cached-SSProX-v3.${extension}`);
+    assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document"]);
+    assert.equal(ctx.calls[1].file, `cached-SSProX-v3.${extension}`);
   });
 }
 test("guide sends only one PDF", async () => {
@@ -71,18 +77,19 @@ test("guide sends only one PDF", async () => {
   assert.deepEqual(ctx.calls.map(c => c.type), ["document"]);
   assert.equal(ctx.calls[0].file.filename, "SSProX-v3-Guide.pdf");
 });
-test("old cached video callback sends nothing while tutorials are paused", async () => {
+test("old cached callback copies the official V3 post, never temporary video", async () => {
   const ctx = await context(); await sendExpertVideos(ctx);
-  assert.equal(ctx.calls.length, 0);
+  assert.equal(ctx.calls.length, 1);
+  assert.equal(ctx.calls[0].from, EXPERT_VIDEO_SOURCE.chatId);
+  assert.equal(ctx.calls[0].messageId, EXPERT_VIDEO_SOURCE.messageId);
+  assert.equal(ctx.calls[0].opts.caption, EXPERT_VIDEO_CAPTION);
 });
-test("missing or failed video has no effect on file-only delivery", async () => {
-  for (const video of [false, true]) {
-    const ctx = await context({ video });
-    ctx.api.sendVideo = async () => { throw Error("must not be called"); };
-    await handleExpertPlatform(ctx, "MT5");
-    assert.deepEqual(ctx.calls.map(c => c.type), ["document"]);
-    assert.equal(ctx.calls[0].file.filename, "SSProX-v3.ex5");
-  }
+test("unavailable official video reports failure and still delivers platform file", async () => {
+  const ctx = await context();
+  ctx.api.copyMessage = async () => { throw Error("unavailable"); };
+  await handleExpertPlatform(ctx, "MT5");
+  assert.deepEqual(ctx.calls.map(c => c.type), ["text", "document"]);
+  assert.equal(ctx.calls[1].file.filename, "SSProX-v3.ex5");
 });
 test("new channel upload overrides bundled asset, hidden asset stays hidden, invalid platform sends nothing", async () => {
   const ctx = await context();
