@@ -245,31 +245,16 @@ export async function sendExpertGuide(ctx) {
   }
 }
 
-// Keep old cached video buttons working, but never send the retired MT4 video.
+// Video delivery is paused until the official V3 tutorial is supplied.
+// Old cached video buttons must not deliver the temporary V2.1 video either.
 export async function sendExpertVideos(ctx) {
-  try {
-    const sent = await deliverContent(ctx, "EXPERT_MT5_VIDEO", {
-      extra: { caption: [
-        "آموزش كامل SSProX نسخه 3",
-        "در اين ويديو از صفر نحوه نصب",
-        "تا صد به امكانات اكسپرت پرداخته شده ( بسيارمهم ) حتما مشاهده كنيد",
-        "",
-        "فايل نصب👇",
-      ].join("\n") },
-    });
-    if (!sent) await ctx.reply("ویدیوی آموزش نصب فعلاً در دسترس نیست؛ لطفاً دوباره امتحان کنید.");
-    return sent;
-  } catch {
-    await ctx.reply("ارسال ویدیوی آموزش نصب انجام نشد؛ لطفاً دوباره امتحان کنید.");
-    return 0;
-  }
+  return 0;
 }
 
 export async function handleExpertPlatform(ctx, platform) {
   if (platform !== "MT4" && platform !== "MT5") return;
   await logContentRequest(ctx.env, ctx.from.id, ctx.from.username, `EXPERT_${platform}_FILE`);
-  // Shared V2.1 MT5 video for now, followed only by the selected V3 binary.
-  await sendExpertVideos(ctx);
+  // Deliver only the selected V3 binary while video delivery is paused.
   try {
     await sendExpertReleaseAsset(ctx, platform);
   } catch {

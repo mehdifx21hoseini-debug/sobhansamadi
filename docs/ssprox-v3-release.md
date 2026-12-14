@@ -33,3 +33,10 @@ Wrangler dry build passes. Tests cover keyboard shape/style, original V3 cover,
 platform isolation, shared video, PDF-only guide, file-ID cache, channel upload
 override, hidden content, and missing-video recovery. Membership tests include
 all Expert callbacks. No test messages were sent to real Telegram users.
+
+## Temporary video pause
+
+MT4/MT5 now deliver only the selected V3 expert file, with no tutorial or
+caption. The old cached EXPERT_VIDEOS button is silent while the official V3
+video is pending. The guide button and existing access gates remain in place.
+The shared video library entry is retained for later replacement.
