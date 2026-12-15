@@ -228,6 +228,7 @@ const EXPERT_FAQ_URL = "https://sobhansamadi.com/%D9%85%D8%AF%DB%8C%D8%B1%DB%8C%
 // Raw keyboard preserves Telegram's primary style on the two platform buttons.
 export function expertKeyboard() {
   return { inline_keyboard: [
+    [{ text: "🏦 ثبت‌نام در بروکر معتمد", url: "https://km.mywmportal.com/?pt=41263", style: "success" }],
     [
       { text: "📥 فایل متاتریدر ۴", callback_data: "EXPERT_MT4", style: "primary" },
       { text: "📥 فایل متاتریدر ۵", callback_data: "EXPERT_MT5", style: "primary" },

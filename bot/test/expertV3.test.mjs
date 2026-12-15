@@ -25,6 +25,7 @@ async function context({ video = true } = {}) {
   for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_${p}_FILE`, fileId: `old-${p}-archive`, fileType: "document" });
   for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_V3_${p}_FILE`, fileId: `old-english-${p}`, fileType: "document" });
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_PDF", fileId: "old-english-filename", fileType: "document" });
+  await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_FA_PDF", fileId: "old-renamed-file", fileType: "document" });
   const ctx = { env, from: { id: 42, username: "test" }, chat: { id: 42 }, calls,
     reply: async (text, opts) => { calls.push({ type: "text", text, opts }); },
     replyWithPhoto: async (photo, opts) => { calls.push({ type: "photo", photo, opts }); },
@@ -42,13 +43,16 @@ async function context({ video = true } = {}) {
   return ctx;
 }
 
-test("V3 has blue download buttons and FAQ, without main menu", () => {
+test("V3 has full-width broker signup above blue download buttons and FAQ", () => {
   const rows = expertKeyboard().inline_keyboard;
-  assert.deepEqual(rows.map(r => r.length), [2, 1]);
-  assert.deepEqual(rows[0].map(b => b.text), ["📥 فایل متاتریدر ۴", "📥 فایل متاتریدر ۵"]);
-  assert.deepEqual(rows[0].map(b => b.style), ["primary", "primary"]);
-  assert.equal(rows[1][0].text, "❓ سوالات پرتکرار");
-  assert.ok(new URL(rows[1][0].url).pathname.endsWith("ssprox/"));
+  assert.deepEqual(rows.map(r => r.length), [1, 2, 1]);
+  assert.equal(rows[0][0].text, "🏦 ثبت‌نام در بروکر معتمد");
+  assert.equal(rows[0][0].url, "https://km.mywmportal.com/?pt=41263");
+  assert.equal(rows[0][0].style, "success");
+  assert.deepEqual(rows[1].map(b => b.text), ["📥 فایل متاتریدر ۴", "📥 فایل متاتریدر ۵"]);
+  assert.deepEqual(rows[1].map(b => b.style), ["primary", "primary"]);
+  assert.equal(rows[2][0].text, "❓ سوالات پرتکرار");
+  assert.ok(new URL(rows[2][0].url).pathname.endsWith("ssprox/"));
   assert.ok(!rows.flat().some(button => button.callback_data === "MENU_MAIN"));
 });
 test("V3 introduction uses authentic V3 cover and ignores old V2 text/photo", async () => {
@@ -82,20 +86,23 @@ for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
     assert.equal(ctx.calls[0].from, "-1003927858965");
     assert.equal(ctx.calls[0].messageId, 628);
     assert.equal(ctx.calls[0].opts.caption, "🎬 آموزش کامل SSProX | نسخه 3\n\nدر این ویدیو، نحوه نصب و راه‌اندازی SSProX را از صفر تا صد به‌صورت کامل آموزش داده‌ایم.\n\nهمراه با معرفی قابلیت‌ها و امکانات اکسپرت.\n\n📌 پیشنهاد می‌کنیم قبل از استفاده، حتماً این آموزش را مشاهده کنید.\n\n👇 فایل‌های موردنیاز در ادامه:");
-    assert.equal(ctx.calls[1].file.filename, "دفترچه راهنما.pdf");
+    assert.equal(ctx.calls[1].file.filename, "کتابچه راهنمای SS Pro X ورژن سه.pdf");
+    assert.equal(ctx.calls[1].opts.caption, "دفترچه راهنما");
     assert.ok(ctx.calls[2].file instanceof InputFile);
     assert.equal(ctx.calls[2].file.filename, filename);
     ctx.calls.length = 0;
     await handleExpertPlatform(ctx, platform);
     assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document", "document"]);
-    assert.equal(ctx.calls[1].file, "cached-دفترچه راهنما.pdf");
+    assert.equal(ctx.calls[1].file, "cached-کتابچه راهنمای SS Pro X ورژن سه.pdf");
+    assert.equal(ctx.calls[1].opts.caption, "دفترچه راهنما");
     assert.equal(ctx.calls[2].file, `cached-${filename}`);
   });
 }
 test("guide sends only one PDF", async () => {
   const ctx = await context(); await sendExpertGuide(ctx);
   assert.deepEqual(ctx.calls.map(c => c.type), ["document"]);
-  assert.equal(ctx.calls[0].file.filename, "دفترچه راهنما.pdf");
+  assert.equal(ctx.calls[0].file.filename, "کتابچه راهنمای SS Pro X ورژن سه.pdf");
+  assert.equal(ctx.calls[0].opts.caption, "دفترچه راهنما");
 });
 test("old cached callback copies the official V3 post, never temporary video", async () => {
   const ctx = await context(); await sendExpertVideos(ctx);
@@ -109,7 +116,7 @@ test("unavailable official video reports failure and still delivers platform fil
   ctx.api.copyMessage = async () => { throw Error("unavailable"); };
   await handleExpertPlatform(ctx, "MT5");
   assert.deepEqual(ctx.calls.map(c => c.type), ["text", "document", "document"]);
-  assert.equal(ctx.calls[1].file.filename, "دفترچه راهنما.pdf");
+  assert.equal(ctx.calls[1].file.filename, "کتابچه راهنمای SS Pro X ورژن سه.pdf");
   assert.equal(ctx.calls[2].file.filename, "فایل نصب اکسپرت متاتریدر ۵.ex5");
 });
 test("new channel upload overrides bundled asset, hidden asset stays hidden, invalid platform sends nothing", async () => {
