@@ -1,3 +1,4 @@
+import { getLinks } from "./content/botLinks.js";
 import { sendExpertVideo } from "./content/expertVideo.js";
 import { sendExpertReleaseAsset } from "./content/expertRelease.js";
 import { InlineKeyboard } from "grammy";
@@ -228,7 +229,6 @@ const EXPERT_FAQ_URL = "https://sobhansamadi.com/%D9%85%D8%AF%DB%8C%D8%B1%DB%8C%
 // Raw keyboard preserves Telegram's primary style on the two platform buttons.
 export function expertKeyboard() {
   return { inline_keyboard: [
-    [{ text: "🏦 ثبت‌نام در بروکر معتمد", url: "https://km.mywmportal.com/?pt=41263", style: "success" }],
     [
       { text: "📥 فایل متاتریدر ۴", callback_data: "EXPERT_MT4", style: "primary" },
       { text: "📥 فایل متاتریدر ۵", callback_data: "EXPERT_MT5", style: "primary" },
@@ -238,7 +238,7 @@ export function expertKeyboard() {
 }
 
 export async function sendExpert(ctx) {
-  await sendSection(ctx, "EXPERT", expertKeyboard(), { textSuffix: D.EXPERT_BROKER_NOTICE_TEXT });
+  await sendSection(ctx, "EXPERT", expertKeyboard());
 }
 
 export async function sendExpertGuide(ctx) {
@@ -270,7 +270,12 @@ export async function handleExpertPlatform(ctx, platform) {
     await sendExpertReleaseAsset(ctx, platform);
   } catch {
     await ctx.reply("ارسال فایل اکسپرت انجام نشد؛ لطفاً دوباره امتحان کنید.");
+    return;
   }
+  const links = await getLinks(ctx.env);
+  await ctx.reply(D.EXPERT_BROKER_NOTICE_TEXT + "\n\nثبت‌نام در بروکر معتمد:\n" + links.BROKER_SIGNUP, {
+    link_preview_options: { is_disabled: true },
+  });
 }
 
 // --- دوره‌های رایگان (زیرمنو) ---
