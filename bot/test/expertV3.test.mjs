@@ -41,14 +41,14 @@ async function context({ video = true } = {}) {
   return ctx;
 }
 
-test("V3 has blue download buttons, FAQ link and main menu", () => {
+test("V3 has blue download buttons and FAQ, without main menu", () => {
   const rows = expertKeyboard().inline_keyboard;
-  assert.deepEqual(rows.map(r => r.length), [2, 1, 1]);
+  assert.deepEqual(rows.map(r => r.length), [2, 1]);
   assert.deepEqual(rows[0].map(b => b.text), ["📥 فایل متاتریدر ۴", "📥 فایل متاتریدر ۵"]);
   assert.deepEqual(rows[0].map(b => b.style), ["primary", "primary"]);
   assert.equal(rows[1][0].text, "❓ سوالات پرتکرار");
   assert.ok(new URL(rows[1][0].url).pathname.endsWith("ssprox/"));
-  assert.equal(rows[2][0].callback_data, "MENU_MAIN");
+  assert.ok(!rows.flat().some(button => button.callback_data === "MENU_MAIN"));
 });
 test("V3 introduction uses authentic V3 cover and ignores old V2 text/photo", async () => {
   const ctx = await context();
