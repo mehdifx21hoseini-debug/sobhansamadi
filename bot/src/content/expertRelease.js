@@ -6,7 +6,7 @@ export const EXPERT_RELEASE = Object.freeze({
   MT4: { id: "EXPERT_V3_MT4_FA_FILE", name: "فایل نصب اکسپرت متاتریدر ۴.ex4", sourceName: "SSProX-v3.ex4" },
   MT5: { id: "EXPERT_V3_MT5_FA_FILE", name: "فایل نصب اکسپرت متاتریدر ۵.ex5", sourceName: "SSProX-v3.ex5" },
   // New cache key is required: Telegram retains the filename in old file IDs.
-  GUIDE: { id: "EXPERT_V3_MANUAL_FA_PDF", name: "دفترچه راهنما.pdf", sourceName: "SSProX-v3-Guide.pdf" },
+  GUIDE: { id: "EXPERT_V3_MANUAL_ORIGINAL_PDF", name: "کتابچه راهنمای SS Pro X ورژن سه.pdf", sourceName: "SSProX-v3-Guide.pdf", caption: "دفترچه راهنما" },
 });
 
 // Versioned IDs prevent the old library's V2 archives from overriding V3.
@@ -18,9 +18,10 @@ export async function sendExpertReleaseAsset(ctx, key) {
   if (!asset) throw new Error("Unknown expert asset");
   const row = await getContent(ctx.env, asset.id, { includeHidden: true });
   if (row?.hidden) throw new Error("Expert asset unavailable");
-  if (row?.file_id) return ctx.api.sendDocument(ctx.chat.id, row.file_id);
+  const options = asset.caption ? { caption: asset.caption } : undefined;
+  if (row?.file_id) return ctx.api.sendDocument(ctx.chat.id, row.file_id, options);
   const sent = await ctx.api.sendDocument(ctx.chat.id,
-    new InputFile(new URL(ROOT + (asset.sourceName || asset.name)), asset.name));
+    new InputFile(new URL(ROOT + (asset.sourceName || asset.name)), asset.name), options);
   if (sent?.document?.file_id) {
     await ctx.env.DB.prepare(`INSERT INTO content_library
       (content_id, title, file_id, file_type, active, updated_at)
