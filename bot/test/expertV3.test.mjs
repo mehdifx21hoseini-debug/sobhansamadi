@@ -1,3 +1,4 @@
+import { EXPERT_BROKER_NOTICE_TEXT } from "../src/content/defaults.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -58,7 +59,19 @@ test("V3 introduction uses authentic V3 cover and ignores old V2 text/photo", as
   assert.equal(ctx.calls[0].type, "photo");
   assert.ok(ctx.calls[0].photo.endsWith("/ssprox/v3/cover.png"));
   assert.match(ctx.calls[0].opts.caption, /نسخه ۳/);
+  assert.ok(ctx.calls[0].opts.caption.endsWith(EXPERT_BROKER_NOTICE_TEXT));
+  assert.equal(ctx.calls[0].opts.textSuffix, undefined);
   assert.deepEqual(ctx.calls[0].opts.reply_markup, expertKeyboard());
+});
+test("long custom Expert intro keeps the complete notice above buttons after the photo", async () => {
+  const ctx = await context(); const intro = "توضیح اکسپرت ".repeat(100);
+  await upsertTextContent(ctx.env, { contentId: "EXPERT_V3_INTRO_TEXT", body: intro.trim() });
+  await sendExpert(ctx);
+  assert.deepEqual(ctx.calls.map(call => call.type), ["photo", "text"]);
+  assert.equal(ctx.calls[0].opts, undefined);
+  assert.equal(ctx.calls[1].text, intro.trim() + "\n\n" + EXPERT_BROKER_NOTICE_TEXT);
+  assert.deepEqual(ctx.calls[1].opts.reply_markup, expertKeyboard());
+  assert.equal(ctx.calls[1].opts.textSuffix, undefined);
 });
 for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
   const filename = `فایل نصب اکسپرت متاتریدر ${platform === "MT4" ? "۴" : "۵"}.${extension}`;
