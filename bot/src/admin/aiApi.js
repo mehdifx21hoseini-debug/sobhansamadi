@@ -1,3 +1,4 @@
+import { encryptedAiAudit } from "./aiAudit.js";
 // مسیرهای «هوش مصنوعی» برای صفحه‌ی CRM.
 //
 // چرا روی ورکر و نه روی n8n مثل بقیه‌ی صفحه‌های CRM: داده‌اش اینجاست.
@@ -70,6 +71,7 @@ export async function handleAiApi(request, url, env) {
   const q = url.searchParams;
 
   try {
+    if (path === "encrypted-audit" && request.method === "GET") return reply(await encryptedAiAudit(env, q));
     // همه‌ی چیزی که سرِ صفحه لازم است، در یک درخواست: کارت‌های آمار،
     // دلیل ارجاع‌ها، و دو فهرست کوتاه. سه درخواست جداگانه فقط صفحه را
     // پله‌پله و ناهماهنگ نشان می‌داد.
