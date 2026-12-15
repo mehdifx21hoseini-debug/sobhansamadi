@@ -316,7 +316,8 @@ export async function handleCrmApi(request, url, env) {
           signal: AbortSignal.timeout(15000),
           body: JSON.stringify({ chat_id: chatId, text }),
         });
-        return r.ok;
+        const out=await r.json();
+        return r.ok && out?.ok===true;
       } catch {
         return false;
       }

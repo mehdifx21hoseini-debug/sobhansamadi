@@ -1,4 +1,5 @@
 import {businessStudentMiddleware} from './businessStudent/middleware.js';
+import {acknowledgeFollowup} from './support/followup.js';
 import {isInvestorAdmin} from './studentImport/archiveAccess.js';
 import {archiveGroupMiddleware} from './studentImport/archiveGroup.js';
 import {archivePrivateMiddleware} from './studentImport/archivePrivate.js';
@@ -485,6 +486,7 @@ export function createBot(token, env, botInfo, build = "?") {
   // دکمه‌های گواهی پیش از مسیرِ عمومیِ دکمه‌ها: handler نوبت را به بعدی
   // نمی‌دهد، پس زنجیره‌ی طولانیِ پایین هیچ‌وقت آن‌ها را نمی‌بیند.
   bot.callbackQuery(/^CERT\|/, handleCertCallback);
+  bot.callbackQuery(/^SUPACK:/, acknowledgeFollowup);
 
   bot.on("callback_query:data", async (ctx) => {
     const data = ctx.callbackQuery.data;
