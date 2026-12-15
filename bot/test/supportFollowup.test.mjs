@@ -22,7 +22,7 @@ async function fixture(t) {
     async first(){queries++;return raw.prepare(sql).get(...args)||null;},
     async all(){queries++;return{results:raw.prepare(sql).all(...args)};}};return st;},
     async batch(items){return Promise.all(items.map(s=>s.run()));}};
-  const env={DB,BOT_TOKEN:'synthetic-token'};
+  const env={DB,BOT_TOKEN:'synthetic-token',supportTiming:{intervalMs:0}};
   await ensureCrmSchema(env);await ensureFollowupSchema(env);
   const calls=[],control={ok:true,throws:false,member:true,chatId:OWNER_ID,chatType:'private'};
   let messageId=200;
@@ -49,7 +49,7 @@ async function fixture(t) {
 function ctx(f,payload,id=OWNER_ID,chat=id,type='private') {
   const call=payload || f.sends().at(-1).body;
   const user=call.reply_markup.inline_keyboard[1][0].callback_data.split(':')[1];
-  const messageId=f.raw.prepare('SELECT message_id FROM support_followup_users WHERE telegram_user_id=?').get(user).message_id;
+  const messageId=f.raw.prepare('SELECT message_id FROM support_followup_deliveries WHERE telegram_user_id=? AND recipient_id=?').get(user,OWNER_ID).message_id;
   const replies=[];
   return {env:f.env,from:{id:Number(id)},chat:{id:Number(chat),type},
     callbackQuery:{data:call.reply_markup.inline_keyboard[1][0].callback_data,message:{message_id:messageId,chat:{id:Number(chat),type}}},
@@ -108,7 +108,7 @@ test('overlapping sweeps do not duplicate alerts; rejection is retried and succe
   assert.equal(results.reduce((n,r)=>n+r.sent,0),1);assert.equal(f.sends().length,2);
   f.add('B','77777');f.control.ok=false;
   assert.equal((await sweepFollowup(f.env,NOW+60000)).failed,1);
-  assert.equal(f.raw.prepare("SELECT last_notified_at FROM support_followup_users WHERE telegram_user_id='77777'").get().last_notified_at,null);
+  assert.equal(f.raw.prepare("SELECT last_notified_at FROM support_followup_deliveries WHERE telegram_user_id='77777'").get().last_notified_at,null);
   f.control.ok=true;assert.equal((await sweepFollowup(f.env,NOW+6*60000)).sent,1);
   const cold={...f.env,DB:{...f.env.DB}};assert.equal((await sweepFollowup(cold,NOW+10*60000)).sent,0);
 });

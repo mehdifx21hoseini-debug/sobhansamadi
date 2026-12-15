@@ -1,5 +1,6 @@
 import { approvedRelease, releasePreviewStatus, sendReleaseOwnerPreview } from "./content/ssproxReleasePreview.js";
-import {FOLLOWUP_CRON,activateFollowup,followupStatus,sweepFollowup} from './support/followup.js';
+import {FOLLOWUP_CRON,activateFollowup,followupStatus,sweepFollowup,resolveFollowupManagers,registerFollowupManagers} from './support/followup.js';
+import {drainSupportNotices} from './support/conversation.js';
 import { expertVideoStatus } from "./content/expertVideo.js";
 import {businessStudentStatus} from './businessStudent/operations.js';
 import {archiveInventory,upgradeRegisteredArchives,selfTestArchive,ARCHIVE_REQUIRED_UPDATES} from './studentImport/archiveOperations.js';
@@ -152,7 +153,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-169-support-owner-followup";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-170-support-private-managers";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -857,11 +858,14 @@ async function handleAdmin(request, url, env) {
   }
 
   if (url.pathname === '/admin/support-followup') {
+    if (request.method === 'GET' && url.searchParams.get('action')==='resolve')
+      return json({ok:true,build:BUILD,requested:await resolveFollowupManagers(env)});
     if (request.method === 'GET') return json({build:BUILD,...await followupStatus(env)});
     if (request.method !== 'POST') return json({ok:false,error:'Method not allowed'},405);
     const action=url.searchParams.get('action');
     if (action==='enable') return json({build:BUILD,...await activateFollowup(env)});
     if (action==='sweep') return json({build:BUILD,...await sweepFollowup(env)});
+    if (action==='register-managers') return json({build:BUILD,...await registerFollowupManagers(env)});
     return json({ok:false,error:'Unknown action'},400);
   }
 
@@ -2220,9 +2224,12 @@ export default {
     // برمی‌انگیزد) اشتباه نمی‌شود.
     const cron = event && event.cron ? event.cron : "";
 
-    // Separate execution keeps support reminders out of the news send budget.
+    // Separate execution keeps private support reminders out of the news send budget.
     if (cron===FOLLOWUP_CRON) {
-      ctx.waitUntil(sweepFollowup(env).catch(()=>console.error('Support follow-up sweep failed')));
+      ctx.waitUntil((async()=>{
+        const notices=await drainSupportNotices(env);
+        if(!notices.attempted)await sweepFollowup(env);
+      })().catch(()=>console.error('Support follow-up sweep failed')));
       return;
     }
 

@@ -4,6 +4,7 @@ import { askFaq } from "./ai/faq.js";
 import { recordKbUsage } from "./ai/kb.js";
 import { logAnswer, answerKeyboard } from "./ai/log.js";
 import { sendSection } from "./content/sectionText.js";
+import {notifySupportTicket} from './support/conversation.js';
 
 export async function startSupport(ctx) {
   await setUserState(ctx.env, ctx.from.id, {
@@ -20,13 +21,14 @@ export async function startSupport(ctx) {
 const MAIN_MENU_ROW = [{ text: "🏠 منوی اصلی", callback_data: "MENU_MAIN" }];
 
 async function escalate(ctx, text, replyText) {
-  await createSupportTicket(ctx.env, {
+  const ticketId=await createSupportTicket(ctx.env, {
     telegram_user_id: ctx.from.id,
     telegram_username: ctx.from.username,
     first_name: ctx.from.first_name,
     last_name: ctx.from.last_name,
     message: text,
   });
+  await notifySupportTicket(ctx,ticketId);
   await clearUserState(ctx.env, ctx.from.id);
   await ctx.reply(replyText, { reply_markup: await mainMenuKeyboard(ctx.env,ctx) });
 }

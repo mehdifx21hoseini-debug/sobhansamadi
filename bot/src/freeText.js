@@ -7,6 +7,7 @@
 // بدترین پاسخ ممکن است: کاربر فکر می‌کند ربات خراب است و می‌رود.
 
 import { createSupportTicket, setUserState } from "./db.js";
+import {notifySupportTicket} from './support/conversation.js';
 import { mainMenuKeyboard } from "./menu.js";
 import { askFaq } from "./ai/faq.js";
 import { recordKbUsage } from "./ai/kb.js";
@@ -77,13 +78,14 @@ export async function handleFreeText(ctx, state) {
   // یا هر چیزی که در پایگاه دانش جوابی ندارد. اینجا تیکت درست است، چون
   // یک تصمیم است نه یک بن‌بست.
   if (result.needsHuman) {
-    await createSupportTicket(ctx.env, {
+    const ticketId=await createSupportTicket(ctx.env, {
       telegram_user_id: ctx.from.id,
       telegram_username: ctx.from.username,
       first_name: ctx.from.first_name,
       last_name: ctx.from.last_name,
       message: text,
     });
+    await notifySupportTicket(ctx,ticketId);
     await ctx.reply(fixBidi(result.answer), { reply_markup: await mainMenuKeyboard(ctx.env,ctx) });
     return;
   }

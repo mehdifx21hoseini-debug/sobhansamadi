@@ -1,5 +1,6 @@
 import {businessStudentMiddleware} from './businessStudent/middleware.js';
 import {acknowledgeFollowup} from './support/followup.js';
+import {supportConversationMiddleware,supportConversationCallback} from './support/conversation.js';
 import {isInvestorAdmin} from './studentImport/archiveAccess.js';
 import {archiveGroupMiddleware} from './studentImport/archiveGroup.js';
 import {archivePrivateMiddleware} from './studentImport/archivePrivate.js';
@@ -246,6 +247,7 @@ export function createBot(token, env, botInfo, build = "?") {
   });
 
   bot.use(membershipGate());
+  bot.use(supportConversationMiddleware());
 
   // میانبرهای مدیر در منوی «/» تلگرام. پیش از دروازه‌ی عضویت است چون
   // مدیر از آن معاف است و نباید منتظر بماند.
@@ -487,6 +489,7 @@ export function createBot(token, env, botInfo, build = "?") {
   // نمی‌دهد، پس زنجیره‌ی طولانیِ پایین هیچ‌وقت آن‌ها را نمی‌بیند.
   bot.callbackQuery(/^CERT\|/, handleCertCallback);
   bot.callbackQuery(/^SUPACK:/, acknowledgeFollowup);
+  bot.callbackQuery(/^(SUPREPLY|SUPUSER|SUPDONE|SUPMORE):/,supportConversationCallback);
 
   bot.on("callback_query:data", async (ctx) => {
     const data = ctx.callbackQuery.data;
