@@ -1,6 +1,6 @@
 // Telegram copies the existing channel video internally; no large-file download
 // or upload is needed, and the original channel caption is replaced in one call.
-export const EXPERT_VIDEO_SOURCE = Object.freeze({ chatId: "-1003927858965", messageId: 626 });
+export const EXPERT_VIDEO_SOURCE = Object.freeze({ chatId: "-1003927858965", messageId: 628 });
 export const EXPERT_VIDEO_CAPTION = [
   "آموزش كامل SSProX نسخه 3",
   "در اين ويديو از صفر نحوه نصب",
