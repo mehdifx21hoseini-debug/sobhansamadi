@@ -229,8 +229,10 @@ async function sendChannelMedia(ctx, contentId) {
 
 export async function sendSection(ctx, key, replyMarkup, extra = {}) {
   const section = SECTIONS[key] || {};
-  const { text, photo } = await resolveSection(ctx.env, key);
-  const opts = { ...extra };
+  const { text: sectionText, photo } = await resolveSection(ctx.env, key);
+  const { textSuffix, ...messageExtra } = extra;
+  const text = textSuffix ? sectionText + "\n\n" + textSuffix : sectionText;
+  const opts = { ...messageExtra };
   if (replyMarkup) opts.reply_markup = replyMarkup;
 
   // فایل کانال بعد از متن می‌رود، نه قبلش: متن زمینه را می‌سازد و

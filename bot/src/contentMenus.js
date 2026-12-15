@@ -237,7 +237,7 @@ export function expertKeyboard() {
 }
 
 export async function sendExpert(ctx) {
-  await sendSection(ctx, "EXPERT", expertKeyboard());
+  await sendSection(ctx, "EXPERT", expertKeyboard(), { textSuffix: D.EXPERT_BROKER_NOTICE_TEXT });
 }
 
 export async function sendExpertGuide(ctx) {
