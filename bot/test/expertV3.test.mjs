@@ -22,6 +22,7 @@ async function context({ video = true } = {}) {
   if (video) await upsertContent(env, { contentId: "EXPERT_MT5_VIDEO", fileId: "existing-mt5-video", fileType: "video" });
   await upsertContent(env, { contentId: "EXPERT_MT4_VIDEO", fileId: "retired-mt4-video", fileType: "video" });
   for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_${p}_FILE`, fileId: `old-${p}-archive`, fileType: "document" });
+  for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_V3_${p}_FILE`, fileId: `old-english-${p}`, fileType: "document" });
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_PDF", fileId: "old-english-filename", fileType: "document" });
   const ctx = { env, from: { id: 42, username: "test" }, chat: { id: 42 }, calls,
     reply: async (text, opts) => { calls.push({ type: "text", text, opts }); },
@@ -40,11 +41,14 @@ async function context({ video = true } = {}) {
   return ctx;
 }
 
-test("V3 has exactly two blue platform buttons side-by-side", () => {
+test("V3 has blue download buttons, FAQ link and main menu", () => {
   const rows = expertKeyboard().inline_keyboard;
-  assert.deepEqual(rows.map(r => r.length), [2]);
-  assert.deepEqual(rows[0].map(b => b.text), ["متاتریدر ۴", "متاتریدر ۵"]);
+  assert.deepEqual(rows.map(r => r.length), [2, 1, 1]);
+  assert.deepEqual(rows[0].map(b => b.text), ["📥 فایل متاتریدر ۴", "📥 فایل متاتریدر ۵"]);
   assert.deepEqual(rows[0].map(b => b.style), ["primary", "primary"]);
+  assert.equal(rows[1][0].text, "❓ سوالات پرتکرار");
+  assert.ok(new URL(rows[1][0].url).pathname.endsWith("ssprox/"));
+  assert.equal(rows[2][0].callback_data, "MENU_MAIN");
 });
 test("V3 introduction uses authentic V3 cover and ignores old V2 text/photo", async () => {
   const ctx = await context();
@@ -57,6 +61,7 @@ test("V3 introduction uses authentic V3 cover and ignores old V2 text/photo", as
   assert.deepEqual(ctx.calls[0].opts.reply_markup, expertKeyboard());
 });
 for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
+  const filename = `فایل نصب اکسپرت متاتریدر ${platform === "MT4" ? "۴" : "۵"}.${extension}`;
   test(`${platform} sends official video, common guide, then correct V3 binary in order`, async () => {
     const ctx = await context();
     await handleExpertPlatform(ctx, platform);
@@ -66,12 +71,12 @@ for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
     assert.equal(ctx.calls[0].opts.caption, "🎬 آموزش کامل SSProX | نسخه 3\n\nدر این ویدیو، نحوه نصب و راه‌اندازی SSProX را از صفر تا صد به‌صورت کامل آموزش داده‌ایم.\n\nهمراه با معرفی قابلیت‌ها و امکانات اکسپرت.\n\n📌 پیشنهاد می‌کنیم قبل از استفاده، حتماً این آموزش را مشاهده کنید.\n\n👇 فایل‌های موردنیاز در ادامه:");
     assert.equal(ctx.calls[1].file.filename, "دفترچه راهنما.pdf");
     assert.ok(ctx.calls[2].file instanceof InputFile);
-    assert.equal(ctx.calls[2].file.filename, `SSProX-v3.${extension}`);
+    assert.equal(ctx.calls[2].file.filename, filename);
     ctx.calls.length = 0;
     await handleExpertPlatform(ctx, platform);
     assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document", "document"]);
     assert.equal(ctx.calls[1].file, "cached-دفترچه راهنما.pdf");
-    assert.equal(ctx.calls[2].file, `cached-SSProX-v3.${extension}`);
+    assert.equal(ctx.calls[2].file, `cached-${filename}`);
   });
 }
 test("guide sends only one PDF", async () => {
@@ -92,13 +97,13 @@ test("unavailable official video reports failure and still delivers platform fil
   await handleExpertPlatform(ctx, "MT5");
   assert.deepEqual(ctx.calls.map(c => c.type), ["text", "document", "document"]);
   assert.equal(ctx.calls[1].file.filename, "دفترچه راهنما.pdf");
-  assert.equal(ctx.calls[2].file.filename, "SSProX-v3.ex5");
+  assert.equal(ctx.calls[2].file.filename, "فایل نصب اکسپرت متاتریدر ۵.ex5");
 });
 test("new channel upload overrides bundled asset, hidden asset stays hidden, invalid platform sends nothing", async () => {
   const ctx = await context();
-  await upsertContent(ctx.env, { contentId: "EXPERT_V3_MT4_FILE", fileId: "replacement", fileType: "document" });
+  await upsertContent(ctx.env, { contentId: "EXPERT_V3_MT4_FA_FILE", fileId: "replacement", fileType: "document" });
   await sendExpertReleaseAsset(ctx, "MT4"); assert.equal(ctx.calls[0].file, "replacement");
-  ctx.env.DB.raw.exec("UPDATE content_library SET hidden=1 WHERE content_id='EXPERT_V3_MT4_FILE'");
+  ctx.env.DB.raw.exec("UPDATE content_library SET hidden=1 WHERE content_id='EXPERT_V3_MT4_FA_FILE'");
   await assert.rejects(sendExpertReleaseAsset(ctx, "MT4")); assert.equal(ctx.calls.length, 1);
   await handleExpertPlatform(ctx, "MT6"); assert.equal(ctx.calls.length, 1);
 });

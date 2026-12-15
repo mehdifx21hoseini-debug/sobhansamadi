@@ -223,13 +223,17 @@ export async function handleLibraryBack(ctx) {
 }
 
 // --- اکسپرت مدیریت سرمایه ---
+const EXPERT_FAQ_URL = "https://sobhansamadi.com/%D9%85%D8%AF%DB%8C%D8%B1%DB%8C%D8%AA-%D8%AD%D8%B1%D9%81%D9%87-%D8%A7%DB%8C-%D9%85%D8%B9%D8%A7%D9%85%D9%84%D8%A7%D8%AA-%D8%AF%D8%B1-ssprox/";
+
 // Raw keyboard preserves Telegram's primary style on the two platform buttons.
 export function expertKeyboard() {
   return { inline_keyboard: [
     [
-      { text: "متاتریدر ۴", callback_data: "EXPERT_MT4", style: "primary" },
-      { text: "متاتریدر ۵", callback_data: "EXPERT_MT5", style: "primary" },
+      { text: "📥 فایل متاتریدر ۴", callback_data: "EXPERT_MT4", style: "primary" },
+      { text: "📥 فایل متاتریدر ۵", callback_data: "EXPERT_MT5", style: "primary" },
     ],
+    [{ text: "❓ سوالات پرتکرار", url: EXPERT_FAQ_URL }],
+    [{ text: "🏠 منوی اصلی", callback_data: "MENU_MAIN" }],
   ] };
 }
 

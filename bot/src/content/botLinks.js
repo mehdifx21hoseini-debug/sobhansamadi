@@ -41,6 +41,11 @@ export const LINKS = [
     note: "pt=41263 شناسه‌ی معرف است. اگر لینک تازه این شناسه را نداشته باشد، پورسانتِ ثبت‌نام‌ها از دست می‌رود.",
   },
   {
+    key: "EXPERT_FAQ",
+    title: "❓ سوالات پرتکرار اکسپرت",
+    def: "https://sobhansamadi.com/%D9%85%D8%AF%DB%8C%D8%B1%DB%8C%D8%AA-%D8%AD%D8%B1%D9%81%D9%87-%D8%A7%DB%8C-%D9%85%D8%B9%D8%A7%D9%85%D9%84%D8%A7%D8%AA-%D8%AF%D8%B1-ssprox/",
+  },
+  {
     key: "TG_CHANNEL",
     title: "📢 کانال تلگرام",
     def: "https://t.me/sobhanforex",
