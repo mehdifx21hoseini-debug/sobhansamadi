@@ -1,0 +1,205 @@
+import {followupManagers,FOLLOWUP_KEY} from './followup.js';
+import {ensureSupportRoutes,rememberSupportRoute,waitSupportSlot} from './routes.js';
+import {ensureFollowupSchema} from './followup.js';
+import {createSupportTicket} from '../db.js';
+import {ensureCrmSchema} from '../crm/schema.js';
+import {readConfig} from '../content/channel.js';
+import {memberFetch} from '../channelMembership.js';
+import {EXECUTION} from '../broadcast/adapter.js';
+
+const esc=s=>String(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const stamp=()=>new Date().toISOString();
+const nonce=()=>crypto.randomUUID().replaceAll('-','').slice(0,12);
+async function api(env,method,payload){
+  if(!await waitSupportSlot(env,payload.chat_id))return{ok:false,error_code:429};
+  const r=await memberFetch(env,'https://api.telegram.org/bot'+env.BOT_TOKEN+'/'+method,{
+    method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(12000),body:JSON.stringify(payload)});
+  return r.json();
+}
+async function ticket(env,id){
+  return await env.DB.prepare('SELECT * FROM crm_support_tickets WHERE ticket_id=?').bind(id).first()
+    || await env.DB.prepare('SELECT * FROM support_tickets WHERE ticket_id=?').bind(id).first();
+}
+const keyboard=key=>({inline_keyboard:[[{text:'✍️ پاسخ از طریق ربات',callback_data:'SUPREPLY:'+key}]]});
+
+export async function enqueueSupportNotice(env,ticketId,source={}){
+  let p;try{p=JSON.parse(await readConfig(env,FOLLOWUP_KEY)||'null');}catch{}
+  if(!p?.enabled)return false;
+  await ensureSupportRoutes(env);
+  const t=await ticket(env,ticketId);
+  if(!t || Date.parse(t.created_at)<Date.parse(p.since))return false;
+  for(const m of await followupManagers(env))await env.DB.prepare(`INSERT OR IGNORE INTO support_notice_jobs
+    (ticket_id,recipient_id,created_at,source_chat_id,source_message_id,media) VALUES(?,?,?,?,?,?)`)
+    .bind(ticketId,m.id,t.created_at,source.chat_id?String(source.chat_id):null,source.message_id||null,source.media?1:0).run();
+  return true;
+}
+
+export async function notifySupportTicket(ctx,ticketId){
+  try{
+    const msg=ctx.message||{};
+    if(!await enqueueSupportNotice(ctx.env,ticketId,{chat_id:ctx.chat?.id,message_id:msg.message_id,
+      media:!!(msg.photo||msg.document||msg.video||msg.audio||msg.voice)}))return;
+    const task=drainSupportNotices(ctx.env).catch(()=>console.error('Support notice delivery deferred'));
+    const execution=ctx.update?.[EXECUTION];
+    if(execution?.waitUntil)execution.waitUntil(task);else await task;
+  }catch{console.error('Support notice enqueue deferred');}
+}
+
+export async function drainSupportNotices(env,now=Date.now()){
+  // Reading policy first keeps disabled installations inert.
+  let p;try{p=JSON.parse(await readConfig(env,FOLLOWUP_KEY)||'null');}catch{}
+  if(!p?.enabled)return{attempted:0,sent:0};
+  await ensureSupportRoutes(env);await ensureCrmSchema(env);
+  const managers=await followupManagers(env),allowed=new Set(managers.map(m=>m.id));
+  const {results}=await env.DB.prepare(`SELECT * FROM support_notice_jobs WHERE state='pending'
+    AND lease_until<=? ORDER BY created_at,ticket_id,recipient_id LIMIT 6`).bind(now).all();
+  let attempted=0,sent=0;
+  for(const job of results||[]){
+    if(!allowed.has(job.recipient_id))continue;
+    const lease=await env.DB.prepare(`UPDATE support_notice_jobs SET state='sending',lease_until=?
+      WHERE ticket_id=? AND recipient_id=? AND state='pending' AND lease_until<=? RETURNING ticket_id`)
+      .bind(now+120000,job.ticket_id,job.recipient_id,now).first();
+    if(!lease)continue;
+    attempted++;
+    const t=await ticket(env,job.ticket_id);
+    if(!t){await env.DB.prepare("UPDATE support_notice_jobs SET state='missing' WHERE ticket_id=? AND recipient_id=?")
+      .bind(job.ticket_id,job.recipient_id).run();continue;}
+    const key=nonce();let out;
+    const body=['📩 پیام جدید برای پشتیبانی',esc([t.first_name,t.last_name].filter(Boolean).join(' ')),
+        'شناسه: <code>'+esc(t.telegram_user_id)+'</code>','تیکت: <code>'+esc(t.ticket_id)+'</code>',
+        '',esc(String(t.message||'').slice(0,job.media?350:2300)),'',
+        'برای پاسخ، دکمه را بزنید یا روی همین پیام Reply کنید.'].join('\n');
+    try{out=await api(env,job.media?'copyMessage':'sendMessage',{chat_id:job.recipient_id,parse_mode:'HTML',protect_content:true,
+      ...(job.media?{from_chat_id:job.source_chat_id,message_id:job.source_message_id,caption:body}:{text:body}),reply_markup:keyboard(key)});
+    }catch{
+      // A timeout may have delivered the message. Never blindly duplicate it.
+      await env.DB.prepare("UPDATE support_notice_jobs SET state='uncertain' WHERE ticket_id=? AND recipient_id=?")
+        .bind(job.ticket_id,job.recipient_id).run();continue;
+    }
+    if(!out.ok || !out.result?.message_id){
+      await env.DB.prepare("UPDATE support_notice_jobs SET state='pending',lease_until=? WHERE ticket_id=? AND recipient_id=?")
+        .bind(now+Math.max(5,Number(out.parameters?.retry_after)||5)*1000,job.ticket_id,job.recipient_id).run();continue;
+    }
+    await rememberSupportRoute(env,job.recipient_id,out.result.message_id,'manager',t.telegram_user_id,t.ticket_id,t.created_at,key);
+    await env.DB.prepare("UPDATE support_notice_jobs SET state='delivered',message_id=?,nonce=? WHERE ticket_id=? AND recipient_id=?")
+      .bind(out.result.message_id,key,job.ticket_id,job.recipient_id).run();sent++;
+  }
+  return{attempted,sent};
+}
+
+async function routeForMessage(env,recipient,message){
+  return env.DB.prepare('SELECT * FROM support_message_routes WHERE recipient_id=? AND message_id=?')
+    .bind(String(recipient),message).first();
+}
+
+export async function supportConversationCallback(ctx){
+  const data=ctx.callbackQuery?.data||'',manager=String(ctx.from?.id||''),message=ctx.callbackQuery?.message;
+  if(ctx.from?.is_bot || ctx.chat?.type!=='private' || String(ctx.chat.id)!==manager || String(message?.chat?.id)!==manager)
+    return ctx.answerCallbackQuery({text:'این دکمه مخصوص همین گفت‌وگوی خصوصی است.',show_alert:true});
+  await ensureSupportRoutes(ctx.env);
+  const route=await routeForMessage(ctx.env,manager,message.message_id);
+  const kind=data.startsWith('SUPREPLY:')?'manager':'student';
+  if(!route || route.kind!==kind || route.nonce!==data.split(':')[1] ||
+    (kind==='manager' && !(await followupManagers(ctx.env)).some(m=>m.id===manager)) ||
+    (kind==='student' && route.user_id!==manager))
+    return ctx.answerCallbackQuery({text:'این دکمه برای این حساب معتبر نیست.',show_alert:true});
+  if(data.startsWith('SUPDONE:') || data.startsWith('SUPMORE:')){
+    const resolved=data.startsWith('SUPDONE:');
+    await ctx.env.DB.prepare(`INSERT INTO support_resolution_feedback(user_id,ticket_id,resolved,updated_at) VALUES(?,?,?,?)
+      ON CONFLICT(user_id,ticket_id) DO UPDATE SET resolved=excluded.resolved,updated_at=excluded.updated_at`)
+      .bind(manager,route.ticket_id,resolved?1:0,stamp()).run();
+    if(resolved){
+      await ctx.env.DB.prepare("UPDATE crm_support_tickets SET status='حل شده',updated_at=? WHERE ticket_id=? AND telegram_user_id=?")
+        .bind(stamp(),route.ticket_id,manager).run();
+      await ctx.env.DB.prepare("UPDATE support_tickets SET status='حل شده' WHERE ticket_id=? AND telegram_user_id=?")
+        .bind(route.ticket_id,manager).run();
+      await ctx.answerCallbackQuery({text:'خوشحالیم که مشکلتان برطرف شد.'});
+      await ctx.editMessageReplyMarkup({reply_markup:{inline_keyboard:[
+        [{text:'✍️ پاسخ به پشتیبانی',callback_data:'SUPUSER:'+route.nonce}],
+      ]}}).catch(()=>{});return;
+    }
+    const newTicket=await createSupportTicket(ctx.env,{ticket_id:'TCK-SUP-'+manager+'-'+message.message_id,
+      telegram_user_id:manager,telegram_username:ctx.from.username,first_name:ctx.from.first_name,
+      message:'دانشجو اعلام کرده مشکل هنوز حل نشده است؛ پیگیری پاسخ قبلی '+route.ticket_id});
+    await notifySupportTicket(ctx,newTicket);
+    await ctx.answerCallbackQuery({text:'برای پیگیری مجدد به پشتیبانی اطلاع داده شد.'});
+  }else await ctx.answerCallbackQuery();
+  const prompt=await ctx.reply(kind==='manager'
+    ? 'پاسخ خود را بنویسید یا فایل بفرستید؛ پاسخ شما مستقیماً برای همین دانشجو ارسال می‌شود.'
+    : 'پیام خود را برای پشتیبانی بنویسید یا فایل بفرستید.',{reply_markup:{force_reply:true,selective:true}});
+  await rememberSupportRoute(ctx.env,manager,prompt.message_id,kind,route.user_id,route.ticket_id,route.cutoff_at);
+}
+
+async function relayManager(ctx,route){
+  const env=ctx.env,manager=String(ctx.from.id),key=manager+':'+ctx.message.message_id;
+  const started=await env.DB.prepare(`INSERT OR IGNORE INTO support_relay_jobs
+    (source_key,ticket_id,user_id,manager_id,state,created_at) VALUES(?,?,?,?,'sending',?) RETURNING source_key`)
+    .bind(key,route.ticket_id,route.user_id,manager,stamp()).first();
+  if(!started){
+    const saved=await env.DB.prepare('SELECT state FROM support_relay_jobs WHERE source_key=?').bind(key).first();
+    return ctx.reply(saved?.state==='delivered'?'این پاسخ قبلاً ارسال شده است.':'این ارسال قبلاً پردازش شده؛ وضعیت تحویل را بررسی کنید.');
+  }
+  await ensureCrmSchema(env);await ensureFollowupSchema(env);
+  const claim=await env.DB.prepare(`INSERT INTO support_case_claims(user_id,manager_id,until_ms) VALUES(?,?,?)
+    ON CONFLICT(user_id) DO UPDATE SET manager_id=excluded.manager_id,until_ms=excluded.until_ms
+    WHERE support_case_claims.until_ms<=? RETURNING manager_id`).bind(route.user_id,manager,Date.now()+120000,Date.now()).first();
+  const answered=await env.DB.prepare('SELECT acknowledged_through FROM support_followup_users WHERE telegram_user_id=?')
+    .bind(route.user_id).first();
+  if(!claim || Date.parse(answered?.acknowledged_through)>=Date.parse(route.cutoff_at)){
+    await env.DB.prepare("UPDATE support_relay_jobs SET state='handled' WHERE source_key=?").bind(key).run();
+    if(claim)await env.DB.prepare('DELETE FROM support_case_claims WHERE user_id=? AND manager_id=?').bind(route.user_id,manager).run();
+    return ctx.reply('این درخواست در حال پاسخ‌گویی است یا قبلاً پاسخ داده شده؛ برای پیام جدید دانشجو، از اعلان جدید استفاده کنید.');
+  }
+  const text=ctx.message.text||ctx.message.caption||'[پاسخ شامل فایل یا رسانه]';
+  const recorded=await env.DB.prepare(`INSERT INTO crm_ticket_messages(ticket_id,direction,message,admin_name,created_at)
+    VALUES(?,'out',?,?,?)`).bind(route.ticket_id,text,manager,stamp()).run();
+  const messageId=recorded.meta.last_row_id;
+  await env.DB.prepare(`INSERT INTO support_reply_delivery(message_id,ticket_id,telegram_user_id,status,created_at)
+    VALUES(?,?,?,'pending',?)`).bind(messageId,route.ticket_id,route.user_id,stamp()).run();
+  const studentKey=nonce();let out;
+  try{out=await api(env,'copyMessage',{chat_id:route.user_id,from_chat_id:manager,message_id:ctx.message.message_id,
+    reply_markup:{inline_keyboard:[[{text:'✍️ پاسخ به پشتیبانی',callback_data:'SUPUSER:'+studentKey}],
+      [{text:'✅ حل شد',callback_data:'SUPDONE:'+studentKey},{text:'نیاز به پیگیری دارم',callback_data:'SUPMORE:'+studentKey}]]}});
+  }catch{
+    await env.DB.prepare("UPDATE support_relay_jobs SET state='uncertain',crm_message_id=? WHERE source_key=?").bind(messageId,key).run();
+    return ctx.reply('نتیجهٔ ارسال مشخص نیست؛ قبل از ارسال دوباره، تحویل پیام را بررسی کنید.');
+  }
+  const delivered=out.ok && Number.isSafeInteger(out.result?.message_id);
+  await env.DB.prepare('UPDATE support_reply_delivery SET status=?,delivered_at=? WHERE message_id=?')
+    .bind(delivered?'delivered':'failed',delivered?stamp():null,messageId).run();
+  await env.DB.prepare('UPDATE support_relay_jobs SET state=?,crm_message_id=?,telegram_message_id=? WHERE source_key=?')
+    .bind(delivered?'delivered':'failed',messageId,delivered?out.result.message_id:null,key).run();
+  if(!delivered){
+    await env.DB.prepare('DELETE FROM support_case_claims WHERE user_id=? AND manager_id=?').bind(route.user_id,manager).run();
+    return ctx.reply('پاسخ ارسال نشد؛ ممکن است کاربر ربات را مسدود کرده یا عضویت کانال تأیید نشده باشد. پس از رفع مشکل، پاسخ را دوباره بفرستید.');
+  }
+  await rememberSupportRoute(env,route.user_id,out.result.message_id,'student',route.user_id,route.ticket_id,route.cutoff_at,studentKey);
+  // Only the snapshot this manager saw is acknowledged, never newer messages.
+  await env.DB.prepare(`INSERT INTO support_followup_users(telegram_user_id,acknowledged_through) VALUES(?,?)
+    ON CONFLICT(telegram_user_id) DO UPDATE SET acknowledged_through=excluded.acknowledged_through
+    WHERE acknowledged_through IS NULL OR julianday(acknowledged_through)<julianday(excluded.acknowledged_through)`)
+    .bind(route.user_id,route.cutoff_at).run();
+  await env.DB.prepare('DELETE FROM support_case_claims WHERE user_id=? AND manager_id=?').bind(route.user_id,manager).run();
+  return ctx.reply('✅ پاسخ برای دانشجو ارسال شد.');
+}
+
+export function supportConversationMiddleware(){
+  return async(ctx,next)=>{
+    const msg=ctx.message,id=String(ctx.from?.id||'');
+    if(ctx.chat?.type!=='private' || String(ctx.chat.id)!==id || ctx.from?.is_bot || !msg?.reply_to_message?.message_id)return next();
+    await ensureSupportRoutes(ctx.env);
+    const route=await routeForMessage(ctx.env,id,msg.reply_to_message.message_id);
+    if(!route)return next();
+    if(route.kind==='manager'){
+      if(!(await followupManagers(ctx.env)).some(m=>m.id===id))return;
+      return relayManager(ctx,route);
+    }
+    if(route.user_id!==id)return;
+    // Telegram's message ID provides a stable idempotency key across retries.
+    const ticketId=await createSupportTicket(ctx.env,{ticket_id:'TCK-SUP-'+id+'-'+msg.message_id,
+      telegram_user_id:id,telegram_username:ctx.from.username,first_name:ctx.from.first_name,last_name:ctx.from.last_name,
+      message:msg.text||msg.caption||'[پیام دانشجو شامل فایل یا رسانه]'});
+    await notifySupportTicket(ctx,ticketId);
+    await ctx.reply('✅ پیام شما برای پشتیبانی ثبت شد.');
+  };
+}

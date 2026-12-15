@@ -138,7 +138,8 @@ export async function createLead(env, lead) {
 }
 
 export async function createSupportTicket(env, ticket) {
-  const ticketId = "TCK-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
+  const ticketId = /^TCK-SUP-[1-9]\d*-\d+$/.test(ticket.ticket_id || '') ? ticket.ticket_id
+    : "TCK-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
   const now = new Date().toISOString();
   const args = [
     ticketId,
@@ -152,7 +153,7 @@ export async function createSupportTicket(env, ticket) {
 
   await env.DB
     .prepare(
-      `INSERT INTO support_tickets (ticket_id, telegram_user_id, telegram_username, first_name, last_name, message, status, created_at)
+      `INSERT OR IGNORE INTO support_tickets (ticket_id, telegram_user_id, telegram_username, first_name, last_name, message, status, created_at)
        VALUES (?, ?, ?, ?, ?, ?, 'باز', ?)`
     )
     .bind(...args)
@@ -170,7 +171,7 @@ export async function createSupportTicket(env, ticket) {
     await ensureCrmSchema(env);
     await env.DB
       .prepare(
-        `INSERT INTO crm_support_tickets
+        `INSERT OR IGNORE INTO crm_support_tickets
            (ticket_id, telegram_user_id, telegram_username, first_name, last_name,
             message, status, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 'باز', ?, ?)`

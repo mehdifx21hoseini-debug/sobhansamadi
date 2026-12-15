@@ -1,0 +1,195 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import fs from 'node:fs';
+import {OWNER_ID,OWNER_IDS,isOwner} from '../src/owner.js';
+import {writeConfig} from '../src/content/channel.js';
+import {createSupportTicket} from '../src/db.js';
+import {ensureCrmSchema} from '../src/crm/schema.js';
+import {FOLLOWUP_KEY,FOLLOWUP_MANAGERS_KEY,followupManagers,registerFollowupManagers,
+  resolveFollowupManagers,sweepFollowup,acknowledgeFollowup,ensureFollowupSchema} from '../src/support/followup.js';
+import {ensureSupportRoutes,rememberSupportRoute} from '../src/support/routes.js';
+import {enqueueSupportNotice,drainSupportNotices,supportConversationMiddleware,supportConversationCallback} from '../src/support/conversation.js';
+import {createBot} from '../src/bot.js';
+
+const MENTOR='6741468260',OTHER='5501001',MANAGERS=[OWNER_ID,MENTOR,OTHER];
+const USERS=Array.from({length:10},(_,i)=>String(900000000+i));
+async function fixture(t){
+ const raw=new DatabaseSync(':memory:');let queries=0,seq=500;
+ raw.exec('CREATE TABLE bot_config(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)');
+ const schema=fs.readFileSync(new URL('../schema.sql',import.meta.url),'utf8');
+ for(const table of ['support_tickets','phone_book','leads','user_state'])raw.exec(schema.match(new RegExp('CREATE TABLE IF NOT EXISTS '+table+' \\([^]*?\\);'))[0]);
+ raw.exec('ALTER TABLE user_state ADD COLUMN blocked_at TEXT');
+ raw.prepare("INSERT INTO phone_book(telegram_user_id,phone,username,created_at,updated_at) VALUES(?,'synthetic',?,'2026-01-01','2026-01-01')").run(OTHER,'@sbhnsmdd');
+ const DB={prepare(sql){let args=[];const st={bind(...a){args=a;return st},async run(){queries++;const r=raw.prepare(sql).run(...args);return{meta:{changes:Number(r.changes),last_row_id:Number(r.lastInsertRowid)}}},
+  async first(){queries++;return raw.prepare(sql).get(...args)||null},async all(){queries++;return{results:raw.prepare(sql).all(...args)}}};return st},async batch(st){return Promise.all(st.map(s=>s.run()))}};
+ const env={DB,BOT_TOKEN:'synthetic-token',supportTiming:{intervalMs:0}};
+ await ensureCrmSchema(env);await ensureFollowupSchema(env);await ensureSupportRoutes(env);
+ await writeConfig(env,FOLLOWUP_KEY,JSON.stringify({enabled:true,recipient:OWNER_ID,since:'2026-01-01T00:00:00Z'}));
+ const calls=[],control={failed:new Set(),uncertain:new Set(),identities:new Map([
+   [OWNER_ID,'Mehdi21fx'],[MENTOR,'samadiforex1'],[OTHER,'sbhnsmdd'],[OWNER_IDS[1],'unlisted_owner']])};
+ const original=globalThis.fetch;
+ globalThis.fetch=async(url,init)=>{
+  const method=String(url).split('/').pop(),body=JSON.parse(init.body||'{}');calls.push({method,body});
+  if(method==='getChatMember')return Response.json({ok:true,result:{status:'member'}});
+  if(method==='getChat')return Response.json({ok:true,result:{id:Number(body.chat_id),type:'private',username:control.identities.get(String(body.chat_id))||'unlisted'}});
+  assert.ok(['sendMessage','copyMessage'].includes(method),method);
+  if(control.uncertain.has(String(body.chat_id)))throw Error('Synthetic timeout');
+  const ok=!control.failed.has(String(body.chat_id)),result={message_id:seq++};calls.at(-1).result=result;
+  return Response.json({ok,result});
+ };
+ t.after(()=>{globalThis.fetch=original;raw.close()});
+ const context=(id,{replyTo,text='Synthetic answer',messageId=seq++,callback,chat=id,type='private'}={})=>{
+  const c={env,from:{id:Number(id),username:'synthetic',first_name:'Synthetic'},chat:{id:Number(chat),type},
+   message:{message_id:messageId,text,...(replyTo?{reply_to_message:{message_id:replyTo}}:{})},answers:[],edits:[],
+   reply:async(text,extra={})=>{const r=await fetch('https://api.telegram.org/botSynthetic/sendMessage',{body:JSON.stringify({chat_id:id,text,...extra})});return(await r.json()).result},
+   answerCallbackQuery:async answer=>c.answers.push(answer),editMessageReplyMarkup:async data=>c.edits.push(data)};
+  if(callback)c.callbackQuery={data:callback,message:{message_id:replyTo,chat:{id:Number(chat),type}}};return c;
+ };
+ const add=async(user=USERS[0],label='Synthetic problem')=>createSupportTicket(env,{telegram_user_id:user,
+  first_name:'Synthetic Student',message:label});
+ const run=async c=>{let next=false;await supportConversationMiddleware()(c,async()=>{next=true});return next};
+ return{env,raw,calls,control,context,add,run,queries:()=>queries};
+}
+
+test('requested handles are verified against Telegram and pinned to numeric support-only roles',async t=>{
+ const f=await fixture(t);
+ const result=await registerFollowupManagers(f.env);assert.deepEqual(result.unresolved,[]);
+ assert.deepEqual((await followupManagers(f.env)).map(m=>m.id),MANAGERS);
+ assert.equal(isOwner({from:{id:Number(MENTOR)}}),false);assert.equal(isOwner({from:{id:Number(OTHER)}}),false);
+ assert.deepEqual(f.calls.filter(c=>c.method==='sendMessage').map(c=>c.body.chat_id),[MENTOR,OTHER]);
+ await registerFollowupManagers(f.env);assert.equal(f.calls.filter(c=>c.method==='sendMessage').length,2);
+ f.control.identities.set(OTHER,'changed_username');
+ assert.equal((await resolveFollowupManagers(f.env)).find(m=>m.username==='sbhnsmdd').verified,false);
+});
+
+test('only the three private accounts receive immediate notices; retrying one failure never resends successful notices',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);f.calls.length=0;
+ const ticket=await f.add();await enqueueSupportNotice(f.env,ticket);
+ f.control.failed.add(MENTOR);const r=await drainSupportNotices(f.env);assert.equal(r.sent,2);
+ const sent=f.calls.filter(c=>c.method==='sendMessage');assert.deepEqual(new Set(sent.map(c=>c.body.chat_id)),new Set(MANAGERS));
+ assert.ok(sent.every(c=>c.body.protect_content===true));
+ f.control.failed.clear();f.calls.length=0;await drainSupportNotices(f.env,Date.now()+310000);
+ assert.deepEqual(f.calls.filter(c=>c.method==='sendMessage').map(c=>c.body.chat_id),[MENTOR]);
+ assert.equal((await drainSupportNotices(f.env,Date.now()+320000)).sent,0);
+});
+
+test('each manager can reply hours later; spoofed, copied and revoked controls cannot read or answer another case',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
+ await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const route=f.raw.prepare("SELECT * FROM support_message_routes WHERE recipient_id=? AND kind='manager'").get(MENTOR);
+ for(const [who,chat,type] of [[OWNER_IDS[1],OWNER_IDS[1],'private'],['99','99','private'],[MENTOR,'-1009','group'],[OTHER,OTHER,'private']]){
+  const c=f.context(who,{replyTo:route.message_id,callback:'SUPREPLY:'+route.nonce,chat,type});
+  const before=f.calls.length;await supportConversationCallback(c);assert.equal(f.calls.length,before);assert.ok(c.answers[0]?.show_alert);
+ }
+ const button=f.context(MENTOR,{replyTo:route.message_id,callback:'SUPREPLY:'+route.nonce});
+ await supportConversationCallback(button);assert.equal(f.calls.at(-1).body.reply_markup.force_reply,true);
+ t.mock.timers.enable({apis:['Date'],now:Date.now()});t.mock.timers.tick(3*3600000);
+ f.calls.length=0;
+ const delayed=f.context(MENTOR,{replyTo:route.message_id,text:'Delayed response after three hours'});
+ assert.equal(await f.run(delayed),false);
+ assert.equal(f.calls.filter(c=>c.method==='copyMessage').length,1);
+ assert.equal(f.calls.find(c=>c.method==='copyMessage').body.chat_id,USERS[0]);
+ await f.run(delayed);assert.equal(f.calls.filter(c=>c.method==='copyMessage').length,1);
+ assert.equal(f.raw.prepare("SELECT count(*) n FROM support_reply_delivery WHERE status='delivered'").get().n,1);
+ // No expired draft/global state is needed: the original message route persists.
+ const stolen=f.context(OTHER,{replyTo:route.message_id});assert.equal(await f.run(stolen),true);
+ await writeConfig(f.env,FOLLOWUP_MANAGERS_KEY,'[]');
+ assert.equal(await f.run(f.context(MENTOR,{replyTo:route.message_id})),false);
+ assert.equal(f.calls.filter(c=>c.method==='copyMessage').length,1);
+});
+
+test('student follow-ups return only to the same three managers and create one new unanswered ticket on webhook retries',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
+ await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const route=f.raw.prepare("SELECT * FROM support_message_routes WHERE recipient_id=? AND kind='manager'").get(MENTOR);
+ await f.run(f.context(MENTOR,{replyTo:route.message_id}));
+ const student=f.raw.prepare("SELECT * FROM support_message_routes WHERE kind='student'").get();
+ const cb=f.context(USERS[0],{replyTo:student.message_id,callback:'SUPUSER:'+student.nonce});await supportConversationCallback(cb);
+ const prompt=f.raw.prepare("SELECT * FROM support_message_routes WHERE kind='student' ORDER BY message_id DESC").get();
+ f.calls.length=0;
+ const follow=f.context(USERS[0],{replyTo:prompt.message_id,messageId:123456,text:'Synthetic follow-up'});
+ await f.run(follow);await f.run(follow);
+ const replies=f.calls.filter(c=>c.body.text?.includes('Synthetic follow-up'));
+ assert.deepEqual(new Set(replies.map(c=>c.body.chat_id)),new Set(MANAGERS));assert.equal(replies.length,3);
+ assert.equal(f.raw.prepare("SELECT count(*) n FROM support_tickets WHERE ticket_id LIKE 'TCK-SUP-%'").get().n,1);
+ const wrong=f.context(USERS[1],{replyTo:prompt.message_id});assert.equal(await f.run(wrong),true);
+});
+
+test('failed and uncertain student delivery never resolves a case; two concurrent managers cannot send conflicting replies',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
+ await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const routes=f.raw.prepare("SELECT * FROM support_message_routes WHERE kind='manager'").all();
+ const a=routes.find(r=>r.recipient_id===MENTOR),b=routes.find(r=>r.recipient_id===OTHER);
+ f.control.failed.add(USERS[0]);await f.run(f.context(MENTOR,{replyTo:a.message_id}));
+ assert.equal(f.raw.prepare("SELECT count(*) n FROM support_reply_delivery WHERE status='delivered'").get().n,0);
+ f.control.failed.clear();f.calls.length=0;
+ await Promise.all([f.run(f.context(MENTOR,{replyTo:a.message_id})),f.run(f.context(OTHER,{replyTo:b.message_id}))]);
+ assert.equal(f.calls.filter(c=>c.method==='copyMessage').length,1);
+ const id2=await f.add(USERS[1]);await enqueueSupportNotice(f.env,id2);await drainSupportNotices(f.env);
+ const c=f.raw.prepare("SELECT * FROM support_message_routes WHERE kind='manager' AND user_id=? AND recipient_id=?").get(USERS[1],MENTOR);
+ f.control.uncertain.add(USERS[1]);const uncertain=f.context(MENTOR,{replyTo:c.message_id});await f.run(uncertain);await f.run(uncertain);
+ assert.equal(f.raw.prepare("SELECT state FROM support_relay_jobs WHERE source_key=?").get(MENTOR+':'+uncertain.message.message_id).state,'uncertain');
+});
+
+test('10 students under concurrent load, repeated 10 rounds: zero cross-user deliveries or unauthorized notifications',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ for(let round=0;round<10;round++){
+  const tickets=await Promise.all(USERS.map(u=>f.add(u,'Synthetic load '+round+' '+u)));
+  await Promise.all(tickets.map(id=>enqueueSupportNotice(f.env,id)));
+  while((await drainSupportNotices(f.env)).attempted){}
+  const before=f.calls.length;
+  const routes=tickets.map(id=>f.raw.prepare("SELECT * FROM support_message_routes WHERE ticket_id=? AND recipient_id=?").get(id,MENTOR));
+  await Promise.all(routes.map(r=>f.run(f.context(MENTOR,{replyTo:r.message_id,text:'Answer for '+r.user_id}))));
+  const deliveries=f.calls.slice(before).filter(c=>c.method==='copyMessage');assert.equal(deliveries.length,10);
+  for(const c of deliveries){
+   const input=f.raw.prepare("SELECT user_id FROM support_relay_jobs WHERE source_key=?").get(MENTOR+':'+c.body.message_id);
+   assert.equal(c.body.chat_id,input.user_id);
+  }
+ }
+ const notices=f.calls.filter(c=>c.body.text?.startsWith('📩'));
+ assert.equal(notices.length,300);assert.ok(notices.every(c=>MANAGERS.includes(c.body.chat_id)));
+ assert.equal(f.raw.prepare("SELECT count(*) n FROM support_relay_jobs WHERE state='delivered'").get().n,100);
+});
+
+test('real bot middleware routes a mentor reply to exactly its student, before AI and other admin flows',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const id=await f.add();await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const route=f.raw.prepare("SELECT * FROM support_message_routes WHERE recipient_id=?").get(MENTOR);
+ const info={id:424242,is_bot:true,first_name:'Synthetic',username:'Synthetic_bot'};
+ const bot=createBot('synthetic-token',f.env,info,'test');f.calls.length=0;
+ await bot.handleUpdate({update_id:991,message:{message_id:9991,date:Math.floor(Date.now()/1000),
+  from:{id:Number(MENTOR),is_bot:false,first_name:'Mentor',username:'samadiforex1'},chat:{id:Number(MENTOR),type:'private'},
+  reply_to_message:{message_id:route.message_id,from:info,chat:{id:Number(MENTOR),type:'private'},date:1,text:'Support notice'},text:'Synthetic routed response'}});
+ assert.equal(f.calls.filter(c=>c.method==='copyMessage').length,1);
+ assert.equal(f.calls.find(c=>c.method==='copyMessage').body.chat_id,USERS[0]);
+});
+
+test('only the actual student can mark the problem solved or request further support',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
+ await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const staff=f.raw.prepare("SELECT * FROM support_message_routes WHERE kind='manager' AND recipient_id=?").get(MENTOR);
+ await f.run(f.context(MENTOR,{replyTo:staff.message_id}));
+ const student=f.raw.prepare("SELECT * FROM support_message_routes WHERE kind='student'").get();
+ const wrong=f.context(USERS[1],{replyTo:student.message_id,callback:'SUPDONE:'+student.nonce});
+ await supportConversationCallback(wrong);assert.equal(f.raw.prepare('SELECT count(*) n FROM support_resolution_feedback').get().n,0);
+ const more=f.context(USERS[0],{replyTo:student.message_id,callback:'SUPMORE:'+student.nonce});
+ await supportConversationCallback(more);
+ assert.equal(f.raw.prepare('SELECT resolved FROM support_resolution_feedback').get().resolved,0);
+ const done=f.context(USERS[0],{replyTo:student.message_id,callback:'SUPDONE:'+student.nonce});
+ await supportConversationCallback(done);
+ assert.equal(f.raw.prepare('SELECT resolved FROM support_resolution_feedback').get().resolved,1);
+ assert.equal(f.raw.prepare('SELECT status FROM crm_support_tickets WHERE ticket_id=?').get(id).status,'حل شده');
+});
+
+test('overdue cards are isolated per manager and a shared acknowledgement stops all three reminders',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
+ f.raw.prepare('UPDATE support_tickets SET created_at=? WHERE ticket_id=?').run(new Date(Date.now()-20*60000).toISOString(),id);
+ f.raw.prepare('UPDATE crm_support_tickets SET created_at=? WHERE ticket_id=?').run(new Date(Date.now()-20*60000).toISOString(),id);
+ f.calls.length=0;
+ const q=f.queries();assert.equal((await sweepFollowup(f.env)).sent,3);assert.ok(f.queries()-q<50);
+ const row=f.raw.prepare('SELECT * FROM support_followup_deliveries WHERE recipient_id=?').get(MENTOR);
+ const shared=f.context(MENTOR,{replyTo:row.message_id,callback:'SUPACK:'+USERS[0]+':'+row.nonce});
+ await acknowledgeFollowup(shared);
+ assert.equal((await sweepFollowup(f.env,Date.now()+3*3600000)).sent,0);
+});
