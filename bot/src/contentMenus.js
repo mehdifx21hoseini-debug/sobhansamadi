@@ -227,8 +227,8 @@ export async function handleLibraryBack(ctx) {
 export function expertKeyboard() {
   return { inline_keyboard: [
     [
-      { text: "متاتریدر چهار", callback_data: "EXPERT_MT4", style: "primary" },
-      { text: "متاتریدر پنج", callback_data: "EXPERT_MT5", style: "primary" },
+      { text: "متاتریدر ۴", callback_data: "EXPERT_MT4", style: "primary" },
+      { text: "متاتریدر ۵", callback_data: "EXPERT_MT5", style: "primary" },
     ],
   ] };
 }

@@ -42,7 +42,7 @@ async function context({ video = true } = {}) {
 test("V3 has exactly two blue platform buttons side-by-side", () => {
   const rows = expertKeyboard().inline_keyboard;
   assert.deepEqual(rows.map(r => r.length), [2]);
-  assert.deepEqual(rows[0].map(b => b.text), ["متاتریدر چهار", "متاتریدر پنج"]);
+  assert.deepEqual(rows[0].map(b => b.text), ["متاتریدر ۴", "متاتریدر ۵"]);
   assert.deepEqual(rows[0].map(b => b.style), ["primary", "primary"]);
 });
 test("V3 introduction uses authentic V3 cover and ignores old V2 text/photo", async () => {
