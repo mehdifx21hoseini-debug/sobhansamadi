@@ -27,6 +27,7 @@ async function context({ video = true } = {}) {
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_PDF", fileId: "old-english-filename", fileType: "document" });
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_FA_PDF", fileId: "old-renamed-file", fileType: "document" });
   for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_V3_${p}_FA_FILE`, fileId: `old-persian-${p}`, fileType: "document" });
+  await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_ORIGINAL_PDF", fileId: "old-original-guide", fileType: "document" });
   const ctx = { env, from: { id: 42, username: "test" }, chat: { id: 42 }, calls,
     reply: async (text, opts) => { calls.push({ type: "text", text, opts }); },
     replyWithPhoto: async (photo, opts) => { calls.push({ type: "photo", photo, opts }); },
@@ -47,7 +48,7 @@ async function context({ video = true } = {}) {
 test("Expert landing shows only blue platform files and FAQ, no broker button", () => {
   const rows = expertKeyboard().inline_keyboard;
   assert.deepEqual(rows.map(r => r.length), [2, 1]);
-  assert.deepEqual(rows[0].map(b => b.text), ["📥 فایل متاتریدر ۴", "📥 فایل متاتریدر ۵"]);
+  assert.deepEqual(rows[0].map(b => b.text), ["📥 MT4", "📥 MT5"]);
   assert.deepEqual(rows[0].map(b => b.style), ["primary", "primary"]);
   assert.equal(rows[1][0].text, "❓ سوالات پرتکرار");
   assert.ok(new URL(rows[1][0].url).pathname.endsWith("ssprox/"));
@@ -77,36 +78,37 @@ test("long custom Expert intro has no broker notice before platform selection", 
 });
 for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
   const filename = `SSProX v3.${extension}`;
-  test(`${platform} sends official video, common guide, then correct V3 binary in order`, async () => {
+  test(`${platform} sends video, correct binary, named PDF without caption, then notice with green signup`, async () => {
     const ctx = await context();
-    await handleExpertPlatform(ctx, platform);
-    assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document", "document", "text"]);
-    assert.equal(ctx.calls[0].from, "-1003927858965");
-    assert.equal(ctx.calls[0].messageId, 628);
-    assert.equal(ctx.calls[0].opts.caption, "🎬 آموزش کامل SSProX | نسخه 3\n\nدر این ویدیو، نحوه نصب و راه‌اندازی SSProX را از صفر تا صد به‌صورت کامل آموزش داده‌ایم.\n\nهمراه با معرفی قابلیت‌ها و امکانات اکسپرت.\n\n📌 پیشنهاد می‌کنیم قبل از استفاده، حتماً این آموزش را مشاهده کنید.\n\n👇 فایل‌های موردنیاز در ادامه:");
-    assert.equal(ctx.calls[1].file.filename, "کتابچه راهنمای SS Pro X ورژن سه.pdf");
-    assert.equal(ctx.calls[1].opts.caption, "دفترچه راهنما");
-    assert.ok(ctx.calls[2].file instanceof InputFile);
-    assert.equal(ctx.calls[2].file.filename, filename);
-    assert.equal(ctx.calls[2].opts.caption, "فايل نصبى SSProX");
-    assert.equal(ctx.calls[3].text, EXPERT_BROKER_NOTICE_TEXT + "\n\nثبت‌نام در بروکر معتمد:\nhttps://km.mywmportal.com/?pt=41263");
-    assert.equal(ctx.calls[3].opts.reply_markup, undefined);
-    ctx.calls.length = 0;
-    await handleExpertPlatform(ctx, platform);
-    assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document", "document", "text"]);
-    assert.equal(ctx.calls[1].file, "cached-کتابچه راهنمای SS Pro X ورژن سه.pdf");
-    assert.equal(ctx.calls[1].opts.caption, "دفترچه راهنما");
-    assert.equal(ctx.calls[2].file, `cached-${filename}`);
-    assert.equal(ctx.calls[2].opts.caption, "فايل نصبى SSProX");
-    assert.equal(ctx.calls[3].text, EXPERT_BROKER_NOTICE_TEXT + "\n\nثبت‌نام در بروکر معتمد:\nhttps://km.mywmportal.com/?pt=41263");
-    assert.equal(ctx.calls[3].opts.reply_markup, undefined);
+    for (const cached of [false, true]) {
+      ctx.calls.length = 0;
+      await handleExpertPlatform(ctx, platform);
+      assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document", "document", "text"]);
+      assert.equal(ctx.calls[0].from, "-1003927858965");
+      assert.equal(ctx.calls[0].messageId, 628);
+      assert.equal(ctx.calls[0].opts.caption, EXPERT_VIDEO_CAPTION);
+      if (cached) {
+        assert.equal(ctx.calls[1].file, `cached-${filename}`);
+        assert.equal(ctx.calls[2].file, "cached-دفترچه راهنما SS Pro X V 3.pdf");
+      } else {
+        assert.ok(ctx.calls[1].file instanceof InputFile);
+        assert.equal(ctx.calls[1].file.filename, filename);
+        assert.equal(ctx.calls[2].file.filename, "دفترچه راهنما SS Pro X V 3.pdf");
+      }
+      assert.equal(ctx.calls[1].opts.caption, "فايل نصبى SSProX");
+      assert.equal(ctx.calls[2].opts?.caption, undefined);
+      assert.equal(ctx.calls[3].text, EXPERT_BROKER_NOTICE_TEXT);
+      assert.deepEqual(ctx.calls[3].opts.reply_markup.inline_keyboard, [[{
+        text: "🏦 ثبت‌نام در بروکر معتمد", url: "https://km.mywmportal.com/?pt=41263", style: "success",
+      }]]);
+    }
   });
 }
 test("guide sends only one PDF", async () => {
   const ctx = await context(); await sendExpertGuide(ctx);
   assert.deepEqual(ctx.calls.map(c => c.type), ["document"]);
-  assert.equal(ctx.calls[0].file.filename, "کتابچه راهنمای SS Pro X ورژن سه.pdf");
-  assert.equal(ctx.calls[0].opts.caption, "دفترچه راهنما");
+  assert.equal(ctx.calls[0].file.filename, "دفترچه راهنما SS Pro X V 3.pdf");
+  assert.equal(ctx.calls[0].opts?.caption, undefined);
 });
 test("old cached callback copies the official V3 post, never temporary video", async () => {
   const ctx = await context(); await sendExpertVideos(ctx);
@@ -120,8 +122,8 @@ test("unavailable official video reports failure and still delivers platform fil
   ctx.api.copyMessage = async () => { throw Error("unavailable"); };
   await handleExpertPlatform(ctx, "MT5");
   assert.deepEqual(ctx.calls.map(c => c.type), ["text", "document", "document", "text"]);
-  assert.equal(ctx.calls[1].file.filename, "کتابچه راهنمای SS Pro X ورژن سه.pdf");
-  assert.equal(ctx.calls[2].file.filename, "SSProX v3.ex5");
+  assert.equal(ctx.calls[1].file.filename, "SSProX v3.ex5");
+  assert.equal(ctx.calls[2].file.filename, "دفترچه راهنما SS Pro X V 3.pdf");
 });
 test("new channel upload overrides bundled asset, hidden asset stays hidden, invalid platform sends nothing", async () => {
   const ctx = await context();
@@ -139,6 +141,6 @@ test("failed expert file delivery does not append broker promotion", async () =>
     return original(...args);
   };
   await handleExpertPlatform(ctx, "MT4");
-  assert.deepEqual(ctx.calls.map(call => call.type), ["video", "document", "text"]);
+  assert.deepEqual(ctx.calls.map(call => call.type), ["video", "text"]);
   assert.ok(!ctx.calls.some(call => call.text?.includes(EXPERT_BROKER_NOTICE_TEXT)));
 });

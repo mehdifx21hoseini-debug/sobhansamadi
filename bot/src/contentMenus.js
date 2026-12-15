@@ -230,8 +230,8 @@ const EXPERT_FAQ_URL = "https://sobhansamadi.com/%D9%85%D8%AF%DB%8C%D8%B1%DB%8C%
 export function expertKeyboard() {
   return { inline_keyboard: [
     [
-      { text: "📥 فایل متاتریدر ۴", callback_data: "EXPERT_MT4", style: "primary" },
-      { text: "📥 فایل متاتریدر ۵", callback_data: "EXPERT_MT5", style: "primary" },
+      { text: "📥 MT4", callback_data: "EXPERT_MT4", style: "primary" },
+      { text: "📥 MT5", callback_data: "EXPERT_MT5", style: "primary" },
     ],
     [{ text: "❓ سوالات پرتکرار", url: EXPERT_FAQ_URL }],
   ] };
@@ -263,18 +263,20 @@ export async function sendExpertVideos(ctx) {
 export async function handleExpertPlatform(ctx, platform) {
   if (platform !== "MT4" && platform !== "MT5") return;
   await logContentRequest(ctx.env, ctx.from.id, ctx.from.username, `EXPERT_${platform}_FILE`);
-  // Send sequentially: common video + caption, common PDF, platform binary.
+  // Send sequentially: video, selected binary, guide, then broker notice.
   await sendExpertVideos(ctx);
-  await sendExpertGuide(ctx);
   try {
     await sendExpertReleaseAsset(ctx, platform);
   } catch {
     await ctx.reply("ارسال فایل اکسپرت انجام نشد؛ لطفاً دوباره امتحان کنید.");
     return;
   }
+  await sendExpertGuide(ctx);
   const links = await getLinks(ctx.env);
-  await ctx.reply(D.EXPERT_BROKER_NOTICE_TEXT + "\n\nثبت‌نام در بروکر معتمد:\n" + links.BROKER_SIGNUP, {
-    link_preview_options: { is_disabled: true },
+  await ctx.reply(D.EXPERT_BROKER_NOTICE_TEXT, {
+    reply_markup: { inline_keyboard: [[{
+      text: "🏦 ثبت‌نام در بروکر معتمد", url: links.BROKER_SIGNUP, style: "success",
+    }]] },
   });
 }
 

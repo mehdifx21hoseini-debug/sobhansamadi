@@ -6,7 +6,7 @@ export const EXPERT_RELEASE = Object.freeze({
   MT4: { id: "EXPERT_V3_MT4_ORIGINAL_FILE", name: "SSProX v3.ex4", sourceName: "SSProX-v3.ex4", caption: "فايل نصبى SSProX" },
   MT5: { id: "EXPERT_V3_MT5_ORIGINAL_FILE", name: "SSProX v3.ex5", sourceName: "SSProX-v3.ex5", caption: "فايل نصبى SSProX" },
   // New cache key is required: Telegram retains the filename in old file IDs.
-  GUIDE: { id: "EXPERT_V3_MANUAL_ORIGINAL_PDF", name: "کتابچه راهنمای SS Pro X ورژن سه.pdf", sourceName: "SSProX-v3-Guide.pdf", caption: "دفترچه راهنما" },
+  GUIDE: { id: "EXPERT_V3_MANUAL_NAMED_PDF", name: "دفترچه راهنما SS Pro X V 3.pdf", sourceName: "SSProX-v3-Guide.pdf" },
 });
 
 // Versioned IDs prevent the old library's V2 archives from overriding V3.
