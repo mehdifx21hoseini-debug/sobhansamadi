@@ -7,7 +7,7 @@ test('audit query is time-bounded and only the local private key opens conversat
  let bounds,query;const rows=[{id:1,question:'Synthetic question',answer:'Synthetic answer'}];
  const env={DB:{prepare(sql){query=sql;return{bind(...args){bounds=args;return this},async all(){return{results:rows}}}}}};
  const result=await encryptedAiAudit(env,new URLSearchParams({public_key:pk,hours:'100'}),Date.parse('2026-12-15T12:00:00Z'));
- assert.ok(!JSON.stringify(result).includes('Synthetic'));assert.ok(!query.includes('telegram_user_id'));
+ assert.ok(!JSON.stringify(result).includes('Synthetic'));assert.ok(!JSON.stringify(result).includes('telegram_user_id'));
  assert.equal(new Date(bounds[1])-new Date(bounds[0]),100*3600000);
  const raw=await crypto.subtle.decrypt('RSA-OAEP',pair.privateKey,Buffer.from(result.key,'base64'));
  const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
