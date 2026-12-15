@@ -13,5 +13,5 @@ export async function encryptedAiAudit(env, params, now=Date.now()) {
   const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(payload)));
   const wrapped=await crypto.subtle.encrypt('RSA-OAEP',publicKey,await crypto.subtle.exportKey('raw',key));
   const b64=bytes=>btoa(Array.from(new Uint8Array(bytes),n=>String.fromCharCode(n)).join(''));
-  return {ok:true,algorithm:'RSA-OAEP-SHA256+A256GCM',iv:b64(iv),key:b64(wrapped),ciphertext:b64(ciphertext)};
+  return {ok:true,algorithm:'RSA-OAEP-SHA256+A256GCM',iv:b64(iv),key:b64(wrapped),ciphertext:b64(ciphertext).match(/.{1,4096}/g)};
 }

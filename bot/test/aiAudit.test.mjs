@@ -11,6 +11,6 @@ test('audit query is time-bounded and only the local private key opens conversat
  assert.equal(new Date(bounds[1])-new Date(bounds[0]),100*3600000);
  const raw=await crypto.subtle.decrypt('RSA-OAEP',pair.privateKey,Buffer.from(result.key,'base64'));
  const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
- const decoded=await crypto.subtle.decrypt({name:'AES-GCM',iv:Buffer.from(result.iv,'base64')},key,Buffer.from(result.ciphertext,'base64'));
+ const decoded=await crypto.subtle.decrypt({name:'AES-GCM',iv:Buffer.from(result.iv,'base64')},key,Buffer.from(result.ciphertext.join(''),'base64'));
  assert.deepEqual(JSON.parse(new TextDecoder().decode(decoded)).rows,rows);
 });
