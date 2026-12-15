@@ -1,10 +1,10 @@
 import { memberReply } from "./fixtures/channelMembership.mjs";
-// جای‌گزینی پایگاه دانش اکسپرت با SSProX V2.1 - روی SQLiteِ واقعی.
+// جای‌گزینی پایگاه دانش اکسپرت با SSProX V3 - روی SQLiteِ واقعی.
 //
 // می‌سنجد:
 //   • مدخل‌های قدیمیِ اکسپرت/SSProX خاموش می‌شوند (نه حذف)، و هیچ مدخلِ
 //     بی‌ربطی (متاتریدر، بروکر، ...) خاموش نمی‌شود.
-//   • ۱۶۴ مدخلِ تازه فعال و در ai_kb هستند؛ مدخل‌های «تیم پشتیبانی» نه.
+//   • نسخه ۳ مدخلِ تازه فعال و در ai_kb هستند؛ مدخل‌های «تیم پشتیبانی» نه.
 //   • همگام‌سازیِ خودکار: یک بار، فقط وقتی نسخه فرق دارد.
 
 import { syncAndRebuild, autoSyncIfSeedChanged, currentSeedVersion, RETIRED_SEED_CATEGORIES } from "../src/ai/source.js";
@@ -43,7 +43,7 @@ const EXPERT_OLD = SEED.filter((e) => RETIRED_SEED_CATEGORIES.includes(e.categor
 const NON_EXPERT = SEED.length - EXPERT_OLD;
 
 // ─── ۱) داده‌ی تازه ─────────────────────────────────────────────
-ok(SSPROX.length === 164 && new Set(SSPROX.map((e) => e.id)).size === 164, "۱۶۴ مدخلِ یکتا از فایلِ V2.1");
+ok(SSPROX.length >= 35 && new Set(SSPROX.map((e) => e.id)).size === SSPROX.length, "نسخه ۳ مدخلِ یکتا از فایلِ V3");
 ok(!SSPROX.some((e) => /STAFF/.test(e.id)), "هیچ مدخلِ «تیم پشتیبانی» وارد نشده");
 ok(!SSPROX.some((e) => /ساختن فایل نهایی|کامپایل درست|نکته‌ی هر انتشار|اطلاعاتی که برای بررسی مشکل کاربر|Maximum Optimization|بدون اینکه کاربر چیزی را آپدیت/.test(e.answer + e.question)), "و هیچ جمله‌ی داخلیِ تیم (کامپایل، گزارش مشکل، انتشار) در مدخل‌ها نیست");
 ok(SSPROX.some((e) => /SSProX/i.test(e.question)) && SSPROX.some((e) => /اس اس پرو ایکس/.test(e.question)), "اسم‌های مختلفِ اکسپرت در سوالِ مدخل‌ها هست (ssprox و اس اس پرو ایکس)");
@@ -64,12 +64,12 @@ await syncAndRebuild(env);
 const active = DB.raw.prepare("SELECT origin, category FROM kb_source WHERE active = 1").all();
 ok(!active.some((r) => r.origin === "seed:oldexpert1" || r.origin === "seed:oldexpert2" || r.origin === "manual:a"), "مدخل‌های قدیمیِ اکسپرت/SSProX (seed و دستی) خاموش شدند");
 ok(active.some((r) => r.origin === "manual:b"), "مدخلِ دستیِ بی‌ربط می‌ماند");
-ok(active.filter((r) => r.origin.startsWith("seed:ssprox:")).length === 164, "۱۶۴ مدخلِ تازه فعال‌اند");
+ok(active.filter((r) => r.origin.startsWith("seed:ssprox:")).length === SSPROX.length, "نسخه ۳ مدخلِ تازه فعال‌اند");
 ok(active.filter((r) => r.category === "متاتریدر").length === 38 && active.filter((r) => r.category === "بروکر").length === 12, "دسته‌های متاتریدر (۳۸) و بروکر (۱۲) دست‌نخورده");
 const still = DB.raw.prepare("SELECT COUNT(*) AS n FROM kb_source WHERE origin IN ('seed:oldexpert1','seed:oldexpert2','manual:a')").get().n;
 ok(still === 3, "ردیف‌های قدیمی حذف نشده‌اند، فقط خاموش‌اند (برگشت‌پذیر)");
 const kb = DB.raw.prepare("SELECT category, COUNT(*) AS n FROM ai_kb GROUP BY category").all();
-ok(kb.find((r) => r.category === "SSProX").n === 164 && !kb.some((r) => r.category === "اکسپرت"), "ai_kb (آنچه دستیار می‌بیند) فقط ۱۶۴ مدخلِ SSProX دارد و «اکسپرت» ندارد", kb);
+ok(kb.find((r) => r.category === "SSProX").n === SSPROX.length && !kb.some((r) => r.category === "اکسپرت"), "ai_kb (آنچه دستیار می‌بیند) فقط نسخه ۳ مدخلِ SSProX دارد و «اکسپرت» ندارد", kb);
 
 // ─── ۳) همگام‌سازی خودکار ────────────────────────────────────────
 const DB2 = d1();
