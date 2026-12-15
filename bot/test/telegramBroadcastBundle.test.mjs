@@ -160,3 +160,24 @@ await test('controlled repair skips the confirmed blocked recipient while keepin
   const probe=await drainBroadcast(e,{probePaused:true,paceMs:0});assert.equal(probe.blocked,1);assert.equal(probe.remaining,1);assert.equal(probe.messages_sent,0);assert.equal((await getBroadcast(e,j.id)).status,'paused');assert.equal(deliveries().length,1);
   await changeBroadcast(e,j.id,OWNER,'resume');await drainBroadcast(e,{paceMs:0});assert.equal(deliveries().filter(c=>c.body.chat_id==='11').length,1);assert.equal((await getBroadcast(e,j.id)).sent,1);
 });
+
+test('approved release sends first then second with Expert button once per recipient', async()=>{
+ const e=env([11,12]);
+ const {approvedRelease,sendReleaseOwnerPreview,RELEASE_MESSAGES}=await import('../src/content/ssproxReleasePreview.js');
+ await sendReleaseOwnerPreview(e); calls=[];
+ const start=()=>approvedRelease(e,true,Date.parse('2026-12-15T08:00:00Z'));
+ const {job,started}=await start(); assert.ok(started); assert.equal(job.total,2);
+ assert.equal((await start()).started,false);
+ for(let i=0;i<4;i++)await drainBroadcast(e,{limit:2,requestLimit:1});
+ for(const id of [11,12]){
+   const sent=calls.filter(c=>c.method==='sendMessage' && Number(c.body.chat_id)===id);
+   assert.deepEqual(sent.map(c=>c.body.text),RELEASE_MESSAGES);
+   assert.equal(sent[1].body.reply_markup.inline_keyboard[0][0].callback_data,'SEC_EXPERT');
+ }
+});
+test('unknown first receipt cannot release second on resume',async()=>{
+ const {attemptRecipient}=await import('../src/broadcast/bundle.js');
+ const row={chat_id:11,parts:[{status:'uncertain'},{status:'pending'}]};
+ await attemptRecipient(env(),{kind:'bundle',payload:JSON.stringify({messages:[{kind:'text'},{kind:'text'}]})},row,{isRunning:async()=>true});
+ assert.equal(calls.length,0); assert.equal(row.status,'uncertain');
+});

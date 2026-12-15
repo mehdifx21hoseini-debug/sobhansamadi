@@ -1,4 +1,4 @@
-import { releasePreviewStatus, sendReleaseOwnerPreview } from "./content/ssproxReleasePreview.js";
+import { approvedRelease, releasePreviewStatus, sendReleaseOwnerPreview } from "./content/ssproxReleasePreview.js";
 import { expertVideoStatus } from "./content/expertVideo.js";
 import {businessStudentStatus} from './businessStudent/operations.js';
 import {archiveInventory,upgradeRegisteredArchives,selfTestArchive,ARCHIVE_REQUIRED_UPDATES} from './studentImport/archiveOperations.js';
@@ -151,7 +151,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-159-owner-two-notice-preview";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-160-ordered-release";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -1071,6 +1071,13 @@ async function handleAdmin(request, url, env) {
     return json({ ok: true, build: BUILD, policy: "strict-no-exemptions", checked_user: id, membership: member, bot_channel: bot });
   }
 
+  if (url.pathname === "/admin/ssprox-release-start") {
+    const {started, job} = await approvedRelease(env,request.method === "POST");
+    if (!job) return json({ok:false,build:BUILD});
+    if (started) await dispatchWorkflow(env,"telegram-broadcast-fast.yml");
+    const {status,total,sent,skipped,blocked,failed,uncertain,messages_sent} = job;
+    return json({ok:true,build:BUILD,started,status,total,sent,skipped,blocked,failed,uncertain,messages_sent});
+  }
   if (url.pathname === "/admin/ssprox-release-preview") {
     if (!['GET', 'POST'].includes(request.method)) return json({ ok: false }, 405);
     const result = request.method === 'POST'
@@ -2026,6 +2033,7 @@ export default {
       url.pathname === "/admin/market-close-notice" ||
       url.pathname === "/admin/membership" ||
       url.pathname === "/admin/notice-preview" ||
+      url.pathname === "/admin/ssprox-release-start" ||
       url.pathname === "/admin/ssprox-release-preview" ||
       url.pathname === "/admin/usage" ||
       url.pathname === "/admin/members" ||
