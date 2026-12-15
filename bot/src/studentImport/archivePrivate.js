@@ -50,7 +50,7 @@ export function archivePrivateMiddleware(){return async(ctx,next)=>{
  if(importAdmin(ctx)){const state=await getUserState(ctx.env,ctx.from.id);if(state?.current_flow==='student_import'){await clearUserState(ctx.env,ctx.from.id);retired=true;}}
  if(old||retired&&!command&&!isButton||investorArchiveRows(text).length||/(?:invest(?:or|ot)\s+password|read[ -]only\s+password|رمز\s*(?:اینوستور|سرمایه[‌ ]گذار))\s*[:：=]/iu.test(text)){
   await answer(ctx,'دریافت اطلاعات فقط در گروه انجام می‌شود.');
-  if(importAdmin(ctx))await tell(ctx,'ارسال مستقیم اطلاعات دانشجو حذف شده است. اطلاعات Investor را در گروه خصوصی بفرستید؛ برای اکسل به‌روز «دریافت اکسل Investor» را بزنید.',await mainMenuKeyboard(ctx.env,ctx));
+  if(importAdmin(ctx))await tell(ctx,'ارسال مستقیم اطلاعات دانشجو حذف شده است. اطلاعات Investor را در گروه خصوصی بفرستید؛ برای اکسل به‌روز دستور /investor_excel را بفرستید.',await mainMenuKeyboard(ctx.env,ctx));
   return;
  }
  if(!command&&!isButton)return next();

@@ -236,7 +236,7 @@ await test('removed private import cannot start, cached SI buttons and Investor 
  assert.equal(env.actors.size,0);assert.ok(!env.DB.raw.prepare('SELECT current_flow FROM user_state WHERE telegram_user_id=?').get(OWNER)?.current_flow);
  assert.ok(!JSON.stringify(env.writes).includes(SECRET));assert.ok(!calls.some(c=>/generateContent|getFile|sendDocument/.test(c.method)));
  const {ADMIN_COMMANDS}=await import('../src/commands/registry.js');assert.ok(!ADMIN_COMMANDS.some(c=>c.command==='import_student'));assert.ok(ADMIN_COMMANDS.some(c=>c.command==='investor_excel'));
- const {mainMenuKeyboard}=await import('../src/menu.js');const keyboard=await mainMenuKeyboard(null,context(env,{id:OWNER,chat:OWNER,type:'private'}));assert.ok(!JSON.stringify(keyboard).includes('آماده‌سازی اطلاعات دانشجو'));assert.ok(JSON.stringify(keyboard).includes('دریافت اکسل Investor'));
+ const {mainMenuKeyboard}=await import('../src/menu.js');const keyboard=await mainMenuKeyboard(null,context(env,{id:OWNER,chat:OWNER,type:'private'}));assert.ok(!JSON.stringify(keyboard).includes('آماده‌سازی اطلاعات دانشجو'));assert.ok(!JSON.stringify(keyboard).includes('دریافت اکسل Investor'));assert.ok(!JSON.stringify(keyboard).includes('فرم دانشجو در پیوی منتور'));
 });
 await test('private admin one-click export returns full current snapshot and every button rechecks group role',async t=>{
  const env=environment();t.after(()=>env.close());const {calls,roles}=transport(t);await started(env,calls);await run(env,{text:TEXT,messageId:7100});

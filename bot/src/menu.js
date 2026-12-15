@@ -1,4 +1,3 @@
-import {archivePrivateAdmin as importAdmin} from './studentImport/archiveAccess.js';
 // منوی اصلی: همه‌ی دکمه‌ها در یک صفحه.
 //
 // یک‌بار این منو به سه دسته‌ی زیرمنو تقسیم شد تا از ۱۱ دکمه به ۶ برسد.
@@ -76,7 +75,6 @@ export async function mainMenuKeyboard(env,ctx=null) {
       // تمام‌عرض و آخر: کم‌مراجعه‌ترین بخش است، ولی وقتی کسی دنبالش
       // می‌گردد باید بدون جست‌وجو پیدایش کند.
       [btn(L.ABOUT_US, "primary")],
-      ...(importAdmin(ctx)?[[btn("دریافت اکسل Investor","primary")],[btn("فرم دانشجو در پیوی منتور","primary")]]:[]),
     ],
     resize_keyboard: true,
     one_time_keyboard: false,
