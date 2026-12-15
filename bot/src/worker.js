@@ -1,3 +1,4 @@
+import { releasePreviewStatus, sendReleaseOwnerPreview } from "./content/ssproxReleasePreview.js";
 import { expertVideoStatus } from "./content/expertVideo.js";
 import {businessStudentStatus} from './businessStudent/operations.js';
 import {archiveInventory,upgradeRegisteredArchives,selfTestArchive,ARCHIVE_REQUIRED_UPDATES} from './studentImport/archiveOperations.js';
@@ -150,7 +151,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-158-ssprox-guide-name";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-159-owner-two-notice-preview";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -1068,6 +1069,13 @@ async function handleAdmin(request, url, env) {
     const me = await fetch("https://api.telegram.org/bot" + env.BOT_TOKEN + "/getMe").then((r) => r.json());
     const bot = me?.ok ? await checkChannelMembership(env, me.result.id) : { member: false, reason: "unavailable" };
     return json({ ok: true, build: BUILD, policy: "strict-no-exemptions", checked_user: id, membership: member, bot_channel: bot });
+  }
+
+  if (url.pathname === "/admin/ssprox-release-preview") {
+    if (!['GET', 'POST'].includes(request.method)) return json({ ok: false }, 405);
+    const result = request.method === 'POST'
+      ? await sendReleaseOwnerPreview(env) : await releasePreviewStatus(env);
+    return json({ ok: result.state === 'complete', build: BUILD, ...result });
   }
 
   if (url.pathname === "/admin/notice-preview") {
@@ -2018,6 +2026,7 @@ export default {
       url.pathname === "/admin/market-close-notice" ||
       url.pathname === "/admin/membership" ||
       url.pathname === "/admin/notice-preview" ||
+      url.pathname === "/admin/ssprox-release-preview" ||
       url.pathname === "/admin/usage" ||
       url.pathname === "/admin/members" ||
       url.pathname === "/admin/schema" ||
