@@ -2993,7 +2993,7 @@
 			     same hash the bot puts in the URL's ?v=, so a mismatch between
 			     what the page prints and what the link says is exactly the
 			     symptom of a stale copy. Written by scripts/build-econ-app.mjs. -->
-			<span class="build">نسخه 0143c2ca70</span>
+			<span class="build">نسخه 670da07870</span>
 		</p>
 	</div>
 
@@ -4253,12 +4253,14 @@ function hhmmInZone(instant, timeZone) {
 			// multi-zone from the start; only the axis was nailed to Tehran.
 			// This makes that one choice a variable.
 			//
-			// It also absorbs what the broker-clock picker used to do. That
-			// control put the server's time on a second line under each
-			// session; picking the offset here puts the whole board on it,
-			// which is the same answer given better. Etc/GMT-3 is UTC+3 - the
-			// sign in those zone names is inverted, which is confusing enough
-			// to be worth saying once.
+			// The broker uses New York close (New York time + seven hours).
+			// IANA rules select UTC+2 in US winter and UTC+3 in US summer.
+			// Keep broker3 as the storage key so existing choices migrate in place.
+			function zoneFor(entry, at) {
+				if (entry.key !== "broker3") return entry.zone;
+				var offset = tzOffsetMinutes(new Date(at === undefined ? Date.now() : at), "America/New_York") + 420;
+				return "Etc/GMT-" + (offset / 60);
+			}
 			function deviceZone() {
 				try {
 					return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -4268,7 +4270,7 @@ function hhmmInZone(instant, timeZone) {
 			var VIEW_ZONES = [
 				{ key: "tehran", zone: TEHRAN, name: "تهران" },
 				{ key: "device", zone: deviceZone(), name: "وقت گوشی خودم", short: "گوشی شما" },
-				{ key: "broker3", zone: "Etc/GMT-3", name: "بروکر GMT+۳", short: "بروکر" },
+				{ key: "broker3", zone: "Etc/GMT-2", name: "بروکر", short: "بروکر" },
 				{ key: "broker2", zone: "Europe/Berlin", name: "بروکر اروپا", short: "بروکر اروپا" },
 				{ key: "gmt", zone: "UTC", name: "GMT" },
 				{ key: "london", zone: "Europe/London", name: "لندن" },
@@ -4291,7 +4293,7 @@ function hhmmInZone(instant, timeZone) {
 			}
 
 			var viewZone = viewZoneByKey(storedViewZone() || "tehran");
-			function VIEW() { return viewZone.zone; }
+			function VIEW(at) { return zoneFor(viewZone, at); }
 			function viewName() { return viewZone.short || viewZone.name; }
 
 			// "GMT+3:30" - the half-hour offsets are exactly why this is
@@ -4306,7 +4308,7 @@ function hhmmInZone(instant, timeZone) {
 			}
 
 			function viewMinutesOf(instant) {
-				var t = hhmmInZone(instant, VIEW()).split(":").map(Number);
+				var t = hhmmInZone(instant, VIEW(instant)).split(":").map(Number);
 				return t[0] * 60 + t[1];
 			}
 
@@ -4467,8 +4469,8 @@ function hhmmInZone(instant, timeZone) {
 						var cd2 = el("b", null, countdownText(mk.nextOpen, nowT));
 						v2.appendChild(cd2);
 						v2.appendChild(document.createTextNode(
-							" دیگر — " + dayInZone(mk.nextOpen, VIEW()) +
-							" ساعت " + fa(hhmmInZone(mk.nextOpen, VIEW()))));
+							" دیگر — " + dayInZone(mk.nextOpen, VIEW(mk.nextOpen)) +
+							" ساعت " + fa(hhmmInZone(mk.nextOpen, VIEW(mk.nextOpen)))));
 						l2.appendChild(v2);
 						quiet.appendChild(l2);
 						tickers.push(function (t) { cd2.textContent = countdownText(mk.nextOpen, t); });
@@ -4516,7 +4518,7 @@ function hhmmInZone(instant, timeZone) {
 					var nm = el("div", "td-next-nm");
 					nm.appendChild(el("div", "td-next-t", n0.en || n0.title || ""));
 					nm.appendChild(el("div", "td-next-s",
-						fa(hhmmInZone(nt, VIEW())) +
+						fa(hhmmInZone(nt, VIEW(nt))) +
 						(n0.forecast ? " · پیش‌بینی " + n0.forecast : "")));
 					l.appendChild(nm);
 					nx.appendChild(l);
@@ -4544,7 +4546,7 @@ function hhmmInZone(instant, timeZone) {
 						row.type = "button";
 						row.addEventListener("click", function () { haptic("light"); setScope("today"); });
 						row.appendChild(el("span", "td-row-h",
-							e.time_tehran ? fa(hhmmInZone(t, VIEW())) : "—"));
+							e.time_tehran ? fa(hhmmInZone(t, VIEW(t))) : "—"));
 						row.appendChild(el("span", "td-row-t", e.en || e.title || ""));
 						row.appendChild(el("span", "td-row-v",
 							e.actual ? e.actual : (done ? "—" : (e.forecast || "—"))));
@@ -4661,7 +4663,7 @@ function hhmmInZone(instant, timeZone) {
 					b.setAttribute("aria-checked", z.key === viewZone.key ? "true" : "false");
 					b.appendChild(el("span", null, z.name));
 					b.appendChild(el("span", "sb-off",
-						offsetLabel(z.zone, now) + " · " + fa(hhmmInZone(nowT, z.zone))));
+						offsetLabel(zoneFor(z, now), now) + " · " + fa(hhmmInZone(nowT, zoneFor(z, nowT)))));
 					b.addEventListener("click", function () {
 						viewZone = z;
 						try { localStorage.setItem(VIEW_KEY, z.key); } catch (e) { /* preference only */ }
@@ -4756,7 +4758,7 @@ function hhmmInZone(instant, timeZone) {
 							// number to hunt for underneath the chart.
 							if (idx === 0 && (sp[1] - sp[0]) > 300) {
 								seg.appendChild(el("span", "sb-seg-lab",
-									fa(hhmmInZone(ref.open, VIEW())) + "–" + fa(hhmmInZone(ref.close, VIEW()))));
+									fa(hhmmInZone(ref.open, VIEW(ref.open))) + "–" + fa(hhmmInZone(ref.close, VIEW(ref.close)))));
 							}
 							track.appendChild(seg);
 						});
@@ -4808,7 +4810,7 @@ function hhmmInZone(instant, timeZone) {
 					});
 					ovNote.appendChild(document.createTextNode("هم‌پوشانی لندن و نیویورک، "));
 					ovNote.appendChild(el("b", null,
-						fa(hhmmInZone(ovStart, VIEW())) + "–" + fa(hhmmInZone(ovEnd, VIEW()))));
+						fa(hhmmInZone(ovStart, VIEW(ovStart))) + "–" + fa(hhmmInZone(ovEnd, VIEW(ovEnd)))));
 					ovNote.appendChild(document.createTextNode(
 						inNow && market.open
 							? " — همین حالا، پرنوسان‌ترین ساعت‌های روز"
@@ -4845,7 +4847,7 @@ function hhmmInZone(instant, timeZone) {
 					var c1 = el("div", "sb-dt");
 					c1.appendChild(el("div", "sb-dk", "به وقت " + viewName()));
 					c1.appendChild(el("div", "sb-dv",
-						fa(hhmmInZone(selRef.ref.open, VIEW())) + "–" + fa(hhmmInZone(selRef.ref.close, VIEW()))));
+						fa(hhmmInZone(selRef.ref.open, VIEW(selRef.ref.open))) + "–" + fa(hhmmInZone(selRef.ref.close, VIEW(selRef.ref.close)))));
 					d.appendChild(c1);
 
 					var c2 = el("div", "sb-dt");
@@ -5720,7 +5722,7 @@ function hhmmInZone(instant, timeZone) {
 				var t = Date.now();
 				var el1 = document.getElementById("brandTime");
 				var el2 = document.getElementById("brandZone");
-				if (el1) el1.textContent = fa(hhmmInZone(t, VIEW()));
+				if (el1) el1.textContent = fa(hhmmInZone(t, VIEW(t)));
 				if (el2) el2.textContent = viewZone.short || viewName();
 
 				// فهرستِ باز هم باید بزند، وگرنه ساعتِ کنارِ هر منطقه سرِ
@@ -5729,7 +5731,7 @@ function hhmmInZone(instant, timeZone) {
 				if (sheet && !sheet.hidden) {
 					var opts = sheet.querySelectorAll(".zone-tm");
 					for (var i = 0; i < opts.length && i < VIEW_ZONES.length; i++) {
-						opts[i].textContent = fa(hhmmInZone(t, VIEW_ZONES[i].zone));
+						opts[i].textContent = fa(hhmmInZone(t, zoneFor(VIEW_ZONES[i], t)));
 					}
 				}
 			}
@@ -5753,7 +5755,7 @@ function hhmmInZone(instant, timeZone) {
 					b.setAttribute("aria-selected", z.key === viewZone.key ? "true" : "false");
 					var nm = el("span", "zone-nm", z.name);
 					b.appendChild(nm);
-					var tm = el("span", "zone-tm", fa(hhmmInZone(now, z.zone)));
+					var tm = el("span", "zone-tm", fa(hhmmInZone(now, zoneFor(z, now))));
 					b.appendChild(tm);
 					b.addEventListener("click", function () {
 						haptic("light");
@@ -5823,8 +5825,14 @@ function hhmmInZone(instant, timeZone) {
 			// چیزی که نشان می‌دهد - شمارشِ امروز و خبرِ بعدی - فقط وقتی
 			// عوض می‌شود که خبری منتشر شود، و آن روی مرزِ دقیقه می‌افتد.
 			var liveMinute = -1;
+			var lastViewOffset = tzOffsetMinutes(new Date(), VIEW());
 
 			setInterval(function () {
+				var currentOffset = tzOffsetMinutes(new Date(), VIEW());
+				if (currentOffset !== lastViewOffset) {
+					lastViewOffset = currentOffset;
+					renderList(); renderNext(); renderZoneCard();
+				}
 				paintBrandClock();
 				var mn = new Date().getMinutes();
 				if (mn !== liveMinute) { liveMinute = mn; renderBrandLive(); }
