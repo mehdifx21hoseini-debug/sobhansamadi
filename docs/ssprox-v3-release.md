@@ -50,3 +50,11 @@ inside Telegram and do not pass through the Worker. Keep this source post
 available to the bot. The authenticated read-only `/admin/expert-video-status`
 checks channel access without sending messages; it cannot verify an individual
 post because Telegram has no getMessage API.
+
+## Two platform buttons and complete delivery bundle
+
+The Expert landing photo and message are unchanged. Its keyboard now has only
+two primary-style buttons on one row: متاتریدر چهار and متاتریدر پنج.
+Both paths copy https://t.me/c/3927858965/628 with the approved caption, then
+send the common V3 guide PDF, then the selected platform binary, sequentially.
+The removed guide button remains routable on older cached messages.

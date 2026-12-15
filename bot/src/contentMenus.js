@@ -226,10 +226,9 @@ export async function handleLibraryBack(ctx) {
 // Raw keyboard preserves Telegram's primary style on the two platform buttons.
 export function expertKeyboard() {
   return { inline_keyboard: [
-    [{ text: "📖 راهنمای نصب", callback_data: "EXPERT_GUIDE" }],
     [
-      { text: "متاتریدر ۴", callback_data: "EXPERT_MT4", style: "primary" },
-      { text: "متاتریدر ۵", callback_data: "EXPERT_MT5", style: "primary" },
+      { text: "متاتریدر چهار", callback_data: "EXPERT_MT4", style: "primary" },
+      { text: "متاتریدر پنج", callback_data: "EXPERT_MT5", style: "primary" },
     ],
   ] };
 }
@@ -260,8 +259,9 @@ export async function sendExpertVideos(ctx) {
 export async function handleExpertPlatform(ctx, platform) {
   if (platform !== "MT4" && platform !== "MT5") return;
   await logContentRequest(ctx.env, ctx.from.id, ctx.from.username, `EXPERT_${platform}_FILE`);
-  // Wait for video + its caption before delivering the selected platform file.
+  // Send sequentially: common video + caption, common PDF, platform binary.
   await sendExpertVideos(ctx);
+  await sendExpertGuide(ctx);
   try {
     await sendExpertReleaseAsset(ctx, platform);
   } catch {

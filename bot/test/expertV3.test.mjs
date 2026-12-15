@@ -39,12 +39,11 @@ async function context({ video = true } = {}) {
   return ctx;
 }
 
-test("V3 has exactly three buttons: neutral full-width guide and two blue platforms", () => {
+test("V3 has exactly two blue platform buttons side-by-side", () => {
   const rows = expertKeyboard().inline_keyboard;
-  assert.deepEqual(rows.map(r => r.length), [1, 2]);
-  assert.equal(rows[0][0].text, "📖 راهنمای نصب");
-  assert.equal(rows[0][0].style, undefined);
-  assert.deepEqual(rows[1].map(b => b.style), ["primary", "primary"]);
+  assert.deepEqual(rows.map(r => r.length), [2]);
+  assert.deepEqual(rows[0].map(b => b.text), ["متاتریدر چهار", "متاتریدر پنج"]);
+  assert.deepEqual(rows[0].map(b => b.style), ["primary", "primary"]);
 });
 test("V3 introduction uses authentic V3 cover and ignores old V2 text/photo", async () => {
   const ctx = await context();
@@ -57,19 +56,21 @@ test("V3 introduction uses authentic V3 cover and ignores old V2 text/photo", as
   assert.deepEqual(ctx.calls[0].opts.reply_markup, expertKeyboard());
 });
 for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
-  test(`${platform} sends official shared video with caption, then only correct V3 binary`, async () => {
+  test(`${platform} sends official video, common guide, then correct V3 binary in order`, async () => {
     const ctx = await context();
     await handleExpertPlatform(ctx, platform);
-    assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document"]);
+    assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document", "document"]);
     assert.equal(ctx.calls[0].from, "-1003927858965");
-    assert.equal(ctx.calls[0].messageId, 626);
+    assert.equal(ctx.calls[0].messageId, 628);
     assert.equal(ctx.calls[0].opts.caption, "آموزش كامل SSProX نسخه 3\nدر اين ويديو از صفر نحوه نصب\nتا صد به امكانات اكسپرت پرداخته شده ( بسيارمهم ) حتما مشاهده كنيد\n\nفايل نصب👇");
-    assert.ok(ctx.calls[1].file instanceof InputFile);
-    assert.equal(ctx.calls[1].file.filename, `SSProX-v3.${extension}`);
+    assert.equal(ctx.calls[1].file.filename, "SSProX-v3-Guide.pdf");
+    assert.ok(ctx.calls[2].file instanceof InputFile);
+    assert.equal(ctx.calls[2].file.filename, `SSProX-v3.${extension}`);
     ctx.calls.length = 0;
     await handleExpertPlatform(ctx, platform);
-    assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document"]);
-    assert.equal(ctx.calls[1].file, `cached-SSProX-v3.${extension}`);
+    assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document", "document"]);
+    assert.equal(ctx.calls[1].file, "cached-SSProX-v3-Guide.pdf");
+    assert.equal(ctx.calls[2].file, `cached-SSProX-v3.${extension}`);
   });
 }
 test("guide sends only one PDF", async () => {
@@ -88,8 +89,9 @@ test("unavailable official video reports failure and still delivers platform fil
   const ctx = await context();
   ctx.api.copyMessage = async () => { throw Error("unavailable"); };
   await handleExpertPlatform(ctx, "MT5");
-  assert.deepEqual(ctx.calls.map(c => c.type), ["text", "document"]);
-  assert.equal(ctx.calls[1].file.filename, "SSProX-v3.ex5");
+  assert.deepEqual(ctx.calls.map(c => c.type), ["text", "document", "document"]);
+  assert.equal(ctx.calls[1].file.filename, "SSProX-v3-Guide.pdf");
+  assert.equal(ctx.calls[2].file.filename, "SSProX-v3.ex5");
 });
 test("new channel upload overrides bundled asset, hidden asset stays hidden, invalid platform sends nothing", async () => {
   const ctx = await context();
