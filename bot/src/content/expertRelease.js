@@ -3,8 +3,8 @@ import { getContent } from "./store.js";
 
 const ROOT = "https://raw.githubusercontent.com/mehdifx21hoseini-debug/sobhansamadi/main/assets/ssprox/v3/";
 export const EXPERT_RELEASE = Object.freeze({
-  MT4: { id: "EXPERT_V3_MT4_F6CCBE1CAC54", name: "SSProX v3.ex4", sourceName: "SSProX-v3-f6ccbe1cac54.ex4", caption: "فايل نصبى SSProX" },
-  MT5: { id: "EXPERT_V3_MT5_6A50ED8C2D0D", name: "SSProX v3.ex5", sourceName: "SSProX-v3-6a50ed8c2d0d.ex5", caption: "فايل نصبى SSProX" },
+  MT4: { id: "EXPERT_V3_MT4_8F357B19532E", name: "SSProX v3.ex4", sourceName: "SSProX-v3-8f357b19532e.ex4", caption: "فايل نصبى SSProX" },
+  MT5: { id: "EXPERT_V3_MT5_EA144A7F0789", name: "SSProX v3.ex5", sourceName: "SSProX-v3-ea144a7f0789.ex5", caption: "فايل نصبى SSProX" },
   // New cache key is required: Telegram retains the filename in old file IDs.
   GUIDE: { id: "EXPERT_V3_MANUAL_SSPROX_PDF", name: "دفترچه راهنما ssprox-v3.pdf", sourceName: "SSProX-v3-Guide.pdf" },
 });
