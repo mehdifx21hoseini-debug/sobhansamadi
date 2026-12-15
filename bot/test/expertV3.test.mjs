@@ -22,6 +22,7 @@ async function context({ video = true } = {}) {
   if (video) await upsertContent(env, { contentId: "EXPERT_MT5_VIDEO", fileId: "existing-mt5-video", fileType: "video" });
   await upsertContent(env, { contentId: "EXPERT_MT4_VIDEO", fileId: "retired-mt4-video", fileType: "video" });
   for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_${p}_FILE`, fileId: `old-${p}-archive`, fileType: "document" });
+  await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_PDF", fileId: "old-english-filename", fileType: "document" });
   const ctx = { env, from: { id: 42, username: "test" }, chat: { id: 42 }, calls,
     reply: async (text, opts) => { calls.push({ type: "text", text, opts }); },
     replyWithPhoto: async (photo, opts) => { calls.push({ type: "photo", photo, opts }); },
@@ -63,20 +64,20 @@ for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
     assert.equal(ctx.calls[0].from, "-1003927858965");
     assert.equal(ctx.calls[0].messageId, 628);
     assert.equal(ctx.calls[0].opts.caption, "🎬 آموزش کامل SSProX | نسخه 3\n\nدر این ویدیو، نحوه نصب و راه‌اندازی SSProX را از صفر تا صد به‌صورت کامل آموزش داده‌ایم.\n\nهمراه با معرفی قابلیت‌ها و امکانات اکسپرت.\n\n📌 پیشنهاد می‌کنیم قبل از استفاده، حتماً این آموزش را مشاهده کنید.\n\n👇 فایل‌های موردنیاز در ادامه:");
-    assert.equal(ctx.calls[1].file.filename, "SSProX-v3-Guide.pdf");
+    assert.equal(ctx.calls[1].file.filename, "دفترچه راهنما.pdf");
     assert.ok(ctx.calls[2].file instanceof InputFile);
     assert.equal(ctx.calls[2].file.filename, `SSProX-v3.${extension}`);
     ctx.calls.length = 0;
     await handleExpertPlatform(ctx, platform);
     assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document", "document"]);
-    assert.equal(ctx.calls[1].file, "cached-SSProX-v3-Guide.pdf");
+    assert.equal(ctx.calls[1].file, "cached-دفترچه راهنما.pdf");
     assert.equal(ctx.calls[2].file, `cached-SSProX-v3.${extension}`);
   });
 }
 test("guide sends only one PDF", async () => {
   const ctx = await context(); await sendExpertGuide(ctx);
   assert.deepEqual(ctx.calls.map(c => c.type), ["document"]);
-  assert.equal(ctx.calls[0].file.filename, "SSProX-v3-Guide.pdf");
+  assert.equal(ctx.calls[0].file.filename, "دفترچه راهنما.pdf");
 });
 test("old cached callback copies the official V3 post, never temporary video", async () => {
   const ctx = await context(); await sendExpertVideos(ctx);
@@ -90,7 +91,7 @@ test("unavailable official video reports failure and still delivers platform fil
   ctx.api.copyMessage = async () => { throw Error("unavailable"); };
   await handleExpertPlatform(ctx, "MT5");
   assert.deepEqual(ctx.calls.map(c => c.type), ["text", "document", "document"]);
-  assert.equal(ctx.calls[1].file.filename, "SSProX-v3-Guide.pdf");
+  assert.equal(ctx.calls[1].file.filename, "دفترچه راهنما.pdf");
   assert.equal(ctx.calls[2].file.filename, "SSProX-v3.ex5");
 });
 test("new channel upload overrides bundled asset, hidden asset stays hidden, invalid platform sends nothing", async () => {
