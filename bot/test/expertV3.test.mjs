@@ -26,6 +26,7 @@ async function context({ video = true } = {}) {
   for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_V3_${p}_FILE`, fileId: `old-english-${p}`, fileType: "document" });
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_PDF", fileId: "old-english-filename", fileType: "document" });
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_FA_PDF", fileId: "old-renamed-file", fileType: "document" });
+  for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_V3_${p}_FA_FILE`, fileId: `old-persian-${p}`, fileType: "document" });
   const ctx = { env, from: { id: 42, username: "test" }, chat: { id: 42 }, calls,
     reply: async (text, opts) => { calls.push({ type: "text", text, opts }); },
     replyWithPhoto: async (photo, opts) => { calls.push({ type: "photo", photo, opts }); },
@@ -78,7 +79,7 @@ test("long custom Expert intro keeps the complete notice above buttons after the
   assert.equal(ctx.calls[1].opts.textSuffix, undefined);
 });
 for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
-  const filename = `فایل نصب اکسپرت متاتریدر ${platform === "MT4" ? "۴" : "۵"}.${extension}`;
+  const filename = `SSProX v3.${extension}`;
   test(`${platform} sends official video, common guide, then correct V3 binary in order`, async () => {
     const ctx = await context();
     await handleExpertPlatform(ctx, platform);
@@ -90,12 +91,14 @@ for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
     assert.equal(ctx.calls[1].opts.caption, "دفترچه راهنما");
     assert.ok(ctx.calls[2].file instanceof InputFile);
     assert.equal(ctx.calls[2].file.filename, filename);
+    assert.equal(ctx.calls[2].opts.caption, "فايل نصبى SSProX");
     ctx.calls.length = 0;
     await handleExpertPlatform(ctx, platform);
     assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document", "document"]);
     assert.equal(ctx.calls[1].file, "cached-کتابچه راهنمای SS Pro X ورژن سه.pdf");
     assert.equal(ctx.calls[1].opts.caption, "دفترچه راهنما");
     assert.equal(ctx.calls[2].file, `cached-${filename}`);
+    assert.equal(ctx.calls[2].opts.caption, "فايل نصبى SSProX");
   });
 }
 test("guide sends only one PDF", async () => {
@@ -117,13 +120,13 @@ test("unavailable official video reports failure and still delivers platform fil
   await handleExpertPlatform(ctx, "MT5");
   assert.deepEqual(ctx.calls.map(c => c.type), ["text", "document", "document"]);
   assert.equal(ctx.calls[1].file.filename, "کتابچه راهنمای SS Pro X ورژن سه.pdf");
-  assert.equal(ctx.calls[2].file.filename, "فایل نصب اکسپرت متاتریدر ۵.ex5");
+  assert.equal(ctx.calls[2].file.filename, "SSProX v3.ex5");
 });
 test("new channel upload overrides bundled asset, hidden asset stays hidden, invalid platform sends nothing", async () => {
   const ctx = await context();
-  await upsertContent(ctx.env, { contentId: "EXPERT_V3_MT4_FA_FILE", fileId: "replacement", fileType: "document" });
+  await upsertContent(ctx.env, { contentId: "EXPERT_V3_MT4_ORIGINAL_FILE", fileId: "replacement", fileType: "document" });
   await sendExpertReleaseAsset(ctx, "MT4"); assert.equal(ctx.calls[0].file, "replacement");
-  ctx.env.DB.raw.exec("UPDATE content_library SET hidden=1 WHERE content_id='EXPERT_V3_MT4_FA_FILE'");
+  ctx.env.DB.raw.exec("UPDATE content_library SET hidden=1 WHERE content_id='EXPERT_V3_MT4_ORIGINAL_FILE'");
   await assert.rejects(sendExpertReleaseAsset(ctx, "MT4")); assert.equal(ctx.calls.length, 1);
   await handleExpertPlatform(ctx, "MT6"); assert.equal(ctx.calls.length, 1);
 });
