@@ -151,7 +151,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-163-broker-automatic-dst";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-164-new-users-tehran-today";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -866,6 +866,9 @@ async function handleAdmin(request, url, env) {
         return null;
       }
     };
+    const todayTehran = businessDate();
+    const todayStartUtc = new Date(todayTehran + 'T00:00:00+03:30').toISOString();
+    const newToday = await one('SELECT COUNT(*) FROM user_state WHERE source_first_seen >= ?', todayStartUtc);
     const M = 60000, H = 60 * M, D = 24 * H;
     const act = (ms) => one(
       `SELECT COUNT(*) FROM user_state WHERE blocked_at IS NULL AND last_interaction_at >= ?`, ago(ms));
@@ -893,7 +896,8 @@ async function handleAdmin(request, url, env) {
         last_5m: m5, last_15m: m15, last_1h: h1,
         last_24h: h24, last_7d: d7, last_30d: d30,
       },
-      new_users: { last_24h: n24, last_7d: n7, last_30d: n30 },
+      today_tehran_date: todayTehran,
+      new_users: { today_tehran: newToday, last_24h: n24, last_7d: n7, last_30d: n30 },
       blocked_last_7d: blocked7,
       econ: { alert_subscribers: subs, digest_off: digestOff },
     });
