@@ -39,8 +39,8 @@ export function corsPreflight() {
   return new Response(null, { status: 204, headers: CORS });
 }
 
-function reply(body, status = 200) {
-  return new Response(JSON.stringify(body), {
+function reply(body, status = 200, pretty = false) {
+  return new Response(JSON.stringify(body, null, pretty ? 2 : 0), {
     status,
     headers: {
       ...CORS,
@@ -71,7 +71,7 @@ export async function handleAiApi(request, url, env) {
   const q = url.searchParams;
 
   try {
-    if (path === "encrypted-audit" && request.method === "GET") return reply(await encryptedAiAudit(env, q));
+    if (path === "encrypted-audit" && request.method === "GET") return reply(await encryptedAiAudit(env, q), 200, true);
     // همه‌ی چیزی که سرِ صفحه لازم است، در یک درخواست: کارت‌های آمار،
     // دلیل ارجاع‌ها، و دو فهرست کوتاه. سه درخواست جداگانه فقط صفحه را
     // پله‌پله و ناهماهنگ نشان می‌داد.
