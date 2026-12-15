@@ -1,3 +1,4 @@
+import { SSPROX } from "./ssproxKb.js";
 // آینه‌ی پایگاه دانش در D1.
 //
 // چرا آینه و نه خواندن مستقیم: پایگاه دانش را آکادمی از داخل CRM ویرایش
@@ -134,11 +135,21 @@ function parseVectors(rows) {
 /**
  * @returns {Promise<{rows:Array, vectors:Map<number,number[]>, index:Object}>}
  */
+// Official release knowledge remains authoritative while D1 mirrors and embeddings update.
+export function currentKnowledgeRows(rows) {
+  const expert = r => /sspro|اکسپرت/i.test((r.category||'')+' '+(r.question||''));
+  const current = SSPROX.map((entry,index) => {
+    const row = rows.find(r => r.category===entry.category && r.question===entry.question && r.answer===entry.answer);
+    return row || {id:-30000-index,category:entry.category,question:entry.question,answer:entry.answer};
+  });
+  return [...rows.filter(r=>!expert(r)),...current];
+}
+
 export async function loadKb(env) {
   const now = Date.now();
   if (cache && now - cache.at < CACHE_TTL_MS) return cache.kb;
 
-  const rows = await readKb(env);
+  const rows = currentKnowledgeRows(await readKb(env));
   // ستون embedding بعد از تبدیل به بردار لازم نیست و فقط حافظه‌ی کش را
   // دو برابر می‌کند؛ ضمن اینکه بعداً به پرامپت هم می‌رود.
   const vectors = parseVectors(rows);
