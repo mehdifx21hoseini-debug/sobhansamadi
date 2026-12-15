@@ -28,6 +28,7 @@ async function context({ video = true } = {}) {
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_FA_PDF", fileId: "old-renamed-file", fileType: "document" });
   for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_V3_${p}_FA_FILE`, fileId: `old-persian-${p}`, fileType: "document" });
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_ORIGINAL_PDF", fileId: "old-original-guide", fileType: "document" });
+  await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_NAMED_PDF", fileId: "old-spaced-version-guide", fileType: "document" });
   const ctx = { env, from: { id: 42, username: "test" }, chat: { id: 42 }, calls,
     reply: async (text, opts) => { calls.push({ type: "text", text, opts }); },
     replyWithPhoto: async (photo, opts) => { calls.push({ type: "photo", photo, opts }); },
@@ -89,11 +90,11 @@ for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
       assert.equal(ctx.calls[0].opts.caption, EXPERT_VIDEO_CAPTION);
       if (cached) {
         assert.equal(ctx.calls[1].file, `cached-${filename}`);
-        assert.equal(ctx.calls[2].file, "cached-دفترچه راهنما SS Pro X V 3.pdf");
+        assert.equal(ctx.calls[2].file, "cached-دفترچه راهنما ssprox-v3.pdf");
       } else {
         assert.ok(ctx.calls[1].file instanceof InputFile);
         assert.equal(ctx.calls[1].file.filename, filename);
-        assert.equal(ctx.calls[2].file.filename, "دفترچه راهنما SS Pro X V 3.pdf");
+        assert.equal(ctx.calls[2].file.filename, "دفترچه راهنما ssprox-v3.pdf");
       }
       assert.equal(ctx.calls[1].opts.caption, "فايل نصبى SSProX");
       assert.equal(ctx.calls[2].opts?.caption, undefined);
@@ -107,7 +108,7 @@ for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
 test("guide sends only one PDF", async () => {
   const ctx = await context(); await sendExpertGuide(ctx);
   assert.deepEqual(ctx.calls.map(c => c.type), ["document"]);
-  assert.equal(ctx.calls[0].file.filename, "دفترچه راهنما SS Pro X V 3.pdf");
+  assert.equal(ctx.calls[0].file.filename, "دفترچه راهنما ssprox-v3.pdf");
   assert.equal(ctx.calls[0].opts?.caption, undefined);
 });
 test("old cached callback copies the official V3 post, never temporary video", async () => {
@@ -123,7 +124,7 @@ test("unavailable official video reports failure and still delivers platform fil
   await handleExpertPlatform(ctx, "MT5");
   assert.deepEqual(ctx.calls.map(c => c.type), ["text", "document", "document", "text"]);
   assert.equal(ctx.calls[1].file.filename, "SSProX v3.ex5");
-  assert.equal(ctx.calls[2].file.filename, "دفترچه راهنما SS Pro X V 3.pdf");
+  assert.equal(ctx.calls[2].file.filename, "دفترچه راهنما ssprox-v3.pdf");
 });
 test("new channel upload overrides bundled asset, hidden asset stays hidden, invalid platform sends nothing", async () => {
   const ctx = await context();
