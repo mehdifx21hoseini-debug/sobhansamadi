@@ -62,7 +62,7 @@ for (const [platform, extension] of [["MT4", "ex4"], ["MT5", "ex5"]]) {
     assert.deepEqual(ctx.calls.map(c => c.type), ["video", "document", "document"]);
     assert.equal(ctx.calls[0].from, "-1003927858965");
     assert.equal(ctx.calls[0].messageId, 628);
-    assert.equal(ctx.calls[0].opts.caption, "آموزش كامل SSProX نسخه 3\nدر اين ويديو از صفر نحوه نصب\nتا صد به امكانات اكسپرت پرداخته شده ( بسيارمهم ) حتما مشاهده كنيد\n\nفايل نصب👇");
+    assert.equal(ctx.calls[0].opts.caption, "🎬 آموزش کامل SSProX | نسخه 3\n\nدر این ویدیو، نحوه نصب و راه‌اندازی SSProX را از صفر تا صد به‌صورت کامل آموزش داده‌ایم.\n\nهمراه با معرفی قابلیت‌ها و امکانات اکسپرت.\n\n📌 پیشنهاد می‌کنیم قبل از استفاده، حتماً این آموزش را مشاهده کنید.\n\n👇 فایل‌های موردنیاز در ادامه:");
     assert.equal(ctx.calls[1].file.filename, "SSProX-v3-Guide.pdf");
     assert.ok(ctx.calls[2].file instanceof InputFile);
     assert.equal(ctx.calls[2].file.filename, `SSProX-v3.${extension}`);
