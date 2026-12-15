@@ -1,13 +1,7 @@
 // Telegram copies the existing channel video internally; no large-file download
 // or upload is needed, and the original channel caption is replaced in one call.
 export const EXPERT_VIDEO_SOURCE = Object.freeze({ chatId: "-1003927858965", messageId: 628 });
-export const EXPERT_VIDEO_CAPTION = [
-  "آموزش كامل SSProX نسخه 3",
-  "در اين ويديو از صفر نحوه نصب",
-  "تا صد به امكانات اكسپرت پرداخته شده ( بسيارمهم ) حتما مشاهده كنيد",
-  "",
-  "فايل نصب👇",
-].join("\n");
+export const EXPERT_VIDEO_CAPTION = "🎬 آموزش کامل SSProX | نسخه 3\n\nدر این ویدیو، نحوه نصب و راه‌اندازی SSProX را از صفر تا صد به‌صورت کامل آموزش داده‌ایم.\n\nهمراه با معرفی قابلیت‌ها و امکانات اکسپرت.\n\n📌 پیشنهاد می‌کنیم قبل از استفاده، حتماً این آموزش را مشاهده کنید.\n\n👇 فایل‌های موردنیاز در ادامه:";
 
 export async function sendExpertVideo(ctx) {
   return ctx.api.copyMessage(ctx.chat.id, EXPERT_VIDEO_SOURCE.chatId,
