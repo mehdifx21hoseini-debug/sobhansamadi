@@ -233,7 +233,6 @@ export function expertKeyboard() {
       { text: "📥 فایل متاتریدر ۵", callback_data: "EXPERT_MT5", style: "primary" },
     ],
     [{ text: "❓ سوالات پرتکرار", url: EXPERT_FAQ_URL }],
-    [{ text: "🏠 منوی اصلی", callback_data: "MENU_MAIN" }],
   ] };
 }
 
