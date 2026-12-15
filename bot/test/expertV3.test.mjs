@@ -6,7 +6,7 @@ import { EXPERT_VIDEO_SOURCE, EXPERT_VIDEO_CAPTION } from "../src/content/expert
 import { InputFile } from "grammy";
 import { expertKeyboard, sendExpert, sendExpertGuide, sendExpertVideos, handleExpertPlatform } from "../src/contentMenus.js";
 import { upsertContent, upsertTextContent } from "../src/content/store.js";
-import { sendExpertReleaseAsset } from "../src/content/expertRelease.js";
+import { EXPERT_RELEASE, sendExpertReleaseAsset } from "../src/content/expertRelease.js";
 
 async function context({ video = true } = {}) {
   const raw = new DatabaseSync(":memory:");
@@ -29,6 +29,7 @@ async function context({ video = true } = {}) {
   for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_V3_${p}_FA_FILE`, fileId: `old-persian-${p}`, fileType: "document" });
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_ORIGINAL_PDF", fileId: "old-original-guide", fileType: "document" });
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_NAMED_PDF", fileId: "old-spaced-version-guide", fileType: "document" });
+  for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_V3_${p}_ORIGINAL_FILE`, fileId: `outdated-binary-${p}`, fileType: "document" });
   const ctx = { env, from: { id: 42, username: "test" }, chat: { id: 42 }, calls,
     reply: async (text, opts) => { calls.push({ type: "text", text, opts }); },
     replyWithPhoto: async (photo, opts) => { calls.push({ type: "photo", photo, opts }); },
@@ -128,9 +129,9 @@ test("unavailable official video reports failure and still delivers platform fil
 });
 test("new channel upload overrides bundled asset, hidden asset stays hidden, invalid platform sends nothing", async () => {
   const ctx = await context();
-  await upsertContent(ctx.env, { contentId: "EXPERT_V3_MT4_ORIGINAL_FILE", fileId: "replacement", fileType: "document" });
+  await upsertContent(ctx.env, { contentId: EXPERT_RELEASE.MT4.id, fileId: "replacement", fileType: "document" });
   await sendExpertReleaseAsset(ctx, "MT4"); assert.equal(ctx.calls[0].file, "replacement");
-  ctx.env.DB.raw.exec("UPDATE content_library SET hidden=1 WHERE content_id='EXPERT_V3_MT4_ORIGINAL_FILE'");
+  ctx.env.DB.raw.prepare("UPDATE content_library SET hidden=1 WHERE content_id=?").run(EXPERT_RELEASE.MT4.id);
   await assert.rejects(sendExpertReleaseAsset(ctx, "MT4")); assert.equal(ctx.calls.length, 1);
   await handleExpertPlatform(ctx, "MT6"); assert.equal(ctx.calls.length, 1);
 });
