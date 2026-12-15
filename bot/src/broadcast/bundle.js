@@ -38,6 +38,10 @@ export async function attemptRecipient(env,job,row,{isRunning,pace,intervalMs,ma
   const grouped=groupable(messages)&&row.parts.every(p=>p.status==='pending');
   const requests=grouped?[{group:true,indices:messages.map((_,i)=>i)}]:messages.map((_,i)=>({group:false,indices:[i]})).filter(r=>row.parts[r.indices[0]].status==='pending');
   for(const request of requests.slice(0,maxRequests)) {
+    if (!request.group && row.parts.slice(0, request.indices[0]).some(p => p.status !== 'sent' || !p.message_id)) {
+      blockPending('skipped');
+      return finish();
+    }
     if(!(await isRunning())) return finish({stop:true});
     const started=Date.now();let body;
     try {

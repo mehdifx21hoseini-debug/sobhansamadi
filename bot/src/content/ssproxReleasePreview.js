@@ -1,4 +1,4 @@
-// Preview only. This module is not registered with any scheduler or audience queue.
+import { confirmBroadcast, ensureBroadcastSchema, getBroadcast } from '../broadcast/store.js';
 import { OWNER_ID } from "../owner.js";
 import { memberFetch } from "../channelMembership.js";
 import { ensureConfig, readConfig, writeConfig } from "./channel.js";
@@ -76,4 +76,25 @@ export async function sendReleaseOwnerPreview(env) {
     }
   }
   return releasePreviewStatus(env);
+}
+
+// One fixed ID across retries. Only the authenticated POST can start this pair.
+export async function approvedRelease(env, start, now = Date.now()) {
+  const id = '20261215a159';
+  await ensureBroadcastSchema(env);
+  let job = await getBroadcast(env,id);
+  if (start && (!job || job.status === 'draft')) {
+    if (new Date(now + 210*60000).toISOString().slice(0,10) !== '2026-12-15' ||
+        (await releasePreviewStatus(env)).state !== 'complete') return {status:'unavailable'};
+    const messages = RELEASE_MESSAGES.map((text,i)=>({kind:'text',payload:{
+      text, ...(i===1 ? {reply_markup:{inline_keyboard:[[RELEASE_BUTTON]]}} : {})
+    }}));
+    const payload = JSON.stringify({messages});
+    await env.DB.prepare("INSERT OR IGNORE INTO telegram_broadcasts(id,owner_id,source_chat,source_message,created_at,kind,payload) VALUES (?,?,'',0,?,'bundle',?)")
+      .bind(id,OWNER_ID,now,payload).run();
+    job = await getBroadcast(env,id);
+    if (job.payload !== payload) throw Error('Unexpected release payload');
+    return confirmBroadcast(env,id,OWNER_ID,2);
+  }
+  return {started:false,job};
 }
