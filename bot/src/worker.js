@@ -1,4 +1,5 @@
 import { approvedRelease, releasePreviewStatus, sendReleaseOwnerPreview } from "./content/ssproxReleasePreview.js";
+import {FOLLOWUP_CRON,activateFollowup,followupStatus,sweepFollowup} from './support/followup.js';
 import { expertVideoStatus } from "./content/expertVideo.js";
 import {businessStudentStatus} from './businessStudent/operations.js';
 import {archiveInventory,upgradeRegisteredArchives,selfTestArchive,ARCHIVE_REQUIRED_UPDATES} from './studentImport/archiveOperations.js';
@@ -151,7 +152,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-168-ssprox-v3-knowledge";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-169-support-owner-followup";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -853,6 +854,15 @@ async function handleAdmin(request, url, env) {
       schemas: registeredSchemas(),
       result,
     });
+  }
+
+  if (url.pathname === '/admin/support-followup') {
+    if (request.method === 'GET') return json({build:BUILD,...await followupStatus(env)});
+    if (request.method !== 'POST') return json({ok:false,error:'Method not allowed'},405);
+    const action=url.searchParams.get('action');
+    if (action==='enable') return json({build:BUILD,...await activateFollowup(env)});
+    if (action==='sweep') return json({build:BUILD,...await sweepFollowup(env)});
+    return json({ok:false,error:'Unknown action'},400);
   }
 
   if (url.pathname === "/admin/members") {
@@ -2041,6 +2051,7 @@ export default {
       url.pathname === "/admin/ssprox-release-preview" ||
       url.pathname === "/admin/usage" ||
       url.pathname === "/admin/members" ||
+      url.pathname === "/admin/support-followup" ||
       url.pathname === "/admin/schema" ||
       url.pathname === "/admin/batch" ||
       url.pathname === "/admin/content" ||
@@ -2208,6 +2219,12 @@ export default {
     // همپوشانیِ زمانی (مثلاً دقیقه‌ی صفر که هم `*/5` و هم `*/10` را
     // برمی‌انگیزد) اشتباه نمی‌شود.
     const cron = event && event.cron ? event.cron : "";
+
+    // Separate execution keeps support reminders out of the news send budget.
+    if (cron===FOLLOWUP_CRON) {
+      ctx.waitUntil(sweepFollowup(env).catch(()=>console.error('Support follow-up sweep failed')));
+      return;
+    }
 
     // خلاصه‌ی ۷:۳۰ صبح تهران. کران کلادفلر همیشه UTC است، پس ۴:۰۰ UTC
     // دقیقاً ۷:۳۰ تهران است - و چون ایران تغییر ساعت تابستانی ندارد،

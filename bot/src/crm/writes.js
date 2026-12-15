@@ -7,6 +7,7 @@
 // نمی‌فهمید چرا. اینجا از یک تابع می‌گذرد، پس جا انداختنش سخت‌تر است.
 
 import { normalizePhone } from "./intake.js";
+import { ensureFollowupSchema } from '../support/followup.js';
 
 const nowIso = () => new Date().toISOString();
 
@@ -502,7 +503,8 @@ export async function replyTicket(env, body, actor, send) {
     .first();
   if (!ticket) return bad("تیکت پیدا نشد");
 
-  await env.DB
+  await ensureFollowupSchema(env);
+  const stored = await env.DB
     .prepare(
       `INSERT INTO crm_ticket_messages (ticket_id, direction, message, admin_name, created_at)
        VALUES (?, 'out', ?, ?, ?)`
@@ -510,10 +512,20 @@ export async function replyTicket(env, body, actor, send) {
     .bind(id, message, actor || "", nowIso())
     .run();
 
+  const messageId=stored.meta.last_row_id;
+  await env.DB.prepare(`INSERT INTO support_reply_delivery
+    (message_id,ticket_id,telegram_user_id,status,created_at) VALUES(?,?,?,'pending',?)`)
+    .bind(messageId,id,ticket.telegram_user_id || null,nowIso()).run();
+
   let delivered = false;
   if (ticket.telegram_user_id && typeof send === "function") {
-    delivered = await send(ticket.telegram_user_id, message);
+    try {
+      const result=await send(ticket.telegram_user_id, message);
+      delivered=result===true || result?.ok===true;
+    } catch { delivered=false; }
   }
+  await env.DB.prepare(`UPDATE support_reply_delivery SET status=?,delivered_at=? WHERE message_id=?`)
+    .bind(delivered?'delivered':'failed',delivered?nowIso():null,messageId).run();
   return { ok: true, delivered };
 }
 
