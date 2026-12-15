@@ -30,6 +30,7 @@ async function context({ video = true } = {}) {
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_ORIGINAL_PDF", fileId: "old-original-guide", fileType: "document" });
   await upsertContent(env, { contentId: "EXPERT_V3_MANUAL_NAMED_PDF", fileId: "old-spaced-version-guide", fileType: "document" });
   for (const p of ["MT4", "MT5"]) await upsertContent(env, { contentId: `EXPERT_V3_${p}_ORIGINAL_FILE`, fileId: `outdated-binary-${p}`, fileType: "document" });
+  for (const id of ["EXPERT_V3_MT4_F6CCBE1CAC54", "EXPERT_V3_MT5_6A50ED8C2D0D"]) await upsertContent(env, { contentId: id, fileId: "previous-revision-cached", fileType: "document" });
   const ctx = { env, from: { id: 42, username: "test" }, chat: { id: 42 }, calls,
     reply: async (text, opts) => { calls.push({ type: "text", text, opts }); },
     replyWithPhoto: async (photo, opts) => { calls.push({ type: "photo", photo, opts }); },

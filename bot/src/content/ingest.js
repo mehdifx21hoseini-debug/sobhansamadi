@@ -49,6 +49,7 @@ const FIXED_CONTENT_CODES = [
   // فایل است (همان CRC، همان ۲۸٫۳ مگابایت). دو کد یعنی آکادمی باید یک
   // فایل را دو بار پست کند و دو بار هم به‌روز نگه دارد.
   "EXPERT_MANUAL_PDF",
+  "EXPERT_V3_MT4_8F357B19532E", "EXPERT_V3_MT5_EA144A7F0789",
   "EXPERT_V3_MT4_F6CCBE1CAC54", "EXPERT_V3_MT5_6A50ED8C2D0D",
   "EXPERT_V3_MT4_ORIGINAL_FILE", "EXPERT_V3_MT5_ORIGINAL_FILE",
   "EXPERT_V3_MT4_FA_FILE", "EXPERT_V3_MT5_FA_FILE",
