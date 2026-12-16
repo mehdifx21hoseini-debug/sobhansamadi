@@ -1,3 +1,4 @@
+import { videoImport } from "./videoKb.js";
 import { encryptedAiAudit } from "./aiAudit.js";
 // مسیرهای «هوش مصنوعی» برای صفحه‌ی CRM.
 //
@@ -71,6 +72,11 @@ export async function handleAiApi(request, url, env) {
   const q = url.searchParams;
 
   try {
+    if (path === "video-import") {
+      if (request.method !== "POST") return reply({ok:false},405);
+      try { return reply(await videoImport(env,q)); }
+      catch { return reply({ok:false,error:"video_import_failed"},400); }
+    }
     if (path === "encrypted-audit" && request.method === "GET") return reply(await encryptedAiAudit(env, q), 200, true);
     // همه‌ی چیزی که سرِ صفحه لازم است، در یک درخواست: کارت‌های آمار،
     // دلیل ارجاع‌ها، و دو فهرست کوتاه. سه درخواست جداگانه فقط صفحه را
