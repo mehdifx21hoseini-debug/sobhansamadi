@@ -22,7 +22,7 @@ async function start(env, publicKey) {
   return {ok:true,id,wrapped:encode(wrapped)};
 }
 
-async function unpack(env, id, chunk) {
+export async function unpack(env, id, chunk) {
   const row = await env.DB.prepare("SELECT secret FROM kb_transfer WHERE id=? AND expires>?")
     .bind(id, Date.now()).first();
   if (!row || !chunk || chunk.length > 15000) throw Error();
