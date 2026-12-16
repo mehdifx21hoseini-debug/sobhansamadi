@@ -6,13 +6,17 @@ import {OWNER_ID,OWNER_IDS,isOwner} from '../src/owner.js';
 import {writeConfig} from '../src/content/channel.js';
 import {createSupportTicket} from '../src/db.js';
 import {ensureCrmSchema} from '../src/crm/schema.js';
-import {FOLLOWUP_KEY,FOLLOWUP_MANAGERS_KEY,followupManagers,registerFollowupManagers,
+import {FOLLOWUP_KEY,FOLLOWUP_MANAGERS_KEY,followupManagers,followupResponders,registerFollowupManagers,
   resolveFollowupManagers,sweepFollowup,acknowledgeFollowup,ensureFollowupSchema} from '../src/support/followup.js';
 import {ensureSupportRoutes,rememberSupportRoute} from '../src/support/routes.js';
 import {enqueueSupportNotice,drainSupportNotices,supportConversationMiddleware,supportConversationCallback} from '../src/support/conversation.js';
 import {createBot} from '../src/bot.js';
+import {refreshPrivateSupportCards,preparePrivateReplyTest} from '../src/support/maintenance.js';
+import {supportCardParts} from '../src/support/cards.js';
+import {isCertAdmin} from '../src/owner.js';
+import {isInvestorAdmin} from '../src/studentImport/archiveAccess.js';
 
-const MENTOR='6741468260',OTHER='5501001',MANAGERS=[OWNER_ID,MENTOR,OTHER];
+const MENTOR='6600005',OTHER='6600003',OBSERVERS=[OWNER_ID,'6741468260',OWNER_IDS[1]],MANAGERS=[...OBSERVERS,MENTOR,OTHER];
 const USERS=Array.from({length:10},(_,i)=>String(900000000+i));
 async function fixture(t){
  const raw=new DatabaseSync(':memory:');let queries=0,seq=500;
@@ -20,20 +24,21 @@ async function fixture(t){
  const schema=fs.readFileSync(new URL('../schema.sql',import.meta.url),'utf8');
  for(const table of ['support_tickets','phone_book','leads','user_state'])raw.exec(schema.match(new RegExp('CREATE TABLE IF NOT EXISTS '+table+' \\([^]*?\\);'))[0]);
  raw.exec('ALTER TABLE user_state ADD COLUMN blocked_at TEXT');
- raw.prepare("INSERT INTO phone_book(telegram_user_id,phone,username,created_at,updated_at) VALUES(?,'synthetic',?,'2026-01-01','2026-01-01')").run(OTHER,'@sbhnsmdd');
+ const phone=raw.prepare("INSERT INTO phone_book(telegram_user_id,phone,username,created_at,updated_at) VALUES(?,'synthetic',?,'2026-01-01','2026-01-01')");
+ phone.run(MENTOR,'@samadiforex5');phone.run(OTHER,'@samadiforex3');
  const DB={prepare(sql){let args=[];const st={bind(...a){args=a;return st},async run(){queries++;const r=raw.prepare(sql).run(...args);return{meta:{changes:Number(r.changes),last_row_id:Number(r.lastInsertRowid)}}},
   async first(){queries++;return raw.prepare(sql).get(...args)||null},async all(){queries++;return{results:raw.prepare(sql).all(...args)}}};return st},async batch(st){return Promise.all(st.map(s=>s.run()))}};
  const env={DB,BOT_TOKEN:'synthetic-token',supportTiming:{intervalMs:0}};
  await ensureCrmSchema(env);await ensureFollowupSchema(env);await ensureSupportRoutes(env);
  await writeConfig(env,FOLLOWUP_KEY,JSON.stringify({enabled:true,recipient:OWNER_ID,since:'2026-01-01T00:00:00Z'}));
  const calls=[],control={failed:new Set(),uncertain:new Set(),identities:new Map([
-   [OWNER_ID,'Mehdi21fx'],[MENTOR,'samadiforex1'],[OTHER,'sbhnsmdd'],[OWNER_IDS[1],'unlisted_owner']])};
+   [OWNER_ID,'Mehdi21fx'],['6741468260','samadiforex1'],[OWNER_IDS[1],'sbhnsmdd'],[MENTOR,'samadiforex5'],[OTHER,'samadiforex3']])};
  const original=globalThis.fetch;
  globalThis.fetch=async(url,init)=>{
   const method=String(url).split('/').pop(),body=JSON.parse(init.body||'{}');calls.push({method,body});
   if(method==='getChatMember')return Response.json({ok:true,result:{status:'member'}});
   if(method==='getChat')return Response.json({ok:true,result:{id:Number(body.chat_id),type:'private',username:control.identities.get(String(body.chat_id))||'unlisted'}});
-  assert.ok(['sendMessage','copyMessage'].includes(method),method);
+  assert.ok(['sendMessage','copyMessage','editMessageText','editMessageCaption'].includes(method),method);
   if(control.uncertain.has(String(body.chat_id)))throw Error('Synthetic timeout');
   const ok=!control.failed.has(String(body.chat_id)),result={message_id:seq++};calls.at(-1).result=result;
   return Response.json({ok,result});
@@ -56,17 +61,18 @@ test('requested handles are verified against Telegram and pinned to numeric supp
  const f=await fixture(t);
  const result=await registerFollowupManagers(f.env);assert.deepEqual(result.unresolved,[]);
  assert.deepEqual((await followupManagers(f.env)).map(m=>m.id),MANAGERS);
+ assert.deepEqual((await followupResponders(f.env)).map(m=>m.id),MANAGERS);
  assert.equal(isOwner({from:{id:Number(MENTOR)}}),false);assert.equal(isOwner({from:{id:Number(OTHER)}}),false);
- assert.deepEqual(f.calls.filter(c=>c.method==='sendMessage').map(c=>c.body.chat_id),[MENTOR,OTHER]);
- await registerFollowupManagers(f.env);assert.equal(f.calls.filter(c=>c.method==='sendMessage').length,2);
+ assert.deepEqual(f.calls.filter(c=>c.method==='sendMessage').map(c=>c.body.chat_id),['6741468260',OWNER_IDS[1],MENTOR,OTHER]);
+ await registerFollowupManagers(f.env);assert.equal(f.calls.filter(c=>c.method==='sendMessage').length,4);
  f.control.identities.set(OTHER,'changed_username');
- assert.equal((await resolveFollowupManagers(f.env)).find(m=>m.username==='sbhnsmdd').verified,false);
+ assert.equal((await resolveFollowupManagers(f.env)).find(m=>m.username==='samadiforex3').verified,false);
 });
 
-test('only the three private accounts receive immediate notices; retrying one failure never resends successful notices',async t=>{
+test('only allowlisted private accounts receive notices; retrying one failure never resends successful notices',async t=>{
  const f=await fixture(t);await registerFollowupManagers(f.env);f.calls.length=0;
  const ticket=await f.add();await enqueueSupportNotice(f.env,ticket);
- f.control.failed.add(MENTOR);const r=await drainSupportNotices(f.env);assert.equal(r.sent,2);
+ f.control.failed.add(MENTOR);const r=await drainSupportNotices(f.env);assert.equal(r.sent,4);
  const sent=f.calls.filter(c=>c.method==='sendMessage');assert.deepEqual(new Set(sent.map(c=>c.body.chat_id)),new Set(MANAGERS));
  assert.ok(sent.every(c=>c.body.protect_content===true));
  f.control.failed.clear();f.calls.length=0;await drainSupportNotices(f.env,Date.now()+310000);
@@ -99,7 +105,7 @@ test('each manager can reply hours later; spoofed, copied and revoked controls c
  assert.equal(f.calls.filter(c=>c.method==='copyMessage').length,1);
 });
 
-test('student follow-ups return only to the same three managers and create one new unanswered ticket on webhook retries',async t=>{
+test('student follow-ups return only to allowlisted accounts and create one new unanswered ticket on webhook retries',async t=>{
  const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
  await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
  const route=f.raw.prepare("SELECT * FROM support_message_routes WHERE recipient_id=? AND kind='manager'").get(MENTOR);
@@ -111,7 +117,7 @@ test('student follow-ups return only to the same three managers and create one n
  const follow=f.context(USERS[0],{replyTo:prompt.message_id,messageId:123456,text:'Synthetic follow-up'});
  await f.run(follow);await f.run(follow);
  const replies=f.calls.filter(c=>c.body.text?.includes('Synthetic follow-up'));
- assert.deepEqual(new Set(replies.map(c=>c.body.chat_id)),new Set(MANAGERS));assert.equal(replies.length,3);
+ assert.deepEqual(new Set(replies.map(c=>c.body.chat_id)),new Set(MANAGERS));assert.equal(replies.length,5);
  assert.equal(f.raw.prepare("SELECT count(*) n FROM support_tickets WHERE ticket_id LIKE 'TCK-SUP-%'").get().n,1);
  const wrong=f.context(USERS[1],{replyTo:prompt.message_id});assert.equal(await f.run(wrong),true);
 });
@@ -139,16 +145,17 @@ test('10 students under concurrent load, repeated 10 rounds: zero cross-user del
   await Promise.all(tickets.map(id=>enqueueSupportNotice(f.env,id)));
   while((await drainSupportNotices(f.env)).attempted){}
   const before=f.calls.length;
-  const routes=tickets.map(id=>f.raw.prepare("SELECT * FROM support_message_routes WHERE ticket_id=? AND recipient_id=?").get(id,MENTOR));
-  await Promise.all(routes.map(r=>f.run(f.context(MENTOR,{replyTo:r.message_id,text:'Answer for '+r.user_id}))));
+  const responder=MANAGERS[round%MANAGERS.length];
+  const routes=tickets.map(id=>f.raw.prepare("SELECT * FROM support_message_routes WHERE ticket_id=? AND recipient_id=?").get(id,responder));
+  await Promise.all(routes.map(r=>f.run(f.context(responder,{replyTo:r.message_id,text:'Answer for '+r.user_id}))));
   const deliveries=f.calls.slice(before).filter(c=>c.method==='copyMessage');assert.equal(deliveries.length,10);
   for(const c of deliveries){
-   const input=f.raw.prepare("SELECT user_id FROM support_relay_jobs WHERE source_key=?").get(MENTOR+':'+c.body.message_id);
+   const input=f.raw.prepare("SELECT user_id FROM support_relay_jobs WHERE source_key=?").get(responder+':'+c.body.message_id);
    assert.equal(c.body.chat_id,input.user_id);
   }
  }
  const notices=f.calls.filter(c=>c.body.text?.startsWith('📩'));
- assert.equal(notices.length,300);assert.ok(notices.every(c=>MANAGERS.includes(c.body.chat_id)));
+ assert.equal(notices.length,500);assert.ok(notices.every(c=>MANAGERS.includes(c.body.chat_id)));
  assert.equal(f.raw.prepare("SELECT count(*) n FROM support_relay_jobs WHERE state='delivered'").get().n,100);
 });
 
@@ -159,7 +166,7 @@ test('real bot middleware routes a mentor reply to exactly its student, before A
  const info={id:424242,is_bot:true,first_name:'Synthetic',username:'Synthetic_bot'};
  const bot=createBot('synthetic-token',f.env,info,'test');f.calls.length=0;
  await bot.handleUpdate({update_id:991,message:{message_id:9991,date:Math.floor(Date.now()/1000),
-  from:{id:Number(MENTOR),is_bot:false,first_name:'Mentor',username:'samadiforex1'},chat:{id:Number(MENTOR),type:'private'},
+  from:{id:Number(MENTOR),is_bot:false,first_name:'Mentor',username:'samadiforex5'},chat:{id:Number(MENTOR),type:'private'},
   reply_to_message:{message_id:route.message_id,from:info,chat:{id:Number(MENTOR),type:'private'},date:1,text:'Support notice'},text:'Synthetic routed response'}});
  assert.equal(f.calls.filter(c=>c.method==='copyMessage').length,1);
  assert.equal(f.calls.find(c=>c.method==='copyMessage').body.chat_id,USERS[0]);
@@ -182,14 +189,95 @@ test('only the actual student can mark the problem solved or request further sup
  assert.equal(f.raw.prepare('SELECT status FROM crm_support_tickets WHERE ticket_id=?').get(id).status,'حل شده');
 });
 
-test('overdue cards are isolated per manager and a shared acknowledgement stops all three reminders',async t=>{
+test('overdue cards show the question; only a delivered bot response stops reminders for that case',async t=>{
  const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
  f.raw.prepare('UPDATE support_tickets SET created_at=? WHERE ticket_id=?').run(new Date(Date.now()-20*60000).toISOString(),id);
  f.raw.prepare('UPDATE crm_support_tickets SET created_at=? WHERE ticket_id=?').run(new Date(Date.now()-20*60000).toISOString(),id);
  f.calls.length=0;
- const q=f.queries();assert.equal((await sweepFollowup(f.env)).sent,3);assert.ok(f.queries()-q<50);
+ const q=f.queries();assert.equal((await sweepFollowup(f.env)).sent,4);assert.ok(f.queries()-q<50);
+ const notices=f.calls.filter(c=>c.body.text?.startsWith('🔔'));
+ assert.ok(notices.every(c=>c.body.text.includes('Synthetic problem')&&!c.body.text.includes(USERS[0])));
  const row=f.raw.prepare('SELECT * FROM support_followup_deliveries WHERE recipient_id=?').get(MENTOR);
  const shared=f.context(MENTOR,{replyTo:row.message_id,callback:'SUPACK:'+USERS[0]+':'+row.nonce});
  await acknowledgeFollowup(shared);
+ assert.equal(f.raw.prepare('SELECT acknowledged_through FROM support_followup_users WHERE telegram_user_id=?').get(USERS[0]).acknowledged_through,null);
+ await f.run(f.context(MENTOR,{replyTo:row.message_id}));
  assert.equal((await sweepFollowup(f.env,Date.now()+3*3600000)).sent,0);
+});
+
+test('all five get reply controls; only the two new accounts have restricted reply-only roles',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const id=await f.add();await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const notices=f.calls.filter(c=>c.body.text?.startsWith('📩'));
+ for(const c of notices){
+  assert.ok(c.body.text.includes('Synthetic problem'));assert.ok(!c.body.text.includes(USERS[0]));
+  assert.ok(!JSON.stringify(c.body.reply_markup||{}).includes('tg://'));
+  assert.equal(!!c.body.reply_markup,true);
+ }
+ for(const responder of [MENTOR,OTHER]){
+  const who={from:{id:Number(responder)}};assert.equal(isOwner(who),false);assert.equal(isCertAdmin(who),false);assert.equal(isInvestorAdmin(who),false);
+ }
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,1);
+});
+
+test('complete long questions and emoji stay readable without Telegram IDs, private handles or profile links',async t=>{
+ const text='سؤال '+('🌹<>&'.repeat(1600))+' پایان سؤال';
+ const tkt={ticket_id:'TCK-SUP-'+USERS[0]+'-17',telegram_user_id:USERS[0],telegram_username:'private_student',first_name:'Student',message:text};
+ const parts=await supportCardParts(tkt,{canReply:true});assert.ok(parts.length>1);assert.ok(parts.every(s=>s.length<=4096));
+ const restored=parts.map(p=>p.split(/(?:سؤال دانشجو:|ادامهٔ سؤال دانشجو:)\n/)[1].split('\n\n')[0]).join('');
+ assert.equal(restored,text);assert.ok(parts.at(-1).includes('پایان سؤال'));
+ const privateParts=await supportCardParts({...tkt,message:'شناسه '+USERS[0]+' @private_student https://t.me/private_student'});
+ assert.ok(!JSON.stringify(privateParts).includes(USERS[0]));assert.ok(!JSON.stringify(privateParts).includes('private_student'));
+});
+
+test('old cards are edited to show the question without contact shortcuts; refresh is bounded and repeatable',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
+ await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);f.calls.length=0;
+ const result=await refreshPrivateSupportCards(f.env);assert.equal(result.ok,true);assert.equal(result.edited,5);
+ const edits=f.calls.filter(c=>c.method==='editMessageText');assert.equal(edits.length,5);
+ for(const c of edits){
+  assert.ok(MANAGERS.includes(c.body.chat_id));assert.ok(c.body.text.includes('Synthetic problem'));
+  assert.ok(!c.body.text.includes(USERS[0]));assert.ok(!JSON.stringify(c.body).includes('tg://'));
+  assert.equal(c.body.reply_markup.inline_keyboard.length>0,true);
+ }
+ assert.equal((await refreshPrivateSupportCards(f.env)).edited,0);
+});
+
+test('replying to one delivered case never silences another unanswered question for the same student',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const first=await f.add(USERS[0],'First question'),second=await f.add(USERS[0],'Second question');
+ await enqueueSupportNotice(f.env,first);await enqueueSupportNotice(f.env,second);
+ while((await drainSupportNotices(f.env)).attempted){}
+ const route=f.raw.prepare('SELECT * FROM support_message_routes WHERE recipient_id=? AND ticket_id=?').get(MENTOR,first);
+ await f.run(f.context(MENTOR,{replyTo:route.message_id}));
+ assert.equal(f.raw.prepare("SELECT count(*) n FROM support_reply_delivery WHERE ticket_id=? AND status='delivered'").get(first).n,1);
+ assert.equal(f.raw.prepare("SELECT count(*) n FROM support_reply_delivery WHERE ticket_id=? AND status='delivered'").get(second).n,0);
+ const remaining=f.raw.prepare("SELECT count(*) n FROM support_tickets t WHERE NOT EXISTS(SELECT 1 FROM support_reply_delivery d WHERE d.ticket_id=t.ticket_id AND status='delivered')").get().n;
+ assert.equal(remaining,1);
+});
+
+test('reviewable live-test preparation targets only all five approved accounts without duplicate test notices',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);f.calls.length=0;
+ assert.equal((await preparePrivateReplyTest(f.env)).sent,5);
+ const cards=f.calls.filter(c=>c.body.text?.startsWith('📩'));
+ assert.deepEqual(new Set(cards.map(c=>c.body.chat_id)),new Set(MANAGERS));
+ assert.ok(cards.every(c=>c.body.text.includes('سؤال آزمایشی')));
+ assert.equal((await preparePrivateReplyTest(f.env)).sent,0);
+ const route=f.raw.prepare("SELECT * FROM support_message_routes WHERE recipient_id=? AND kind='manager'").get(MENTOR);
+ await f.run(f.context(MENTOR,{replyTo:route.message_id,text:'Synthetic preview response'}));
+ const delivery=f.calls.filter(c=>c.method==='copyMessage');assert.equal(delivery.length,1);assert.equal(delivery[0].body.chat_id,OWNER_ID);
+});
+
+test('new reply-only accounts cannot use broadcast, delete, certificate or archive administration in the real bot',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const info={id:424242,is_bot:true,first_name:'Synthetic',username:'Synthetic_bot'};
+ const bot=createBot('synthetic-token',f.env,info,'test');f.calls.length=0;let seq=40000;
+ for(const responder of [MENTOR,OTHER])for(const command of ['/broadcast','/delete','/cert','/student_excel']){
+  await bot.handleUpdate({update_id:seq++,message:{message_id:seq++,date:Math.floor(Date.now()/1000),
+   from:{id:Number(responder),is_bot:false,first_name:'Support'},chat:{id:Number(responder),type:'private'},
+   text:command,entities:[{type:'bot_command',offset:0,length:command.length}]}});
+ }
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,0);
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_relay_jobs').get().n,0);
+ assert.ok(!f.calls.some(c=>['deleteMessage','sendDocument','setMyCommands','copyMessage'].includes(c.method)));
 });
