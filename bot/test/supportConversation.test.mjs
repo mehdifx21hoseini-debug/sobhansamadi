@@ -32,7 +32,7 @@ async function fixture(t){
  const env={DB,BOT_TOKEN:'synthetic-token',supportTiming:{intervalMs:0}};
  await ensureCrmSchema(env);await ensureFollowupSchema(env);await ensureSupportRoutes(env);
  await writeConfig(env,FOLLOWUP_KEY,JSON.stringify({enabled:true,recipient:OWNER_ID,since:'2026-01-01T00:00:00Z'}));
- const calls=[],control={failed:new Set(),uncertain:new Set(),editFailed:new Set(),identities:new Map([
+ const calls=[],control={failed:new Set(),uncertain:new Set(),editFailed:new Set(),uneditable:new Set(),identities:new Map([
    [OWNER_ID,'Mehdi21fx'],['6741468260','samadiforex1'],[OWNER_IDS[1],'sbhnsmdd'],[MENTOR,'samadiforex5'],[OTHER,'samadiforex3']])};
  const original=globalThis.fetch;
  globalThis.fetch=async(url,init)=>{
@@ -40,7 +40,8 @@ async function fixture(t){
   if(method==='getChatMember')return Response.json({ok:true,result:{status:'member'}});
   if(method==='getChat')return Response.json({ok:true,result:{id:Number(body.chat_id),type:'private',username:control.identities.get(String(body.chat_id))||'unlisted'}});
   if(method==='setMyCommands')return Response.json({ok:true,result:true});
-  assert.ok(['sendMessage','copyMessage','editMessageText','editMessageCaption','editMessageReplyMarkup'].includes(method),method);
+  assert.ok(['sendMessage','copyMessage','editMessageText','editMessageCaption','editMessageReplyMarkup','deleteMessage'].includes(method),method);
+  if(method.startsWith('edit')&&control.uneditable.has(Number(body.message_id)))return Response.json({ok:false,error_code:400,description:"Bad Request: message can't be edited"});
   if(control.uncertain.has(String(body.chat_id)))throw Error('Synthetic timeout');
   const ok=!control.failed.has(String(body.chat_id)) && !(method.startsWith('edit')&&control.editFailed.has(String(body.chat_id))),result={message_id:seq++};calls.at(-1).result=result;
   return Response.json({ok,result});
@@ -369,4 +370,20 @@ test('multipart questions prioritize the actionable last card for every staff me
  const edits=f.calls.filter(c=>c.method==='editMessageReplyMarkup');assert.equal(edits.length,5);
  for(const r of routes)assert.ok(edits.some(c=>c.body.chat_id===r.recipient_id&&c.body.message_id===r.message_id));
  assert.ok(f.raw.prepare("SELECT COUNT(*) n FROM support_card_updates WHERE state='pending'").get().n>0,'old non-actionable parts are persisted for later synchronization');
+});
+
+test('uneditable ForceReply prompts are removed only after delivery; question reports and student messages are preserved',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
+ await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const route=f.raw.prepare("SELECT * FROM support_message_routes WHERE recipient_id=? AND ticket_id=?").get(MENTOR,id);
+ await supportConversationCallback(f.context(MENTOR,{replyTo:route.message_id,callback:'SUPREPLY:'+route.nonce}));
+ const draft=f.raw.prepare("SELECT * FROM support_message_routes WHERE ticket_id=? AND kind='manager' AND nonce IS NULL").get(id);
+ f.control.uneditable.add(draft.message_id);f.calls.length=0;
+ await f.run(f.context(MENTOR,{replyTo:route.message_id}));
+ assert.ok(!f.calls.some(c=>c.method==='deleteMessage'));
+ const result=await drainAnsweredSupportCards(f.env);assert.equal(result.failed,0);assert.equal(result.pending,0);
+ const deletes=f.calls.filter(c=>c.method==='deleteMessage');assert.equal(deletes.length,1);
+ assert.deepEqual(deletes[0].body,{chat_id:MENTOR,message_id:draft.message_id});
+ const reports=f.raw.prepare("SELECT message_id FROM support_message_routes WHERE ticket_id=? AND nonce IS NOT NULL").all(id);
+ assert.ok(!reports.some(r=>r.message_id===draft.message_id));
 });
