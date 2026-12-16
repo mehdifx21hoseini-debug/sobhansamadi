@@ -57,6 +57,26 @@ function decide(parsed) {
   };
 }
 
+// Cite only rows both retrieved for this turn and reported as used by the model.
+// Read times from trusted row metadata, never from chat history or model text.
+export function videoSources(result, selected) {
+  if (result.needsHuman || result.isOffTopic) return "";
+  const sources = new Map();
+  for (const row of selected) {
+    if (!result.matchedKbIds.includes(row.id)) continue;
+    const match = /\[(SS|PAY)-K[0-9]{3} \| (\d\d:[0-5]\d)–\d\d:[0-5]\d\]$/.exec(row.answer);
+    if (!match) continue;
+    const name = match[1] === "SS" ? "SSProX V3" : "واریز و برداشت";
+    if (row.category !== "ویدیو · " + name) continue;
+    if (!sources.has(name)) sources.set(name, new Set());
+    const times = sources.get(name);
+    if (times.size < 3) times.add(match[2]);
+  }
+  return Array.from(sources, ([name,times]) =>
+    "🎬 آموزش " + name + " · " + Array.from(times).sort().join("، ")
+  ).join("\n");
+}
+
 /**
  * @returns {Promise<null|{answer, needsHuman, reason, matchedKbIds, history}>}
  *   null یعنی «دستیار در دسترس نیست» - نه اینکه سوال بی‌جواب است. صداکننده
@@ -106,5 +126,9 @@ export async function askFaq(env, { question, user, history, currentFlow, curren
     .concat([{ q: question, a: result.answer }])
     .slice(-MAX_HISTORY_TURNS);
 
+  const sources = videoSources(result, selected);
+  if (sources && result.answer.length + sources.length + 2 <= 4096) {
+    result.answer += "\n\n" + sources;
+  }
   return { ...result, history: { ai_history: updatedHistory } };
 }

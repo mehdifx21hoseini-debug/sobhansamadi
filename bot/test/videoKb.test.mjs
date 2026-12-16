@@ -77,3 +77,18 @@ test('encrypted transfer rejects tampered, closed and expired batches and does n
   assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM kb_transfer').get().n,0);
   await assert.rejects(call({op:'write',id,chunk}));
 });
+
+import { videoSources } from "../src/ai/faq.js";
+test("video timestamps only come from matched, retrieved rows and skip escalations",()=>{
+  const selected=[
+    {id:5,category:"ویدیو · SSProX V3",answer:"مثال [SS-K005 | 21:54–22:01]"},
+    {id:8,category:"ویدیو · واریز و برداشت",answer:"مثال [PAY-K003 | 47:04–47:05]"},
+    {id:9,category:"متفرقه",answer:"[SS-K007 | 08:02–08:04]"},
+    {id:12,category:"ویدیو · SSProX V3",answer:"مثال [SS-K008 | 21:54–21:55]"}
+  ];
+  const result={matchedKbIds:[5,9,12,9000]};
+  assert.equal(videoSources(result,selected),"🎬 آموزش SSProX V3 · 21:54");
+  assert.equal(videoSources({...result,needsHuman:true},selected),"");
+  assert.equal(videoSources({...result,isOffTopic:true},selected),"");
+  assert.equal(videoSources({matchedKbIds:[8]},selected),"🎬 آموزش واریز و برداشت · 47:04");
+});
