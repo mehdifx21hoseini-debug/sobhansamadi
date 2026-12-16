@@ -1,3 +1,5 @@
+import { OWNER_ID } from '../owner.js';
+import { bareSupport } from './entry.js';
 import {followupManagers,followupResponders,FOLLOWUP_KEY} from './followup.js';
 import {supportCardParts,supportReplyKeyboard} from './cards.js';
 import {ensureSupportRoutes,rememberSupportRoute,waitSupportSlot} from './routes.js';
@@ -28,7 +30,7 @@ export async function enqueueSupportNotice(env,ticketId,source={}){
   if(!p?.enabled)return false;
   await ensureSupportRoutes(env);
   const t=await ticket(env,ticketId);
-  if(!t || Date.parse(t.created_at)<Date.parse(p.since))return false;
+  if(!t || bareSupport(t.message) || Date.parse(t.created_at)<Date.parse(p.since))return false;
   for(const m of await followupManagers(env))await env.DB.prepare(`INSERT OR IGNORE INTO support_notice_jobs
     (ticket_id,recipient_id,created_at,source_chat_id,source_message_id,media) VALUES(?,?,?,?,?,?)`)
     .bind(ticketId,m.id,t.created_at,source.chat_id?String(source.chat_id):null,source.message_id||null,source.media?1:0).run();
@@ -54,7 +56,7 @@ export async function drainSupportNotices(env,now=Date.now()){
   const managers=await followupManagers(env),allowed=new Set(managers.map(m=>m.id));
   const responders=new Set((await followupResponders(env)).map(m=>m.id));
   const {results}=await env.DB.prepare(`SELECT * FROM support_notice_jobs WHERE state='pending'
-    AND lease_until<=? ORDER BY created_at,ticket_id,recipient_id LIMIT 5`).bind(now).all();
+    AND lease_until<=? ORDER BY created_at,ticket_id,(recipient_id=?) DESC,recipient_id LIMIT 5`).bind(now,OWNER_ID).all();
   let attempted=0,sent=0;
   for(const job of results||[]){
     if(!allowed.has(job.recipient_id))continue;
@@ -64,7 +66,7 @@ export async function drainSupportNotices(env,now=Date.now()){
     if(!lease)continue;
     attempted++;
     const t=await ticket(env,job.ticket_id);
-    if(!t){await env.DB.prepare("UPDATE support_notice_jobs SET state='missing' WHERE ticket_id=? AND recipient_id=?")
+    if(!t || bareSupport(t.message)){await env.DB.prepare("UPDATE support_notice_jobs SET state='missing' WHERE ticket_id=? AND recipient_id=?")
       .bind(job.ticket_id,job.recipient_id).run();continue;}
     const key=nonce();let out;
     const canReply=responders.has(job.recipient_id);

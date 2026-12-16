@@ -1,3 +1,4 @@
+import { sendQuestionReport } from './support/daily.js';
 import { dowNotice } from "./broadcast/dowNotice.js";
 import { unpack as unpackNotice } from "./admin/videoKb.js";
 import { approvedRelease, releasePreviewStatus, sendReleaseOwnerPreview } from "./content/ssproxReleasePreview.js";
@@ -157,7 +158,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-177-dow-notice";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-178-support-guide";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -2244,6 +2245,7 @@ export default {
 
     // Separate execution keeps private support reminders out of the news send budget.
     if (cron===FOLLOWUP_CRON) {
+      ctx.waitUntil(sendQuestionReport(env).catch(()=>console.error('Question report delivery failed')));
       ctx.waitUntil((async()=>{
         const completed=await drainAnsweredSupportCards(env);
         if(completed.attempted)return;

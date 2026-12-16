@@ -387,3 +387,121 @@ test('uneditable ForceReply prompts are removed only after delivery; question re
  const reports=f.raw.prepare("SELECT message_id FROM support_message_routes WHERE ticket_id=? AND nonce IS NOT NULL").all(id);
  assert.ok(!reports.some(r=>r.message_id===draft.message_id));
 });
+
+import { answerQuestion, guideCallback } from '../src/support.js';
+import { getUserState } from '../src/db.js';
+import { guidance, guideRows, guideReply } from '../src/support/guidance.js';
+import { sendQuestionReport, dailyQuestions } from '../src/support/daily.js';
+import { logAnswer } from '../src/ai/log.js';
+
+test('empty support commands and support button ask for a real question without a ticket or a log',async t=>{
+ const f=await fixture(t);
+ const info={id:424242,is_bot:true,first_name:'Synthetic',username:'Synthetic_bot'};
+ const bot=createBot('synthetic-token',f.env,info,'test');
+ let seq=51;
+ for(const text of ['/support','/SUPPORT@Synthetic_bot','💬 پشتیبانی','/support   ']){
+  await bot.handleUpdate({update_id:seq++,message:{message_id:seq++,date:1,
+   from:{id:Number(USERS[0]),is_bot:false,first_name:'Synthetic'},chat:{id:Number(USERS[0]),type:'private'},text}});
+  const reply=f.calls.filter(c=>c.method==='sendMessage').at(-1).body.text;
+  assert.match(reply,/من اینجا هستم/);assert.doesNotMatch(reply,/منتور|هوش مصنوعی|۰۹|091|تیم/);
+ }
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,0);
+ assert.equal(f.raw.prepare("SELECT count(*) n FROM sqlite_master WHERE name='ai_log'").get().n,0);
+ const ticket=await f.add(USERS[0],'/support');
+ assert.equal(await enqueueSupportNotice(f.env,ticket),false);
+ assert.equal((await sweepFollowup(f.env,Date.now()+12*3600000)).sent,0);
+});
+
+test('a real question after /support reaches owner first, users receive video not old human promises',async t=>{
+ const f=await fixture(t); await registerFollowupManagers(f.env);f.calls.length=0;
+ const c=f.context(USERS[0],{text:'/support نصب اکسپرت چطوریه؟'});
+ c.replyWithChatAction=async()=>{};
+ await answerQuestion(c,null,true,async(_,{question})=>{
+  assert.equal(question,'نصب اکسپرت چطوریه؟');
+  return {needsHuman:true,answer:'به پشتیبانی ارسال شد و طی ۲۴ ساعت کاری پاسخ می‌گیرید.'};
+ });
+ assert.equal(f.calls.find(c=>c.method==='sendMessage').body.chat_id,OWNER_ID);
+ const reply=f.calls.filter(c=>c.method==='sendMessage').at(-1).body;
+ assert.match(reply.text,/ویدیوی آموزش/);assert.doesNotMatch(reply.text,/منتور|۲۴|شماره/);
+ assert.equal(reply.reply_markup.inline_keyboard[0][0].callback_data,'EXPERT_VIDEOS');
+ const click=reply.reply_markup.inline_keyboard[1][0].callback_data;
+ const other=f.context(USERS[1],{callback:click});
+ await guideCallback(other);assert.match(other.answers[0],/تمام/);
+ await guideCallback(f.context(USERS[0],{callback:click}));
+ const next=f.calls.filter(c=>c.method==='sendMessage').at(-1).body;
+ assert.match(next.text,/دانشجوی مجموعه آموزشی پیشرفته/);
+ const yes=next.reply_markup.inline_keyboard[0][0].callback_data;
+ await guideCallback(f.context(USERS[0],{callback:yes}));
+ assert.match(f.calls.filter(c=>c.method==='sendMessage').at(-1).body.text,/منتور/);
+ const replay=f.context(USERS[0],{callback:yes});
+ await guideCallback(replay);assert.match(replay.answers[0],/تمام/);
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,1);
+});
+
+test('free text and keyboard responses route non-students to the same tutorial without phone or mentor',async t=>{
+ const f=await fixture(t);
+ const c=f.context(USERS[0],{text:'روش واریز چیه؟'});
+ c.replyWithChatAction=async()=>{};
+ const run=async(text)=>{
+  c.message.text=text;
+  await answerQuestion(c,await getUserState(f.env,c.from.id),false,async()=>({answer:'راهنمای آموزشی',needsHuman:false}));
+  return f.calls.filter(c=>c.method==='sendMessage').at(-1).body;
+ };
+ assert.match((await run(c.message.text)).text,/واریز و برداشت/);
+ assert.match((await run('من ویدیو رو دیدم نفهمیدم')).text,/دانشجوی/);
+ const review=await run('نه');
+ assert.doesNotMatch(review.text,/منتور|تماس|091/);assert.match(review.text,/دیگه/);
+ assert.equal(review.reply_markup.inline_keyboard[0][0].callback_data,'BROKER_VID|DEPOSIT');
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,1);
+ assert.equal(f.raw.prepare('SELECT reason FROM ai_log').get().reason,'after_video');
+});
+
+test('no premature referral, outdated KB suppressed, account issue gets contact and temporary outage can retry',async t=>{
+ const f=await fixture(t);
+ const unresolved={needsHuman:true,answer:'از منتورتون بپرسید'};
+ const signup=await guidance(f.env,unresolved,'ثبت نام در بروکر');
+ assert.equal(guideRows(signup)[0][0].callback_data,'BROKER_VID|SIGNUP');
+ assert.doesNotMatch(signup.answer,/منتور|تماس/);
+ const watched=await guidance(f.env,unresolved,'ویدیوی اکسپرت رو دیدم ولی متوجه نشدم');
+ assert.equal(watched.step,'student');
+ assert.match(guideReply(watched,'بله').answer,/منتور/);
+ assert.equal(guideReply(watched,'شاید').step,'student');
+ assert.equal(guideReply({...watched,expires:1},'بله'),null);
+ assert.doesNotMatch(guideReply(watched,'خیر').answer,/منتور|تماس/);
+ const fallback=await guidance(f.env,unresolved,'واریز کردم پول نرسید');
+ assert.match(fallback.answer,/09121575569/);assert.match(fallback.answer,/یکشنبه تا جمعه/);
+ assert.doesNotMatch((await guidance(f.env,null,'چطور راهنمایی بگیرم؟')).answer,/تماس|منتور/);
+ assert.doesNotMatch((await guidance(f.env,unresolved,'ویدیو رو دیدم نفهمیدم')).answer,/تماس|منتور/);
+});
+
+test('private daily workbook excludes bare support, pages all questions, respects Tehran midnight and sends once',async t=>{
+ const f=await fixture(t);
+ const now=Date.parse('2026-12-16T20:32:00Z');
+ await logAnswer(f.env,{userId:USERS[0],question:'/support',answer:'old',needsHuman:true});
+ f.raw.exec("UPDATE ai_log SET created_at='2026-12-16T10:31:00.000Z'");
+ const add=f.raw.prepare('INSERT INTO ai_log(telegram_user_id,question,answer,needs_human,vote,created_at) VALUES(?,?,?,?,?,?)');
+ for(let i=0;i<215;i++) add.run(USERS[i%2],'سؤال '+i,'synthetic',1,null,'2026-12-16T10:00:00.000Z');
+ add.run(USERS[0],'startIn','private@example.com',0,-1,'2026-12-15T20:30:00.000Z');
+ add.run(USERS[0],'endOut','bad',0,1,'2026-12-16T20:30:00.000Z');
+ const calls=[],original=globalThis.fetch;
+ globalThis.fetch=async(url,init)=>{
+  if(!String(url).endsWith('/sendDocument'))return original(url,init);
+  calls.push(init.body);return Response.json({ok:true,result:{message_id:99}});
+ };
+ await Promise.all(Array.from({length:5},()=>sendQuestionReport(f.env,now)));
+ await sendQuestionReport(f.env,now+6*60000);
+ assert.equal(calls.length,1);
+ const doc=calls[0];
+ assert.equal(doc.get('chat_id'),OWNER_ID);
+ assert.equal(doc.get('protect_content'),'true');
+ assert.match(doc.get('caption'),/216 پیام از 2 کاربر/);
+ assert.match(doc.get('caption'),/2026-12-16/);
+ const xml=await doc.get('document').text();
+ assert.match(xml,/startIn/);assert.match(xml,/سؤال 214/);
+ assert.doesNotMatch(xml,/endOut|\/support|private@example|900000000/);
+ let delivered=0;
+ for(const [id,chat,type] of [[OWNER_IDS[1],OWNER_IDS[1],'private'],[OWNER_ID,'-1','group'],[MENTOR,OWNER_ID,'private'],[OWNER_ID,OWNER_ID,'private']]){
+  await dailyQuestions({...f.context(id,{chat,type}),replyWithDocument:async()=>delivered++});
+ }
+ assert.equal(delivered,1);
+});

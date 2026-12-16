@@ -145,15 +145,16 @@ async function policy(env) {
 // CRM message, assigning a staff member or an AI answer does not count.
 const CANDIDATES = `WITH tickets AS (
   SELECT ticket_id, telegram_user_id, telegram_username, first_name, last_name,
-    status, created_at FROM crm_support_tickets
+    status, created_at, message FROM crm_support_tickets
   UNION ALL
   SELECT s.ticket_id, s.telegram_user_id, s.telegram_username, s.first_name, s.last_name,
-    s.status, s.created_at FROM support_tickets s
+    s.status, s.created_at, s.message FROM support_tickets s
     WHERE NOT EXISTS (SELECT 1 FROM crm_support_tickets c WHERE c.ticket_id=s.ticket_id)
 ), pending AS (
   SELECT t.* FROM tickets t
   LEFT JOIN support_followup_users f ON f.telegram_user_id=t.telegram_user_id
   WHERE julianday(t.created_at)>=julianday(?) AND julianday(t.created_at)<=julianday(?)
+    AND lower(trim(coalesce(t.message,''),char(9,10,13,32))) NOT IN ('/support','/support@sobhansamadiacademy_bot')
     AND t.telegram_user_id GLOB '[1-9]*' AND t.telegram_user_id NOT GLOB '*[^0-9]*'
     AND lower(trim(coalesce(t.status,''))) NOT IN
       ('closed','resolved','answered','done','completed','بسته','حل شده','حل‌شده','پاسخ داده شد','بسته شده')
