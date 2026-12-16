@@ -2,6 +2,7 @@
 // Only wrapped keys, authenticated ciphertext and aggregate counts cross them.
 import { ensureSourceSchema } from "../ai/source.js";
 import { loadKb, invalidateKbCache } from "../ai/kb.js";
+import { askFaq } from "../ai/faq.js";
 import { rank } from "../ai/retrieval.js";
 
 const titles = { SS: "SSProX V3", PAY: "واریز و برداشت" };
@@ -74,6 +75,24 @@ export async function videoImport(env, params) {
   const id = params.get("id");
   switch (params.get("op")) {
     case "status": return status(env);
+    case "check": {
+      // Fixed synthetic questions only. No chat delivery or ticket creation.
+      const checks = [
+        ["SSProX", "طبق ویدیوی اکسپرت SSProX تلورانس گرد کردن حجم در مثال ریسک ۱۰ دلاری چطور کار می‌کند؟", /[۶6]/, /[۱1][۲2]/],
+        ["واریز و برداشت", "طبق ویدیوی واریز و برداشت چرا پیشوند 0x به تنهایی برای تشخیص شبکه کافی نیست؟", /بپ|بی[ ‌]?ای|bep/i, /ای[ ‌]?آر|اتر|erc/i]
+      ];
+      const kb = await loadKb(env);
+      const results = [];
+      for (const [title,question,a,b] of checks) {
+        const r = await askFaq(env, {question, user:{id:0}, history:[]});
+        const cited = kb.rows.filter(x => r?.matchedKbIds.includes(x.id) && x.category?.startsWith("ویدیو · "+title));
+        results.push({title,answered:!!r && !r.needsHuman && !r.isOffTopic,
+          concepts:a.test(r?.answer) && b.test(r?.answer),
+          timed:/[0-9۰-۹]{1,2}:[0-9۰-۹]{2}/.test(r?.answer),
+          refs:cited.flatMap(x=>x.answer.match(/(?:SS|PAY)-K[0-9]{3}/g)||[])});
+      }
+      return {ok:true,results};
+    }
     case "start": return start(env, params.get("public_key"));
     case "write": return importVideoRows(env, await unpack(env, id, params.get("chunk")));
     case "finish":
