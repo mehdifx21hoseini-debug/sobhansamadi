@@ -15,6 +15,7 @@ import {refreshPrivateSupportCards,preparePrivateReplyTest} from '../src/support
 import {supportCardParts} from '../src/support/cards.js';
 import {isCertAdmin} from '../src/owner.js';
 import {isInvestorAdmin} from '../src/studentImport/archiveAccess.js';
+import {drainAnsweredSupportCards,reconcileAnsweredSupportCards} from '../src/support/completion.js';
 
 const MENTOR='6436689555',OTHER='6929332443',OBSERVERS=[OWNER_ID,'6741468260',OWNER_IDS[1]],MANAGERS=[...OBSERVERS,MENTOR,OTHER];
 const USERS=Array.from({length:10},(_,i)=>String(900000000+i));
@@ -31,7 +32,7 @@ async function fixture(t){
  const env={DB,BOT_TOKEN:'synthetic-token',supportTiming:{intervalMs:0}};
  await ensureCrmSchema(env);await ensureFollowupSchema(env);await ensureSupportRoutes(env);
  await writeConfig(env,FOLLOWUP_KEY,JSON.stringify({enabled:true,recipient:OWNER_ID,since:'2026-01-01T00:00:00Z'}));
- const calls=[],control={failed:new Set(),uncertain:new Set(),identities:new Map([
+ const calls=[],control={failed:new Set(),uncertain:new Set(),editFailed:new Set(),identities:new Map([
    [OWNER_ID,'Mehdi21fx'],['6741468260','samadiforex1'],[OWNER_IDS[1],'sbhnsmdd'],[MENTOR,'samadiforex5'],[OTHER,'samadiforex3']])};
  const original=globalThis.fetch;
  globalThis.fetch=async(url,init)=>{
@@ -39,9 +40,9 @@ async function fixture(t){
   if(method==='getChatMember')return Response.json({ok:true,result:{status:'member'}});
   if(method==='getChat')return Response.json({ok:true,result:{id:Number(body.chat_id),type:'private',username:control.identities.get(String(body.chat_id))||'unlisted'}});
   if(method==='setMyCommands')return Response.json({ok:true,result:true});
-  assert.ok(['sendMessage','copyMessage','editMessageText','editMessageCaption'].includes(method),method);
+  assert.ok(['sendMessage','copyMessage','editMessageText','editMessageCaption','editMessageReplyMarkup'].includes(method),method);
   if(control.uncertain.has(String(body.chat_id)))throw Error('Synthetic timeout');
-  const ok=!control.failed.has(String(body.chat_id)),result={message_id:seq++};calls.at(-1).result=result;
+  const ok=!control.failed.has(String(body.chat_id)) && !(method.startsWith('edit')&&control.editFailed.has(String(body.chat_id))),result={message_id:seq++};calls.at(-1).result=result;
   return Response.json({ok,result});
  };
  t.after(()=>{globalThis.fetch=original;raw.close()});
@@ -284,4 +285,88 @@ test('new accounts cannot use broadcast, delete, certificate assets or archive a
  const commandLists=f.calls.filter(c=>c.method==='setMyCommands');
  assert.ok(commandLists.every(c=>c.body.commands.every(command=>['start','help','cert'].includes(command.command))));
  assert.equal(isCertAdmin({from:{id:Number(OTHER)}}),true);
+});
+
+test('confirmed reply marks all five staff reports answered without changing the question or student controls',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const id=await f.add();await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const routes=f.raw.prepare("SELECT * FROM support_message_routes WHERE ticket_id=? AND kind='manager'").all(id);
+ f.calls.length=0;await f.run(f.context(MENTOR,{replyTo:routes.find(r=>r.recipient_id===MENTOR).message_id}));
+ const edits=f.calls.filter(c=>c.method==='editMessageReplyMarkup');assert.equal(edits.length,5);
+ assert.deepEqual(new Set(edits.map(c=>c.body.chat_id)),new Set(MANAGERS));
+ for(const c of edits){
+  assert.ok(routes.some(r=>r.recipient_id===c.body.chat_id&&r.message_id===c.body.message_id));
+  assert.ok(c.body.reply_markup.inline_keyboard.flat().every(b=>b.text==='✅ پاسخ داده شد'&&b.callback_data.startsWith('SUPANSWERED:')));
+ }
+ assert.ok(!f.calls.some(c=>c.method==='editMessageText'||c.method==='deleteMessage'));
+ const student=f.raw.prepare("SELECT * FROM support_message_routes WHERE kind='student' AND ticket_id=?").get(id);
+ assert.ok(!edits.some(c=>c.body.chat_id===student.recipient_id&&c.body.message_id===student.message_id));
+ const other=routes.find(r=>r.recipient_id===OTHER),before=f.calls.length;
+ const click=f.context(OTHER,{replyTo:other.message_id,callback:'SUPREPLY:'+other.nonce});
+ await supportConversationCallback(click);assert.match(click.answers[0].text,/قبلاً ارسال/);
+ assert.equal(f.calls.length,before,'stale button never opens a new answer draft');
+ const badge=f.context(OTHER,{replyTo:other.message_id,callback:'SUPANSWERED:'+other.nonce});
+ await supportConversationCallback(badge);assert.match(badge.answers[0].text,/قبلاً ارسال/);
+ await f.run(f.context(OTHER,{replyTo:other.message_id,text:'A second answer must not be sent'}));
+ assert.equal(f.calls.filter(c=>c.method==='copyMessage').length,1);
+});
+
+test('failed or uncertain replies never deactivate another staff member’s report',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
+ await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const route=f.raw.prepare("SELECT * FROM support_message_routes WHERE recipient_id=? AND ticket_id=?").get(MENTOR,id);
+ f.control.failed.add(USERS[0]);f.calls.length=0;await f.run(f.context(MENTOR,{replyTo:route.message_id}));
+ assert.ok(!f.calls.some(c=>c.method.startsWith('edit')));
+ assert.equal(f.raw.prepare('SELECT COUNT(*) n FROM support_card_updates').get().n,0);
+ f.control.failed.clear();f.control.uncertain.add(USERS[0]);await f.run(f.context(MENTOR,{replyTo:route.message_id}));
+ assert.ok(!f.calls.some(c=>c.method.startsWith('edit')));
+ const fake=f.context(OTHER,{replyTo:f.raw.prepare('SELECT message_id FROM support_message_routes WHERE recipient_id=?').get(OTHER).message_id,
+   callback:'SUPANSWERED:'+f.raw.prepare('SELECT nonce FROM support_message_routes WHERE recipient_id=?').get(OTHER).nonce});
+ await supportConversationCallback(fake);assert.match(fake.answers[0].text,/هنوز/);assert.equal(fake.edits.length,0);
+});
+
+test('answer controls synchronize by exact case, recover after an edit failure, and ignore revoked recipients',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const first=await f.add(USERS[0],'First case'),second=await f.add(USERS[0],'Other case');
+ await enqueueSupportNotice(f.env,first);await enqueueSupportNotice(f.env,second);while((await drainSupportNotices(f.env)).attempted){}
+ const route=f.raw.prepare('SELECT * FROM support_message_routes WHERE recipient_id=? AND ticket_id=?').get(MENTOR,first);
+ f.control.editFailed.add(OTHER);f.calls.length=0;await f.run(f.context(MENTOR,{replyTo:route.message_id}));
+ const secondIds=new Set(f.raw.prepare('SELECT message_id FROM support_message_routes WHERE ticket_id=?').all(second).map(r=>r.message_id));
+ assert.ok(!f.calls.some(c=>c.method.startsWith('edit')&&secondIds.has(c.body.message_id)));
+ assert.equal(f.raw.prepare("SELECT state FROM support_card_updates WHERE recipient_id=? AND ticket_id=?").get(OTHER,first).state,'pending');
+ f.control.editFailed.clear();f.calls.length=0;
+ assert.equal((await drainAnsweredSupportCards(f.env,Date.now()+3600000)).updated,1);
+ assert.equal(f.calls.filter(c=>c.method==='editMessageReplyMarkup').length,1);
+ assert.equal((await drainAnsweredSupportCards(f.env,Date.now()+3600000)).updated,0);
+ const old=f.raw.prepare('SELECT * FROM support_message_routes WHERE recipient_id=? AND ticket_id=?').get(OTHER,first);
+ await rememberSupportRoute(f.env,OTHER,9876543,'manager',USERS[0],first,old.cutoff_at,'f'.repeat(12));
+ await writeConfig(f.env,FOLLOWUP_MANAGERS_KEY,'[]');f.calls.length=0;
+ await drainAnsweredSupportCards(f.env,Date.now()+3600000);
+ assert.equal(f.calls.length,0,'revoked accounts cannot receive update requests');
+});
+
+test('historical delivered replies and late drafts are reconciled without resending the student response',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
+ await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const route=f.raw.prepare('SELECT * FROM support_message_routes WHERE recipient_id=? AND ticket_id=?').get(MENTOR,id);
+ await f.run(f.context(MENTOR,{replyTo:route.message_id}));
+ f.raw.exec('DELETE FROM support_card_updates');f.calls.length=0;
+ assert.equal((await reconcileAnsweredSupportCards(f.env)).updated,5);
+ assert.ok(!f.calls.some(c=>c.method==='copyMessage'));
+ await rememberSupportRoute(f.env,OTHER,9876542,'manager',USERS[0],id,route.cutoff_at);
+ f.calls.length=0;assert.equal((await drainAnsweredSupportCards(f.env)).updated,1);
+ const draft=f.calls.find(c=>c.method==='editMessageText');assert.ok(draft.body.text.includes('پاسخ این پرونده'));
+ assert.equal(draft.body.message_id,9876542);
+});
+
+test('multipart questions prioritize the actionable last card for every staff member before old parts and drafts',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const id=await f.add(USERS[0],'Long question '+ 'a'.repeat(6500));await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const routes=MANAGERS.map(manager=>f.raw.prepare("SELECT * FROM support_message_routes WHERE recipient_id=? AND ticket_id=? ORDER BY message_id DESC LIMIT 1").get(manager,id));
+ const clicked=f.context(MENTOR,{replyTo:routes.find(r=>r.recipient_id===MENTOR).message_id,callback:'SUPREPLY:'+routes.find(r=>r.recipient_id===MENTOR).nonce});
+ await supportConversationCallback(clicked);f.calls.length=0;
+ await f.run(f.context(MENTOR,{replyTo:routes.find(r=>r.recipient_id===MENTOR).message_id}));
+ const edits=f.calls.filter(c=>c.method==='editMessageReplyMarkup');assert.equal(edits.length,5);
+ for(const r of routes)assert.ok(edits.some(c=>c.body.chat_id===r.recipient_id&&c.body.message_id===r.message_id));
+ assert.ok(f.raw.prepare("SELECT COUNT(*) n FROM support_card_updates WHERE state='pending'").get().n>0,'old non-actionable parts are persisted for later synchronization');
 });
