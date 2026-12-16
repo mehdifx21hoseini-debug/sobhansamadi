@@ -489,7 +489,7 @@ export function createBot(token, env, botInfo, build = "?") {
   // نمی‌دهد، پس زنجیره‌ی طولانیِ پایین هیچ‌وقت آن‌ها را نمی‌بیند.
   bot.callbackQuery(/^CERT\|/, handleCertCallback);
   bot.callbackQuery(/^SUPACK:/, acknowledgeFollowup);
-  bot.callbackQuery(/^(SUPREPLY|SUPUSER|SUPDONE|SUPMORE):/,supportConversationCallback);
+  bot.callbackQuery(/^(SUPREPLY|SUPANSWERED|SUPUSER|SUPDONE|SUPMORE):/,supportConversationCallback);
 
   bot.on("callback_query:data", async (ctx) => {
     const data = ctx.callbackQuery.data;

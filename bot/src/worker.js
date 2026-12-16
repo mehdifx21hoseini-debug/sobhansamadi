@@ -1,6 +1,7 @@
 import { approvedRelease, releasePreviewStatus, sendReleaseOwnerPreview } from "./content/ssproxReleasePreview.js";
 import {FOLLOWUP_CRON,activateFollowup,followupStatus,sweepFollowup,resolveFollowupManagers,registerFollowupManagers} from './support/followup.js';
 import {drainSupportNotices} from './support/conversation.js';
+import {drainAnsweredSupportCards,reconcileAnsweredSupportCards} from './support/completion.js';
 import {refreshPrivateSupportCards,preparePrivateReplyTest} from './support/maintenance.js';
 import { expertVideoStatus } from "./content/expertVideo.js";
 import {businessStudentStatus} from './businessStudent/operations.js';
@@ -154,7 +155,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-171-support-question-reply-only";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-172-support-answered-cards";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -869,6 +870,7 @@ async function handleAdmin(request, url, env) {
     if (action==='register-managers') return json({build:BUILD,...await registerFollowupManagers(env)});
     if (action==='refresh-cards') return json({build:BUILD,...await refreshPrivateSupportCards(env)});
     if (action==='preview-reply-test') return json({build:BUILD,...await preparePrivateReplyTest(env)});
+    if (action==='complete-answered-cards') return json({build:BUILD,...await reconcileAnsweredSupportCards(env)});
     return json({ok:false,error:'Unknown action'},400);
   }
 
@@ -2230,6 +2232,8 @@ export default {
     // Separate execution keeps private support reminders out of the news send budget.
     if (cron===FOLLOWUP_CRON) {
       ctx.waitUntil((async()=>{
+        const completed=await drainAnsweredSupportCards(env);
+        if(completed.attempted)return;
         const notices=await drainSupportNotices(env);
         if(!notices.attempted)await sweepFollowup(env);
       })().catch(()=>console.error('Support follow-up sweep failed')));

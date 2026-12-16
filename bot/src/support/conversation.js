@@ -7,6 +7,7 @@ import {ensureCrmSchema} from '../crm/schema.js';
 import {readConfig} from '../content/channel.js';
 import {memberFetch} from '../channelMembership.js';
 import {EXECUTION} from '../broadcast/adapter.js';
+import {completeSupportCase,supportCaseAnswered,answeredSupportKeyboard} from './completion.js';
 
 const esc=s=>String(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const stamp=()=>new Date().toISOString();
@@ -106,11 +107,19 @@ export async function supportConversationCallback(ctx){
     return ctx.answerCallbackQuery({text:'این دکمه مخصوص همین گفت‌وگوی خصوصی است.',show_alert:true});
   await ensureSupportRoutes(ctx.env);
   const route=await routeForMessage(ctx.env,manager,message.message_id);
-  const kind=data.startsWith('SUPREPLY:')?'manager':'student';
+  const kind=/^SUP(?:REPLY|ANSWERED):/.test(data)?'manager':'student';
   if(!route || route.kind!==kind || route.nonce!==data.split(':')[1] ||
     (kind==='manager' && !(await followupResponders(ctx.env)).some(m=>m.id===manager)) ||
     (kind==='student' && route.user_id!==manager))
     return ctx.answerCallbackQuery({text:'این دکمه برای این حساب معتبر نیست.',show_alert:true});
+  if(kind==='manager'){
+    if(await supportCaseAnswered(ctx.env,route.ticket_id)){
+      await ctx.answerCallbackQuery({text:'پاسخ این پرونده قبلاً ارسال شده است؛ پاسخ دوباره لازم نیست.',show_alert:true});
+      await ctx.editMessageReplyMarkup({reply_markup:answeredSupportKeyboard(route.nonce)}).catch(()=>{});
+      return;
+    }
+    if(data.startsWith('SUPANSWERED:'))return ctx.answerCallbackQuery({text:'هنوز ارسال موفق پاسخ برای این پرونده ثبت نشده است.',show_alert:true});
+  }
   if(data.startsWith('SUPDONE:') || data.startsWith('SUPMORE:')){
     const resolved=data.startsWith('SUPDONE:');
     await ctx.env.DB.prepare(`INSERT INTO support_resolution_feedback(user_id,ticket_id,resolved,updated_at) VALUES(?,?,?,?)
@@ -183,6 +192,7 @@ async function relayManager(ctx,route){
   }
   await rememberSupportRoute(env,route.user_id,out.result.message_id,'student',route.user_id,route.ticket_id,route.cutoff_at,studentKey);
   await env.DB.prepare('DELETE FROM support_case_claims WHERE user_id=? AND manager_id=?').bind(route.user_id,manager).run();
+  await completeSupportCase(ctx,route.ticket_id);
   return ctx.reply('✅ پاسخ برای دانشجو ارسال شد.');
 }
 
