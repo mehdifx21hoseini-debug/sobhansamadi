@@ -1,3 +1,4 @@
+import { bareSupport } from '../support/entry.js';
 // /unanswered - فهرستِ کاملِ سوال‌هایی که دستیار نتوانست جواب بدهد.
 //
 // فقط مدیرِ اصلی (isOwner). فایل اکسل مستقیم به گفتگوی خودِ مدیر می‌رود:
@@ -35,7 +36,7 @@ const TOPICS = [
   ["متاتریدر و ابزار", /متاتریدر|mt4|mt5|اندیکاتور|چارت|نمودار|لات|حد ضرر|حد سود/],
 ];
 
-function topicOf(text) {
+export function topicOf(text) {
   const t = String(text || "").toLowerCase();
   for (const [name, re] of TOPICS) if (re.test(t)) return name;
   return "سایر";
@@ -60,6 +61,7 @@ const when = (iso) => String(iso || "").replace("T", " ").slice(0, 16);
 export function buildUnansweredRows(logRows) {
   const groups = new Map();
   for (const r of logRows) {
+    if (bareSupport(r.question)) continue;
     const key = groupKey(r.question);
     if (!key) continue;
     let g = groups.get(key);
@@ -102,7 +104,7 @@ export async function handleUnanswered(ctx) {
            FROM ai_log WHERE needs_human = 1 OR vote = -1 ORDER BY id`
       )
       .all();
-    rows = res.results || [];
+    rows = (res.results || []).filter(r => !bareSupport(r.question));
   } catch (err) {
     console.error("فهرستِ سوال‌های بی‌جواب ساخته نشد:", err && err.message);
     await ctx.reply("❌ خواندنِ گزارش ممکن نشد. چند لحظه‌ی دیگر دوباره بزنید.");

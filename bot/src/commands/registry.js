@@ -1,3 +1,4 @@
+import { OWNER_ID } from '../owner.js';
 // فهرست دستورهایی که تلگرام کنار کادر تایپ نشان می‌دهد.
 //
 // دو فهرست، نه یکی: تلگرام اجازه می‌دهد فهرست دستورها برای یک گفتگوی
@@ -70,7 +71,10 @@ export async function ensureAdminCommands(ctx, commands = ADMIN_COMMANDS) {
   registered.add(chatId);
 
   try {
-    await ctx.api.setMyCommands(commands, {
+    const menu = String(chatId) === OWNER_ID && String(ctx.from?.id) === OWNER_ID && commands === ADMIN_COMMANDS
+      ? [...commands, {command:'dailyquestions', description:'📋 گزارش امروز پرسش‌ها و پاسخ‌ها'}]
+      : commands;
+    await ctx.api.setMyCommands(menu, {
       scope: { type: "chat", chat_id: chatId },
     });
   } catch (err) {

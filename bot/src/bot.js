@@ -1,3 +1,4 @@
+import { dailyQuestions } from './support/daily.js';
 import {businessStudentMiddleware} from './businessStudent/middleware.js';
 import {acknowledgeFollowup} from './support/followup.js';
 import {supportConversationMiddleware,supportConversationCallback} from './support/conversation.js';
@@ -98,7 +99,7 @@ import { sendAbout, sendTrustedBroker, sendContact, sendBrokerVideo } from "./st
 import { sendLearnMenu, sendToolsMenu, sendAboutUsMenu } from "./sections.js";
 import { handleFreeText } from "./freeText.js";
 import { handleChannelPost } from "./content/ingest.js";
-import { startSupport, handleQuestion } from "./support.js";
+import { startSupport, handleQuestion, supportShortcut, guideCallback } from "./support.js";
 import { startFlow as startRegistrationFlow, isFlowTextStep, courseCodeForLabel, isBackToMenu, handleCourseChoice, handleCourseStart, handleCourseBack, handleRealChoice, handleChoiceButton, handleFlowBack, handleConfirmEdit, handleEditBack, handleEditPick, handleText as handleFlowText, handleContact, handleConfirm, handleCancel } from "./registrationFlow.js";
 import {
   sendLibrary,
@@ -247,6 +248,7 @@ export function createBot(token, env, botInfo, build = "?") {
   });
 
   bot.use(membershipGate());
+  bot.use(supportShortcut);
   bot.use(supportConversationMiddleware());
 
   // میانبرهای مدیر در منوی «/» تلگرام. پیش از دروازه‌ی عضویت است چون
@@ -294,6 +296,7 @@ export function createBot(token, env, botInfo, build = "?") {
   // خروجیِ اکسلِ شماره‌ها. فقط مدیرِ اصلی (نه «فقط گواهی»).
   bot.command("phones", handlePhones);
   // فهرستِ سوال‌های بی‌جوابِ دستیار (اکسل). فقط مدیرِ اصلی.
+  bot.command("dailyquestions", dailyQuestions);
   bot.command("unanswered", handleUnanswered);
   // گواهیِ دانشجو. فقط مدیر؛ برای بقیه انگار وجود ندارد.
   bot.command("cert", handleCert);
@@ -491,6 +494,7 @@ export function createBot(token, env, botInfo, build = "?") {
   bot.callbackQuery(/^SUPACK:/, acknowledgeFollowup);
   bot.callbackQuery(/^(SUPREPLY|SUPANSWERED|SUPUSER|SUPDONE|SUPMORE):/,supportConversationCallback);
 
+  bot.callbackQuery(/^QGUIDE:[a-f0-9-]+:(watched|yes|no)$/, guideCallback);
   bot.on("callback_query:data", async (ctx) => {
     const data = ctx.callbackQuery.data;
 

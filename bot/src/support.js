@@ -1,104 +1,109 @@
-import { getUserState, setUserState, clearUserState, createSupportTicket } from "./db.js";
-import { mainMenuKeyboard } from "./menu.js";
-import { askFaq } from "./ai/faq.js";
-import { recordKbUsage } from "./ai/kb.js";
-import { logAnswer, answerKeyboard } from "./ai/log.js";
-import { sendSection } from "./content/sectionText.js";
-import {notifySupportTicket} from './support/conversation.js';
+import { getUserState, setUserState, createSupportTicket } from './db.js';
+import { askFaq } from './ai/faq.js';
+import { recordKbUsage } from './ai/kb.js';
+import { logAnswer, answerKeyboard } from './ai/log.js';
+import { fixBidi } from './ai/bidi.js';
+import { notifySupportTicket } from './support/conversation.js';
+import { supportText } from './support/entry.js';
+import { guidance, guideRows, guideReply } from './support/guidance.js';
+import { SUPPORT_INTRO_TEXT } from './content/defaults.js';
 
 export async function startSupport(ctx) {
   await setUserState(ctx.env, ctx.from.id, {
-    current_flow: "faq",
-    current_step: "ask_question",
-    temp_data: {},
+    current_flow: 'faq', current_step: 'ask_question', temp_data: {},
   });
-  await sendSection(ctx, "SUPPORT");
+  return ctx.reply(SUPPORT_INTRO_TEXT);
 }
 
-// وقتی دستیار خودش پاسخ داده، گفتگو باز می‌ماند تا کاربر بتواند ادامه
-// بدهد؛ این دکمه راه خروج است. زدن هر دکمه‌ی منوی اصلی هم کار می‌کند،
-// چون مسیریاب اول کنش منو را تشخیص می‌دهد.
-const MAIN_MENU_ROW = [{ text: "🏠 منوی اصلی", callback_data: "MENU_MAIN" }];
+export async function supportShortcut(ctx, next) {
+  if (ctx.chat?.type !== 'private' || !ctx.message?.text) return next();
+  const entry = supportText(ctx.message.text);
+  if (!entry.shortcut) return next();
+  if (entry.empty) return startSupport(ctx);
+  return handleQuestion(ctx);
+}
 
-async function escalate(ctx, text, replyText) {
-  const ticketId=await createSupportTicket(ctx.env, {
-    telegram_user_id: ctx.from.id,
-    telegram_username: ctx.from.username,
-    first_name: ctx.from.first_name,
-    last_name: ctx.from.last_name,
-    message: text,
-  });
-  await notifySupportTicket(ctx,ticketId);
-  await clearUserState(ctx.env, ctx.from.id);
-  await ctx.reply(replyText, { reply_markup: await mainMenuKeyboard(ctx.env,ctx) });
+const MAIN_MENU_ROW = [{ text: '🏠 منوی اصلی', callback_data: 'MENU_MAIN' }];
+
+async function notify(ctx, messageId, question) {
+  try {
+    const ticketId = await createSupportTicket(ctx.env, {
+      ticket_id: 'TCK-SUP-' + ctx.from.id + '-' + messageId,
+      telegram_user_id: ctx.from.id, telegram_username: ctx.from.username,
+      first_name: ctx.from.first_name, last_name: ctx.from.last_name, message: question,
+    });
+    await notifySupportTicket(ctx, ticketId);
+  } catch {
+    console.error('Support notice unavailable');
+  }
+}
+
+async function advance(ctx, state, input) {
+  const current = state?.temp_data?.lessonGuide;
+  const next = guideReply(current, input);
+  if (!next) return false;
+  if (next.step === 'student' && !current.notified) {
+    const detail = ctx.callbackQuery ? '' : '\n' + input;
+    await notify(ctx, current.messageId, current.question + detail);
+    if (current.logId) await ctx.env.DB.prepare(
+      "UPDATE ai_log SET needs_human=1, reason='after_video' WHERE id=? AND telegram_user_id=?"
+    ).bind(current.logId,String(ctx.from.id)).run().catch(() => {});
+  }
+  await setUserState(ctx.env, ctx.from.id, {temp_data: {
+    ...state.temp_data, lessonGuide: next.step ? {...next, notified:true} : null,
+  }});
+  await ctx.reply(next.answer, {reply_markup: answerKeyboard(null, guideRows(next))});
+  return true;
+}
+
+export async function guideCallback(ctx) {
+  const [,token,action] = ctx.callbackQuery.data.split(':');
+  const privateChat = ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id;
+  const state = privateChat && await getUserState(ctx.env, ctx.from.id);
+  if (state?.temp_data?.lessonGuide?.token !== token || !await advance(ctx, state, action)) {
+    return ctx.answerCallbackQuery('این مرحله تمام شده. لطفاً سؤالتون رو دوباره بنویسید.');
+  }
+  await ctx.answerCallbackQuery().catch(() => {});
+  const rows = (ctx.callbackQuery.message?.reply_markup?.inline_keyboard || [])
+    .filter(row => !row.some(b => b.callback_data?.startsWith('QGUIDE:')));
+  await ctx.editMessageReplyMarkup({reply_markup:rows.length ? {inline_keyboard:rows} : undefined}).catch(() => {});
 }
 
 export async function handleQuestion(ctx) {
-  const text = ctx.message.text.trim();
-  const state = await getUserState(ctx.env, ctx.from.id);
+  return answerQuestion(ctx, await getUserState(ctx.env, ctx.from.id), true);
+}
 
-  // ساختن پاسخ چند ثانیه طول می‌کشد. بدون این نشانه، کاربر فکر می‌کند
-  // پیامش نرسیده و دوباره می‌فرستد.
-  await ctx.replyWithChatAction("typing").catch(() => {});
-
-  let result = null;
+export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq) {
+  const {question, empty} = supportText(ctx.message.text);
+  if (empty || /^\/[a-z0-9_]+(?:@\w+)?$/i.test(question)) return ctx.reply(SUPPORT_INTRO_TEXT);
+  if (await advance(ctx, state, question)) return;
+  await ctx.replyWithChatAction('typing').catch(() => {});
+  let result;
   try {
-    result = await askFaq(ctx.env, {
-      question: text,
-      user: ctx.from,
+    result = await ask(ctx.env, {
+      question, user: ctx.from,
       history: state?.temp_data?.ai_history
-        ? JSON.stringify({ ai_history: state.temp_data.ai_history })
-        : "",
-      currentFlow: state?.current_flow,
-      currentStep: state?.current_step,
+        ? JSON.stringify({ai_history: state.temp_data.ai_history}) : '',
+      currentFlow: state?.current_flow, currentStep: state?.current_step,
     });
-  } catch (err) {
-    // خطای دستیار نباید سوال کاربر را از بین ببرد. مسیر پایین همان رفتار
-    // قبلی ربات است، پس بدترین حالت «مثل قبل» است نه «خراب».
-    console.error("دستیار پشتیبانی پاسخ نداد:", err && err.message);
+  } catch {
+    console.error('FAQ temporarily unavailable');
   }
-
-  // دستیار در دسترس نبود یا خطا داد: تیکت، دقیقاً مثل قبل.
-  if (!result) {
-    await escalate(ctx, text, "✅ سوال شما دریافت شد و طی ۲۴ ساعت کاری پاسخ داده می‌شود.");
-    return;
-  }
-
-  // هر پاسخ ثبت می‌شود، چه به کاربر رسیده باشد چه به پشتیبانی رفته
-  // باشد - چون همان ارجاع‌ها هستند که می‌گویند پایگاه دانش کجا خالی است.
-  const logId = await logAnswer(ctx.env, {
-    userId: ctx.from.id,
-    question: text,
-    answer: result.answer,
-    needsHuman: result.needsHuman,
-    reason: result.reason,
-    intent: result.intent,
-    confidence: result.confidence,
-    matchedKbIds: result.matchedKbIds,
-  });
-
-  // دستیار خودش تشخیص داد که این سوال باید به انسان برسد - مسائل مالی،
-  // شکایت، یا هر چیزی که در پایگاه دانش جوابی ندارد.
-  if (result.needsHuman) {
-    await escalate(ctx, text, result.answer);
-    return;
-  }
-
-  // پاسخ داده شد. گفتگو باز می‌ماند و تاریخچه ذخیره می‌شود تا سوال بعدی
-  // ادامه‌ی همین مکالمه باشد، نه یک شروع تازه با سلام دوباره.
+  result = await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide);
+  const logId = await logAnswer(ctx.env, { ...result, userId: ctx.from.id, question });
+  const messageId = ctx.message.message_id;
+  if (result.needsHuman) await notify(ctx, messageId, question);
+  const rows = guideRows(result);
+  if (inSupport) rows.push(MAIN_MENU_ROW);
+  const {lesson,step,expires,token} = result;
+  const history = [...(state?.temp_data?.ai_history || []), {q:question,a:result.answer}].slice(-2);
   await setUserState(ctx.env, ctx.from.id, {
-    current_flow: "faq",
-    current_step: "ask_question",
-    temp_data: { ...(state?.temp_data || {}), ai_history: result.history.ai_history },
+    ...(inSupport ? {current_flow:'faq',current_step:'ask_question'} : {}),
+    temp_data: { ...(inSupport ? {} : state?.temp_data), ai_history: history,
+      lessonGuide: step ? {lesson,step,expires,token,messageId,question,logId,notified:result.needsHuman} : null },
+  }).catch(() => console.error('Could not store FAQ history'));
+  await ctx.reply(fixBidi(result.answer), {
+    reply_markup: answerKeyboard(result.needsHuman ? null : logId, rows),
   });
-
-  await ctx.reply(result.answer, {
-    reply_markup: answerKeyboard(logId, [MAIN_MENU_ROW]),
-  });
-
-  // بعد از اینکه کاربر پاسخش را گرفت: آماری است، نه پاسخ - پس نه منتظرش
-  // می‌مانیم و نه خطایش را به کاربر نشان می‌دهیم.
-  await recordKbUsage(ctx.env, result.matchedKbIds).catch((err) =>
-    console.error("ثبت آمار پایگاه دانش شکست خورد:", err && err.message)
-  );
+  await recordKbUsage(ctx.env, result.matchedKbIds || []).catch(() => {});
 }

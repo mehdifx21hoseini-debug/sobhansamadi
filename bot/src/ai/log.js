@@ -53,8 +53,8 @@ export async function logAnswer(env, entry) {
       )
       .bind(
         String(entry.userId || ""),
-        String(entry.question || "").slice(0, 2000),
-        String(entry.answer || "").slice(0, 4000),
+        String(entry.question || "").slice(0, 4096),
+        String(entry.answer || "").slice(0, 4096),
         entry.needsHuman ? 1 : 0,
         entry.reason || "",
         entry.intent || "",
