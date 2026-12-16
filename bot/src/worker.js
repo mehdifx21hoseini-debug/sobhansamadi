@@ -1,6 +1,7 @@
 import { approvedRelease, releasePreviewStatus, sendReleaseOwnerPreview } from "./content/ssproxReleasePreview.js";
 import {FOLLOWUP_CRON,activateFollowup,followupStatus,sweepFollowup,resolveFollowupManagers,registerFollowupManagers} from './support/followup.js';
 import {drainSupportNotices} from './support/conversation.js';
+import {refreshPrivateSupportCards,preparePrivateReplyTest} from './support/maintenance.js';
 import { expertVideoStatus } from "./content/expertVideo.js";
 import {businessStudentStatus} from './businessStudent/operations.js';
 import {archiveInventory,upgradeRegisteredArchives,selfTestArchive,ARCHIVE_REQUIRED_UPDATES} from './studentImport/archiveOperations.js';
@@ -153,7 +154,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-170-support-private-managers";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-171-support-question-reply-only";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -866,6 +867,8 @@ async function handleAdmin(request, url, env) {
     if (action==='enable') return json({build:BUILD,...await activateFollowup(env)});
     if (action==='sweep') return json({build:BUILD,...await sweepFollowup(env)});
     if (action==='register-managers') return json({build:BUILD,...await registerFollowupManagers(env)});
+    if (action==='refresh-cards') return json({build:BUILD,...await refreshPrivateSupportCards(env)});
+    if (action==='preview-reply-test') return json({build:BUILD,...await preparePrivateReplyTest(env)});
     return json({ok:false,error:'Unknown action'},400);
   }
 

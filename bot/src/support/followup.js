@@ -5,10 +5,12 @@ import { readConfig, writeConfig } from '../content/channel.js';
 import { ensureCrmSchema } from '../crm/schema.js';
 import { memberFetch } from '../channelMembership.js';
 import {rememberSupportRoute,waitSupportSlot} from './routes.js';
+import {supportCardParts,supportReplyKeyboard} from './cards.js';
 
 export const FOLLOWUP_KEY = 'support_followup_v1';
 export const FOLLOWUP_MANAGERS_KEY = 'support_followup_managers_v1';
-export const FOLLOWUP_MANAGER_HANDLES = ['samadiforex1','sbhnsmdd'];
+export const FOLLOWUP_MANAGER_HANDLES = ['samadiforex1','sbhnsmdd','samadiforex5','samadiforex3'];
+export const FOLLOWUP_REPLY_ONLY_HANDLES = ['samadiforex5','samadiforex3'];
 export const FOLLOWUP_CRON = '2-59/5 * * * *';
 export const FIRST_WAIT_MS = 15 * 60000;
 export const REPEAT_MS = 2 * 3600000;
@@ -55,14 +57,18 @@ export async function followupManagers(env) {
   })];
 }
 
+export async function followupResponders(env){
+  return followupManagers(env);
+}
+
 export async function resolveFollowupManagers(env) {
   const ids=new Set([...OWNER_IDS,...INVESTOR_ONLY_IDS]);
-  const sources=[['phone_book','username'],['leads','username'],['support_tickets','telegram_username'],
+  const sources=[['phone_book','username'],['leads','username'],['content_requests','username'],['support_tickets','telegram_username'],
     ['crm_leads','telegram_username'],['crm_support_tickets','telegram_username']];
   for (const [table,column] of sources) {
     try {
       const {results}=await env.DB.prepare(`SELECT DISTINCT telegram_user_id FROM ${table}
-        WHERE lower(ltrim(${column},'@')) IN (?,?) LIMIT 12`).bind(...FOLLOWUP_MANAGER_HANDLES).all();
+        WHERE lower(ltrim(trim(${column}),'@')) IN (${FOLLOWUP_MANAGER_HANDLES.map(()=>'?').join(',')}) LIMIT 12`).bind(...FOLLOWUP_MANAGER_HANDLES).all();
       for (const row of results || []) if (/^[1-9]\d*$/.test(row.telegram_user_id)) ids.add(String(row.telegram_user_id));
     } catch(err) { if (!/no such table/i.test(String(err?.message))) throw err; }
   }
@@ -76,6 +82,14 @@ export async function resolveFollowupManagers(env) {
       if (out.ok && String(chat?.id)===id && chat.type==='private' && !chat.is_bot &&
           FOLLOWUP_MANAGER_HANDLES.includes(handle)) found.set(handle,{id,username:handle});
     } catch { /* Unknown or unreachable accounts do not become recipients. */ }
+  }
+  for(const handle of FOLLOWUP_MANAGER_HANDLES){
+    if(found.has(handle))continue;
+    try{
+      const out=await callTelegram(env,'getChat',{chat_id:'@'+handle}),chat=out.result;
+      if(out.ok && chat?.type==='private' && /^[1-9]\d*$/.test(String(chat.id)) &&
+        normalizeHandle(chat.username)===handle && !chat.is_bot)found.set(handle,{id:String(chat.id),username:handle});
+    }catch{/* Private users may need to start the bot before Telegram permits lookup. */}
   }
   return FOLLOWUP_MANAGER_HANDLES.map(username=>found.has(username)
     ? {...found.get(username),verified:true} : {username,verified:false});
@@ -95,7 +109,9 @@ export async function registerFollowupManagers(env, now=Date.now()) {
     if (manager.activation_message_id) continue;
     try {
       const sent=await callTelegram(env,'sendMessage',{chat_id:manager.id,text:
-        '✅ دسترسی پیگیری پشتیبانی شما فعال شد.\nهشدار درخواست‌های بی‌پاسخ فقط برای شما، مدیر اصلی و حساب پشتیبانی تعیین‌شدهٔ دیگر ارسال می‌شود.\nاگر در پیوی پاسخ دادید، روی «پاسخ داده شد» بزنید تا یادآوری همان مورد برای هر سه نفر متوقف شود.'});
+        FOLLOWUP_REPLY_ONLY_HANDLES.includes(manager.username)
+          ? '✅ دسترسی پاسخ‌گویی شما فعال شد.\nمتن سؤال در پیام گزارش قرار دارد. فقط به همان سؤال و از طریق دکمهٔ ربات یا Reply روی گزارش خودتان پاسخ بدهید.\nاین دسترسی اجازهٔ حذف، افزودن یا مدیریت ربات را نمی‌دهد.'
+          : '✅ دسترسی پیگیری و پاسخ‌گویی پشتیبانی فعال است. پاسخ را فقط از طریق دکمهٔ ربات یا Reply روی گزارش خودتان ارسال کنید.'});
       if (sent.ok && sent.result?.message_id) manager.activation_message_id=sent.result.message_id;
     } catch { /* Activation can be retried without duplicating successful sends. */ }
   }
@@ -166,30 +182,16 @@ async function candidates(env, p, now, limit=5) {
     .bind(p.since, iso(now), iso(now-FIRST_WAIT_MS),JSON.stringify(recipients),iso(now-REPEAT_MS),limit).all()).results || [];
 }
 
-export function alertPayload(row, nonce, now, recipient=OWNER_ID) {
-  const id = String(row.telegram_user_id);
-  const name = [row.first_name, row.last_name].filter(Boolean).join(' ').slice(0,100) || 'نام ثبت نشده';
-  const username = /^[a-zA-Z][a-zA-Z0-9_]{4,31}$/.test(row.username || '') ? '@'+row.username : '';
-  const waited = Math.max(0, Math.floor((now-Date.parse(row.first_at))/60000));
-  return {
-    chat_id: recipient, parse_mode:'HTML',protect_content:true,
-    text: ['🔔 درخواست پشتیبانی نیازمند پیگیری', '', esc(name), username,
-      'شناسه: <code>'+esc(id)+'</code>',
-      'تیکت‌های بی‌پاسخ: '+row.ticket_count,
-      'زمان انتظار: '+waited+' دقیقه', 'تیکت: <code>'+esc(row.ticket_id)+'</code>', '',
-      'پاسخ انسانی تأییدشده‌ای در ربات ثبت نشده است.',
-      'اگر در پیوی پاسخ داده‌اید، «پاسخ داده شد» را بزنید.'].filter(Boolean).join('\n'),
-    reply_markup:{inline_keyboard:[
-      [{text:'👤 گفت‌وگو با کاربر',url:'tg://user?id='+id}],
-      [{text:'✅ پاسخ داده شد',callback_data:'SUPACK:'+id+':'+nonce}],
-      [{text:'✍️ پاسخ از طریق ربات',callback_data:'SUPREPLY:'+nonce}],
-    ]},
-  };
+export async function alertPayload(row, key, now, recipient=OWNER_ID,canReply=false) {
+  const parts=await supportCardParts({...row,message:row.message || row.question},{
+    heading:'🔔 درخواست پشتیبانی نیازمند پیگیری',waitMinutes:Math.max(0,Math.floor((now-Date.parse(row.first_at))/60000)),canReply});
+  return parts.map((text,i)=>({chat_id:recipient,protect_content:true,text,
+    ...(canReply && i===parts.length-1?{reply_markup:supportReplyKeyboard(key)}:{})}));
 }
 
 export async function followupStatus(env, now=Date.now()) {
   const p = await policy(env);
-  const managers=await followupManagers(env);
+  const managers=await followupManagers(env),responders=await followupResponders(env);
   const recipients=managers.map(m=>({id:m.id,...(m.username?{username:m.username}:{}),
     ...(m.activation_message_id?{activation_message_id:m.activation_message_id}:{})}));
   if (!p) return {ok:true,enabled:false,recipient:OWNER_ID,recipients_count:recipients.length,recipients};
@@ -197,6 +199,7 @@ export async function followupStatus(env, now=Date.now()) {
   await ensureCrmSchema(env);
   const due = await candidates(env,p,now,10001);
   return {ok:true,enabled:true,recipient:OWNER_ID,recipients_count:recipients.length,recipients,since:p.since,
+    responders:responders.map(m=>({id:m.id,username:m.username,reply_only:FOLLOWUP_REPLY_ONLY_HANDLES.includes(m.username)})),
     first_wait_minutes:FIRST_WAIT_MS/60000,repeat_hours:REPEAT_MS/3600000,
     check_every_minutes:5,due_users:due.length,activation_message_id:p.activation_message_id || null,
     last_sweep:JSON.parse(await readConfig(env,'support_followup_last_sweep') || 'null')};
@@ -237,9 +240,13 @@ export async function sweepFollowup(env, now=Date.now()) {
   let sent=0,failed=0,attempts=0;
   try {
     await ensureCrmSchema(env);
-    const managers=await followupManagers(env);
+    const responders=new Set((await followupResponders(env)).map(m=>m.id));
+    const managers=(await followupManagers(env)).sort((a,b)=>Number(responders.has(b.id))-Number(responders.has(a.id)));
     const rows=await candidates(env,p,now);
     users: for (const row of rows) {
+      const question=await env.DB.prepare('SELECT * FROM crm_support_tickets WHERE ticket_id=?').bind(row.ticket_id).first()
+        || await env.DB.prepare('SELECT * FROM support_tickets WHERE ticket_id=?').bind(row.ticket_id).first();
+      if(!question)continue;
       const deliveries=(await env.DB.prepare('SELECT * FROM support_followup_deliveries WHERE telegram_user_id=?')
         .bind(row.telegram_user_id).all()).results || [];
       await env.DB.prepare('INSERT OR IGNORE INTO support_followup_users(telegram_user_id) VALUES(?)')
@@ -249,7 +256,7 @@ export async function sweepFollowup(env, now=Date.now()) {
         if (Date.parse(previous?.last_notified_at)>now-REPEAT_MS) continue;
         // Bounded independently of news work. A recipient failure never
         // prevents attempts for the other explicitly authorized recipients.
-        if (attempts>=6) break users;
+        if (attempts>=4) break users;
         attempts++;
         const nonce=crypto.randomUUID().replaceAll('-','').slice(0,12);
         await env.DB.prepare(`INSERT INTO support_followup_deliveries
@@ -261,13 +268,19 @@ export async function sweepFollowup(env, now=Date.now()) {
           .bind(row.telegram_user_id).first();
         if (Date.parse(state?.acknowledged_through)>=Date.parse(row.cutoff_at)) continue;
         let result;
-        try { result=await callTelegram(env,'sendMessage',alertPayload(row,nonce,now,manager.id)); }
+        try {
+          const parts=await alertPayload({...row,...question,first_at:row.first_at},nonce,now,manager.id,responders.has(manager.id));
+          for(const payload of parts){
+            result=await callTelegram(env,'sendMessage',payload);
+            if(!result?.ok || !result.result?.message_id)break;
+            await rememberSupportRoute(env,manager.id,result.result.message_id,'manager',row.telegram_user_id,question.ticket_id,question.created_at,nonce);
+          }
+        }
         catch { failed++;continue; }
         if (!result?.ok || !result.result?.message_id) {failed++;continue;}
         await env.DB.prepare(`UPDATE support_followup_deliveries SET last_notified_at=?,message_id=?
           WHERE telegram_user_id=? AND recipient_id=? AND nonce=?`)
           .bind(iso(now),result.result.message_id,row.telegram_user_id,manager.id,nonce).run();
-        await rememberSupportRoute(env,manager.id,result.result.message_id,'manager',row.telegram_user_id,row.ticket_id,row.cutoff_at,nonce);
         sent++;
       }
     }
@@ -280,30 +293,6 @@ export async function sweepFollowup(env, now=Date.now()) {
 }
 
 export async function acknowledgeFollowup(ctx) {
-  const data=ctx.callbackQuery?.data || '';
-  const recipient=String(ctx.from?.id || '');
-  // A manager may only use their own card in their own private chat.
-  if (!/^[1-9]\d*$/.test(recipient) || ctx.from?.is_bot || ctx.chat?.type!=='private' ||
-      String(ctx.chat.id)!==recipient || String(ctx.callbackQuery?.message?.chat?.id)!==recipient ||
-      !(await followupManagers(ctx.env)).some(m=>m.id===recipient)) {
-    await ctx.answerCallbackQuery({text:'این دکمه فقط برای مدیر دریافت‌کننده است.',show_alert:true});
-    return;
-  }
-  const match=/^SUPACK:([1-9]\d*):([a-f0-9]{12})$/.exec(data);
-  if (!match) return ctx.answerCallbackQuery({text:'دکمه معتبر نیست.'});
-  await ensureFollowupSchema(ctx.env);
-  const [_,id,nonce]=match;
-  const delivery=await ctx.env.DB.prepare(`SELECT cutoff_at FROM support_followup_deliveries
-    WHERE telegram_user_id=? AND recipient_id=? AND nonce=? AND message_id=?`)
-    .bind(id,recipient,nonce,ctx.callbackQuery.message.message_id).first();
-  if (!delivery) return ctx.answerCallbackQuery({text:'این هشدار قبلاً رسیدگی شده یا قدیمی است.'});
-  const result=await ctx.env.DB.prepare(`UPDATE support_followup_users SET
-    acknowledged_through=? WHERE telegram_user_id=? AND
-    (acknowledged_through IS NULL OR julianday(acknowledged_through)<julianday(?))`)
-    .bind(delivery.cutoff_at,id,delivery.cutoff_at).run();
-  if (!result.meta?.changes) return ctx.answerCallbackQuery({text:'این هشدار قبلاً رسیدگی شده یا قدیمی است.'});
-  await ctx.answerCallbackQuery({text:'پاسخ دستی شما ثبت شد؛ یادآوری این موارد متوقف شد.'});
-  await ctx.editMessageReplyMarkup({reply_markup:{inline_keyboard:[
-    [{text:'👤 گفت‌وگو با کاربر',url:'tg://user?id='+id}],
-  ]}}).catch(()=>{});
+  // Old copied buttons cannot close cases without an actual bot delivery.
+  await ctx.answerCallbackQuery({text:'ثبت دستی پاسخ غیرفعال است؛ پاسخ باید از طریق ربات ارسال شود.',show_alert:true});
 }
