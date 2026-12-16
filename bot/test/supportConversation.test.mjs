@@ -16,7 +16,7 @@ import {supportCardParts} from '../src/support/cards.js';
 import {isCertAdmin} from '../src/owner.js';
 import {isInvestorAdmin} from '../src/studentImport/archiveAccess.js';
 
-const MENTOR='6600005',OTHER='6600003',OBSERVERS=[OWNER_ID,'6741468260',OWNER_IDS[1]],MANAGERS=[...OBSERVERS,MENTOR,OTHER];
+const MENTOR='6436689555',OTHER='6929332443',OBSERVERS=[OWNER_ID,'6741468260',OWNER_IDS[1]],MANAGERS=[...OBSERVERS,MENTOR,OTHER];
 const USERS=Array.from({length:10},(_,i)=>String(900000000+i));
 async function fixture(t){
  const raw=new DatabaseSync(':memory:');let queries=0,seq=500;
@@ -38,6 +38,7 @@ async function fixture(t){
   const method=String(url).split('/').pop(),body=JSON.parse(init.body||'{}');calls.push({method,body});
   if(method==='getChatMember')return Response.json({ok:true,result:{status:'member'}});
   if(method==='getChat')return Response.json({ok:true,result:{id:Number(body.chat_id),type:'private',username:control.identities.get(String(body.chat_id))||'unlisted'}});
+  if(method==='setMyCommands')return Response.json({ok:true,result:true});
   assert.ok(['sendMessage','copyMessage','editMessageText','editMessageCaption'].includes(method),method);
   if(control.uncertain.has(String(body.chat_id)))throw Error('Synthetic timeout');
   const ok=!control.failed.has(String(body.chat_id)),result={message_id:seq++};calls.at(-1).result=result;
@@ -205,7 +206,7 @@ test('overdue cards show the question; only a delivered bot response stops remin
  assert.equal((await sweepFollowup(f.env,Date.now()+3*3600000)).sent,0);
 });
 
-test('all five get reply controls; only the two new accounts have restricted reply-only roles',async t=>{
+test('all five get reply controls; the two new accounts gain no broad admin access and the existing certificate grant remains',async t=>{
  const f=await fixture(t);await registerFollowupManagers(f.env);
  const id=await f.add();await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
  const notices=f.calls.filter(c=>c.body.text?.startsWith('📩'));
@@ -215,7 +216,7 @@ test('all five get reply controls; only the two new accounts have restricted rep
   assert.equal(!!c.body.reply_markup,true);
  }
  for(const responder of [MENTOR,OTHER]){
-  const who={from:{id:Number(responder)}};assert.equal(isOwner(who),false);assert.equal(isCertAdmin(who),false);assert.equal(isInvestorAdmin(who),false);
+  const who={from:{id:Number(responder)}};assert.equal(isOwner(who),false);assert.equal(isCertAdmin(who),responder===OTHER);assert.equal(isInvestorAdmin(who),false);
  }
  assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,1);
 });
@@ -268,16 +269,19 @@ test('reviewable live-test preparation targets only all five approved accounts w
  const delivery=f.calls.filter(c=>c.method==='copyMessage');assert.equal(delivery.length,1);assert.equal(delivery[0].body.chat_id,OWNER_ID);
 });
 
-test('new reply-only accounts cannot use broadcast, delete, certificate or archive administration in the real bot',async t=>{
+test('new accounts cannot use broadcast, delete, certificate assets or archive administration; the existing certificate-only command menu stays',async t=>{
  const f=await fixture(t);await registerFollowupManagers(f.env);
  const info={id:424242,is_bot:true,first_name:'Synthetic',username:'Synthetic_bot'};
  const bot=createBot('synthetic-token',f.env,info,'test');f.calls.length=0;let seq=40000;
- for(const responder of [MENTOR,OTHER])for(const command of ['/broadcast','/delete','/cert','/student_excel']){
+ for(const responder of [MENTOR,OTHER])for(const command of ['/broadcast','/delete','/certassets','/student_excel']){
   await bot.handleUpdate({update_id:seq++,message:{message_id:seq++,date:Math.floor(Date.now()/1000),
    from:{id:Number(responder),is_bot:false,first_name:'Support'},chat:{id:Number(responder),type:'private'},
    text:command,entities:[{type:'bot_command',offset:0,length:command.length}]}});
  }
  assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,0);
  assert.equal(f.raw.prepare('SELECT count(*) n FROM support_relay_jobs').get().n,0);
- assert.ok(!f.calls.some(c=>['deleteMessage','sendDocument','setMyCommands','copyMessage'].includes(c.method)));
+ assert.ok(!f.calls.some(c=>['deleteMessage','sendDocument','copyMessage'].includes(c.method)));
+ const commandLists=f.calls.filter(c=>c.method==='setMyCommands');
+ assert.ok(commandLists.every(c=>c.body.commands.every(command=>['start','help','cert'].includes(command.command))));
+ assert.equal(isCertAdmin({from:{id:Number(OTHER)}}),true);
 });
