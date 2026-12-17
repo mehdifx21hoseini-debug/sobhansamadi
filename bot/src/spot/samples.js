@@ -17,7 +17,7 @@ async function matches(data, digest) {
 }
 
 async function download(url, limit) {
-  const res = await fetch(url,{redirect:"error",signal:AbortSignal.timeout(30000)});
+  const res = await fetch(url,{redirect:"manual",signal:AbortSignal.timeout(30000)});
   if (!res.ok || !res.body || Number(res.headers.get("content-length")) > limit) throw Error("fetch");
   const buffer = new Uint8Array(limit);
   let length = 0;
