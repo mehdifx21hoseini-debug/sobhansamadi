@@ -8,6 +8,7 @@
 // یا Gemini جواب ندهد، تابع null برمی‌گرداند و صداکننده به همان مسیر
 // تیکت انسانی برمی‌گردد - یعنی بدترین حالتِ ممکن، رفتار قبلی ربات است.
 
+import { expertHelp, formatExpertAnswer } from "./expertHelp.js";
 import { loadKb } from "./kb.js";
 import { rank } from "./retrieval.js";
 import { embedQuestion, generateAnswer } from "./gemini.js";
@@ -83,6 +84,8 @@ export function videoSources(result, selected) {
  *   باید در آن حالت تیکت بسازد.
  */
 export async function askFaq(env, { question, user, history, currentFlow, currentStep, voiceNote }) {
+  const reviewed = expertHelp(question);
+  if (reviewed) return reviewed;
   if (!env.GEMINI_API_KEY) return null;
 
   const kb = await loadKb(env);
@@ -122,6 +125,7 @@ export async function askFaq(env, { question, user, history, currentFlow, curren
   const guidance = voiceNote ? "\nنکته تأییدشده از ویس آکادمی برای این سؤال، در صورت ارتباط استفاده کن و زمان یا لینک نساز.\n"+voiceNote : "";
   const parsed = await generateAnswer(env, systemPrompt + guidance, question);
   const result = decide(parsed);
+  result.answer = formatExpertAnswer(question, result.answer);
 
   const updatedHistory = recentHistory
     .concat([{ q: question, a: result.answer }])
