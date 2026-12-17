@@ -56,7 +56,8 @@ async function indexPost(env,post,id,verified) {
 // Replies only use reviewed media, never raw archive captions or arbitrary message IDs.
 export async function sendSpotVisual(ctx, id) {
   const kind = visuals.get(id);
-  if (!kind || [25,134,135,136,137,152,153,185,186].includes(id) || ctx.chat?.type !== "private" || ctx.chat.id !== ctx.from?.id) return;
+  if ((kind!=="photo" && kind!=="video") || sources.get(id)?.[1]!==kind ||
+      [25,134,135,136,137,152,153,185,186].includes(id) || ctx.chat?.type !== "private" || ctx.chat.id !== ctx.from?.id) return;
   let row;
   try {
     await ensure(ctx.env);
@@ -118,7 +119,7 @@ async function inspect(env) {
   };
 }
 
-// Do not change public FAQ behaviour before all pilot formats are indexed.
+// Baseline inventory for admin imports. Text answers remain available during outages.
 export async function pilotReady(env) {
   await ensure(env);
   const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM spot_archive
@@ -156,7 +157,7 @@ async function uploadSample(env,id,sample) {
     form.set("disable_notification","true");
     form.set("caption",caption);
     form.set(kind,file,filename);
-    const method = {photo:"sendPhoto",video:"sendVideo",voice:"sendVoice",document:"sendDocument"}[kind];
+    const method = {photo:"sendPhoto",video:"sendVideo",voice:"sendVoice"}[kind];
     if (!method) throw Error("Unsupported");
     post = await telegram(env,method,form);
   }
@@ -169,12 +170,14 @@ async function uploadSample(env,id,sample) {
 // A bounded, resumable import. Never retry a send with an ambiguous receipt.
 // The public operations log contains only source IDs, counters and failure classes.
 async function libraryStatus(env) {
-  const {results}=await env.DB.prepare("SELECT source_post,kind,state,file_id IS NOT NULL AS media FROM spot_archive").all();
+  const {results}=await env.DB.prepare(`SELECT source_post,kind,state,file_id IS NOT NULL AS media,
+    length(trim(body))>0 AS has_body FROM spot_archive`).all();
   const indexed=new Set(),pending=[];
   for(const row of results) {
     const expected=sources.get(row.source_post)?.[1];
     if (!expected) continue;
-    if (row.state==="ready" && row.kind===expected && (expected==="text" || row.media))
+    const available = expected==="text" || expected==="document" ? row.has_body : row.media;
+    if (row.state==="ready" && row.kind===expected && available)
       indexed.add(row.source_post);
     else pending.push(row.source_post);
   }
@@ -195,6 +198,15 @@ async function importLibrary(env,status) {
       const reason=["media_changed","text_changed","identity","media_url","fetch","size","article"].includes(e.message) ? e.message : "source_unavailable";
       skipped.push({id,reason});
       if (skipped.length>=5) break;
+      continue;
+    }
+    if (sample.kind==="document") {
+      // The digest was verified by loadSource. A single atomic insert replaces
+      // the old sendDocument/receipt flow, without touching legacy posts.
+      const {topic,platform}=classify(id,sample.body);
+      await env.DB.prepare(`INSERT OR IGNORE INTO spot_archive
+        (source_post,kind,body,topic,platform,state) VALUES (?,'document',?,?,?,'ready')`)
+        .bind(id,sample.body,topic,platform).run();
       continue;
     }
     const wait=last+3250-Date.now();

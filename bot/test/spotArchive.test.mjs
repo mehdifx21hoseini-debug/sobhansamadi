@@ -35,7 +35,7 @@ function setup() {
 function telegram(t, overrides={}) {
   const sent=[];
   t.mock.method(globalThis,"fetch",async (url,opts)=>{
-    if (url.startsWith("https://t.me/") || url.startsWith("https://cdn4.telesco.pe/"))
+    if (url.startsWith("https://app.spotplayer.ir/") || url.startsWith("https://t.me/") || url.startsWith("https://cdn4.telesco.pe/"))
       return overrides.embed(url,opts);
     const method=url.split("/").at(-1), body=opts.body instanceof FormData ? Object.fromEntries(opts.body) : JSON.parse(opts.body);
     let result;
@@ -312,4 +312,56 @@ test("short device questions and the model prompt respect academy restrictions",
   const prompt=buildSystemPrompt({upd:{},rows:[],labels:[]}).systemPrompt;
   assert.match(prompt,/فقط برای ویندوز، اندروید و مک/);
   assert.match(prompt,/نسخه وب.*@samadiforex/);
+});
+
+test("site articles are indexed as text, with no Telegram post or file even on reimport",async t=>{
+  const {db,env}=setup();
+  const {sources}=await import("../src/spot/library.js");
+  await pilotReady(env);
+  const add=db.prepare("INSERT INTO spot_archive (source_post,kind,file_id,body) VALUES (?,?,?,?)");
+  for (const [id,[,kind]] of sources) if(id!==-1) add.run(id,kind,"fake","source");
+  const link="https://app.spotplayer.ir/player/help/android";
+  let downloads=0;
+  const sent=telegram(t,{count:2,embed:url=>{
+    assert.equal(url,link);
+    downloads++;
+    return new Response("<x-main><h3>نصب نسخه اندروید</h3></x-main>");
+  }});
+  for(let i=0;i<2;i++){
+    const result=await spotStatus(env,"library");
+    assert.equal(result.verified,sources.size,JSON.stringify(result.skipped));
+  }
+  const row=db.prepare("SELECT * FROM spot_archive WHERE source_post=-1").get();
+  assert.equal(row.body,"نصب نسخه اندروید\n\n"+link);
+  assert.equal(row.archive_post,null);
+  assert.equal(row.file_id,null);
+  assert.equal(downloads,1);
+  assert.deepEqual(sent,[]);
+});
+
+test("SpotPlayer answers in chat, with only the matching photo or video when available",async()=>{
+  const {env,db}=setup(), calls=[];
+  const ctx={env,chat:{type:"private",id:12},from:{id:12},message:{message_id:4},
+    replyWithChatAction:async()=>{},reply:async(text,opts)=>calls.push(["text",text,opts]),
+    api:{sendPhoto:async(_,f)=>calls.push(["photo",f]),sendVideo:async(_,f)=>calls.push(["video",f])}};
+  async function ask(text){
+    calls.length=0;
+    ctx.message.text=text;
+    ctx.message.message_id++;
+    await answerQuestion(ctx,null,false,async()=>assert.fail("no model"));
+    assert.equal(calls[0][0],"text");
+    assert.doesNotMatch(JSON.stringify(calls),/\.txt|secret|sendDocument|forwardMessage/);
+  }
+  await ask("تنظیمات دانلود شبانه اسپات پلیر");
+  assert.equal(calls.length,1);
+  assert.match(calls[0][1],/۱\..*\n۲\..*افزودن به لیست دانلود.*\n۳\./);
+  assert.doesNotMatch(JSON.stringify(calls),/spotplayer\.ir/);
+  for(const id of [120,188,189]) await collectSpot(env,item(id));
+  await ask("اسپات پلیر خطای ۶");
+  assert.deepEqual(calls.slice(1),[["photo","large"]]);
+  await ask("اسپات پلیر میگه برنامه AnyDesk را ببندید");
+  assert.deepEqual(calls.slice(1),[["video","video189"]]);
+  db.exec("UPDATE spot_archive SET kind='document',file_id='secret' WHERE source_post=120");
+  await ask("اسپات پلیر خطای ۶");
+  assert.deepEqual(calls.map(c=>c[0]),["text","text"]);
 });
