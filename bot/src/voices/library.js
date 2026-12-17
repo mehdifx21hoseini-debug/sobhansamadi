@@ -1,4 +1,4 @@
-import { getLinks, usernameFromTelegramUrl } from "../content/botLinks.js";
+import { getLinks } from "../content/botLinks.js";
 import { voiceLabel } from "./labels.js";
 import { deliverContent } from "../content/deliver.js";
 import {
@@ -321,14 +321,10 @@ async function sendRecording(ctx, x, opts) {
 }
 
 function recordingCaption(x, links) {
-  const instagram = links.INSTAGRAM.match(
-    /^https?:\/\/(?:www\.)?instagram\.com\/([a-z0-9._]+)\/?(?:[?#].*)?$/i,
-  )?.[1];
-  const channel = usernameFromTelegramUrl(links.TG_CHANNEL);
   const footer = [
-    ["📸", instagram ? "اینستاگرام @" + instagram : "اینستاگرام", links.INSTAGRAM],
-    ["🌐", "وب‌سایت sobhansamadi.com", "https://sobhansamadi.com/"],
-    ["📢", channel ? "کانال تلگرام " + channel : "کانال تلگرام", links.TG_CHANNEL],
+    ["اینستاگرام", links.INSTAGRAM],
+    ["کانال تلگرام", links.TG_CHANNEL],
+    ["وب‌سایت", "https://sobhansamadi.com/"],
   ];
   let caption = [
     "🎙 " + Array.from(x.title).slice(0, 300).join(""),
@@ -338,8 +334,8 @@ function recordingCaption(x, links) {
   ].join("\n");
   // Telegram counts entity offsets in UTF-16 units, as does JS string.length.
   const caption_entities = [];
-  for (const [icon, label, url] of footer) {
-    caption += "\n" + icon + " ";
+  for (const [label, url] of footer) {
+    caption += caption_entities.length ? " | " : "\n";
     caption_entities.push({
       type: "text_link",
       offset: caption.length,

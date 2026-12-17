@@ -661,15 +661,16 @@ test("no mirror for a hidden, restricted or ambiguously failed voice", async () 
 
 function checkRecordingLinks({ caption, caption_entities }) {
   assert.ok(caption.length <= 1024);
+  assert.equal(caption.split("\n").at(-1), "اینستاگرام | کانال تلگرام | وب‌سایت");
   assert.deepEqual(
     caption_entities.map(({ type, offset, length, url }) => {
       assert.equal(type, "text_link");
       return [caption.slice(offset, offset + length), url];
     }),
     [
-      ["اینستاگرام @sobhansamaddi", "https://instagram.com/sobhansamaddi"],
-      ["وب‌سایت sobhansamadi.com", "https://sobhansamadi.com/"],
-      ["کانال تلگرام @sobhanforex", "https://t.me/sobhanforex"],
+      ["اینستاگرام", "https://instagram.com/sobhansamaddi"],
+      ["کانال تلگرام", "https://t.me/sobhanforex"],
+      ["وب‌سایت", "https://sobhansamadi.com/"],
     ],
   );
   assert.equal(caption.trimEnd().length, caption_entities.at(-1).offset + caption_entities.at(-1).length);
@@ -687,10 +688,9 @@ test("recording links stay clickable after emoji, raw title text and account cha
     await setLink(env, "INSTAGRAM", "https://www.instagram.com/test.academy/");
     await setLink(env, "TG_CHANNEL", "https://t.me/test_academy");
     const updated = (await u.press("play|p1730")).at(-1);
-    assert.ok(updated.caption.includes("@test.academy"));
-    assert.ok(updated.caption.includes("@test_academy"));
+    assert.equal(updated.caption.split("\n").at(-1), "اینستاگرام | کانال تلگرام | وب‌سایت");
     assert.equal(updated.caption_entities[0].url, "https://www.instagram.com/test.academy/");
-    assert.equal(updated.caption_entities[2].url, "https://t.me/test_academy");
+    assert.equal(updated.caption_entities[1].url, "https://t.me/test_academy");
   } finally {
     await resetLink(env, "INSTAGRAM");
     await resetLink(env, "TG_CHANNEL");
