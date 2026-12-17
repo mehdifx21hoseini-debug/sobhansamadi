@@ -232,3 +232,19 @@ test("lost upload receipt blocks a second upload or forward",async t=>{
   assert.equal((await spotStatus(env,true)).reason,"pending");
   assert.equal(sent.length,1);
 });
+
+test("bulk operations require separate authentication, a complete pilot and the original two-member audience",async t=>{
+  const {env}=setup(), opts={count:2}, sent=telegram(t,opts);
+  const request=(method,key)=>worker.fetch(new Request("https://test/admin/spot-archive?confirm=spot-library-294",
+    {method,headers:{"x-admin-key":key}}),env);
+  assert.equal((await request("POST","wrong")).status,401);
+  assert.equal((await (await request("POST","test")).json()).reason,"preflight");
+  for (const id of [120,188,189]) await collectSpot(env,item(id));
+  opts.count=3;
+  assert.equal((await (await request("POST","test")).json()).reason,"preflight");
+  const result=await (await request("GET","test")).json();
+  assert.equal(result.verified,3);
+  assert.equal(result.todo.length,result.total-3);
+  assert.ok(!result.todo.includes(188));
+  assert.deepEqual(sent,[]);
+});

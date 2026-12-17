@@ -1,3 +1,4 @@
+import { sources, loadSource } from "./library.js";
 import { reviewedSample } from "./samples.js";
 import { defineSchema } from "../schemaGate.js";
 import { classify, sourceUrl, visuals } from "./guide.js";
@@ -31,11 +32,11 @@ export async function collectSpot(env, post) {
 }
 
 // Only called for verified channel forwards or receipts from our pinned upload.
-async function indexPost(env,post,id) {
+async function indexPost(env,post,id,verified) {
   const kind = post.video ? "video" : post.photo?.length ? "photo" :
     post.document ? "document" : post.audio ? "audio" : post.voice ? "voice" : "text";
   const media = kind === "photo" ? post.photo.at(-1) : post[kind];
-  const body = (post.text || post.caption || "").slice(0, 4096);
+  const body = verified?.body || (post.text || post.caption || "").slice(0, 4096);
   if (!body && !media?.file_id) return true;
   const {topic,platform} = classify(id,body);
   await ensure(env);
@@ -48,7 +49,7 @@ async function indexPost(env,post,id) {
       album=excluded.album,state='ready'
     WHERE spot_archive.state!='ready' OR excluded.revision>spot_archive.revision`)
     .bind(id,post.message_id,post.edit_date || post.date || 0,kind,media?.file_id || null,
-      body,topic,platform,post.media_group_id || null).run();
+      body,topic,platform,post.media_group_id || (verified && id>0 ? String(sources.get(id)?.[2]||id) : null)).run();
   return true;
 }
 
@@ -131,6 +132,9 @@ async function inventory(env) {
   try {
     return await env.DB.prepare(`SELECT COUNT(*) AS indexed,
       COUNT(CASE WHEN kind='video' THEN 1 END) AS videos,
+      COUNT(CASE WHEN kind='document' THEN 1 END) AS documents,
+      COUNT(CASE WHEN kind='voice' THEN 1 END) AS voices,
+      COUNT(CASE WHEN kind='text' THEN 1 END) AS texts,
       COUNT(CASE WHEN kind='photo' THEN 1 END) AS photos,
       COUNT(CASE WHEN source_post IN (120,188,189) THEN 1 END) AS samples
       FROM spot_archive WHERE state='ready'`).first();
@@ -152,16 +156,70 @@ async function uploadSample(env,id,sample) {
     form.set("disable_notification","true");
     form.set("caption",caption);
     form.set(kind,file,filename);
-    post = await telegram(env,kind==="photo" ? "sendPhoto" : "sendVideo",form);
+    const method = {photo:"sendPhoto",video:"sendVideo",voice:"sendVoice",document:"sendDocument"}[kind];
+    if (!method) throw Error("Unsupported");
+    post = await telegram(env,method,form);
   }
-  const receipt = kind==="photo" ? post.photo?.at(-1)?.file_id : kind==="video" ? post.video?.file_id : post.text;
+  const receipt = kind==="photo" ? post.photo?.at(-1)?.file_id : kind==="text" ? post.text : post[kind]?.file_id;
   if (!privateArchive(post.chat) || !valid(post.message_id) || !receipt ||
       (post.text || post.caption) !== caption || post.has_protected_content) throw Error("Unverified");
-  await indexPost(env,post,id);
+  await indexPost(env,post,id,sample);
 }
 
-// The only write operation is a fixed, explicit three-post pilot. No caller
-// can supply a chat, a file, or text. GET never starts or resumes an import.
+// A bounded, resumable import. Never retry a send with an ambiguous receipt.
+// The public operations log contains only source IDs, counters and failure classes.
+async function libraryStatus(env) {
+  const {results}=await env.DB.prepare("SELECT source_post,kind,state,file_id IS NOT NULL AS media FROM spot_archive").all();
+  const indexed=new Set(),pending=[];
+  for(const row of results) {
+    const expected=sources.get(row.source_post)?.[1];
+    if (!expected) continue;
+    if (row.state==="ready" && row.kind===expected && (expected==="text" || row.media))
+      indexed.add(row.source_post);
+    else pending.push(row.source_post);
+  }
+  const todo=[...sources.keys()].filter(id=>!indexed.has(id) && !pending.includes(id));
+  return {total:sources.size,verified:indexed.size,pending,todo};
+}
+
+async function importLibrary(env,status) {
+  if (status.member_count!==2 || !await pilotReady(env)) return {...status,ok:false,reason:"preflight"};
+  const {todo}=await libraryStatus(env);
+  const started=Date.now(), skipped=[];
+  let last=0;
+  for (const id of todo.slice(0,26)) {
+    if (Date.now()-started>145000) break;
+    let sample;
+    try { sample=await loadSource(id); }
+    catch (e) {
+      const reason=["media_changed","text_changed","identity","media_url","fetch","size","article"].includes(e.message) ? e.message : "source_unavailable";
+      skipped.push({id,reason});
+      if (skipped.length>=5) break;
+      continue;
+    }
+    const wait=last+3250-Date.now();
+    if (wait>0) await new Promise(resolve=>setTimeout(resolve,wait));
+    const [target,count]=await Promise.all([
+      telegram(env,"getChat",{chat_id:archive}),telegram(env,"getChatMemberCount",{chat_id:archive}),
+    ]);
+    if (!privateArchive(target) || count!==2) return {ok:false,reason:"audience_changed"};
+    const claim=await env.DB.prepare("INSERT OR IGNORE INTO spot_archive(source_post,state) VALUES (?,'pending')").bind(id).run();
+    if (!claim.meta?.changes) continue;
+    try {
+      last=Date.now();
+      await uploadSample(env,id,sample);
+    } catch(e) {
+      const rejected=[400,403,429].includes(e.code);
+      if (rejected) await env.DB.prepare("DELETE FROM spot_archive WHERE source_post=? AND state='pending'").bind(id).run();
+      skipped.push({id,reason:rejected ? e.category : "unconfirmed",retry:e.retry});
+      break;
+    }
+  }
+  const {total,verified,pending,todo:remaining}=await libraryStatus(env);
+  return {...status,ok:!pending.length&&!skipped.length,total,verified,pending,remaining:remaining.length,skipped,...await inventory(env)};
+}
+
+// All write paths have fixed sources and a single private destination.
 export async function spotStatus(env, pilot = false) {
   const status = await inspect(env);
   const skipped = [];
@@ -170,6 +228,7 @@ export async function spotStatus(env, pilot = false) {
         status.protected_source !== false || !valid(status.member_count))
       return {...status,ok:false,reason:"preflight"};
     await ensure(env);
+    if (pilot==="library") return importLibrary(env,status);
     const copies = new Map();
     if (pilot==="copy") {
       if (status.member_count!==2) return {...status,ok:false,reason:"audience_changed"};
@@ -223,5 +282,6 @@ export async function spotStatus(env, pilot = false) {
     }
   }
   const counts = await inventory(env);
-  return {...status,ok:!skipped.length,skipped,...counts,ready:counts.samples===samples.length && await pilotReady(env)};
+  const summary=counts.indexed ? await libraryStatus(env) : {};
+  return {...status,ok:!skipped.length,skipped,...counts, ...summary,ready:counts.samples===samples.length && await pilotReady(env)};
 }
