@@ -1,3 +1,4 @@
+import { getLinks, usernameFromTelegramUrl } from "../content/botLinks.js";
 import { voiceLabel } from "./labels.js";
 import { deliverContent } from "../content/deliver.js";
 import {
@@ -319,14 +320,44 @@ async function sendRecording(ctx, x, opts) {
   }
 }
 
-export async function play(ctx, x) {
-  if (!x || !privateChat(ctx)) return ctx.reply(blocked);
-  const caption = [
-    "🎙 " + x.title,
+function recordingCaption(x, links) {
+  const instagram = links.INSTAGRAM.match(
+    /^https?:\/\/(?:www\.)?instagram\.com\/([a-z0-9._]+)\/?(?:[?#].*)?$/i,
+  )?.[1];
+  const channel = usernameFromTelegramUrl(links.TG_CHANNEL);
+  const footer = [
+    ["📸", instagram ? "اینستاگرام @" + instagram : "اینستاگرام", links.INSTAGRAM],
+    ["🌐", "وب‌سایت sobhansamadi.com", "https://sobhansamadi.com/"],
+    ["📢", channel ? "کانال تلگرام " + channel : "کانال تلگرام", links.TG_CHANNEL],
+  ];
+  let caption = [
+    "🎙 " + Array.from(x.title).slice(0, 300).join(""),
     topics[x.topic] + (x.seconds ? "  ·  ⏱ " + fa(time(x.seconds)) : ""),
     "سبحان صمدی",
+    "",
   ].join("\n");
-  const opts = { caption, reply_markup: await controls(ctx, x) };
+  // Telegram counts entity offsets in UTF-16 units, as does JS string.length.
+  const caption_entities = [];
+  for (const [icon, label, url] of footer) {
+    caption += "\n" + icon + " ";
+    caption_entities.push({
+      type: "text_link",
+      offset: caption.length,
+      length: label.length,
+      url,
+    });
+    caption += label;
+  }
+  return { caption, caption_entities };
+}
+
+export async function play(ctx, x) {
+  if (!x || !privateChat(ctx)) return ctx.reply(blocked);
+  const [links, reply_markup] = await Promise.all([
+    getLinks(ctx.env),
+    controls(ctx, x),
+  ]);
+  const opts = { ...recordingCaption(x, links), reply_markup };
   try {
     if (!(await sendRecording(ctx, x, opts))) return ctx.reply(blocked);
   } catch (e) {

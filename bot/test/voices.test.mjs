@@ -17,6 +17,7 @@ import { EXECUTION } from "../src/broadcast/adapter.js";
 import { getUserState } from "../src/db.js";
 import { ensureContentSchema, upsertContent } from "../src/content/store.js";
 import { OWNER_ID } from "../src/owner.js";
+import { setLink, resetLink } from "../src/content/botLinks.js";
 import { voiceLabel } from "../src/voices/labels.js";
 
 const publishedCount = archive.filter((x) => !x.review).length;
@@ -418,6 +419,7 @@ test("every distinct tagged recording is reachable from a short single-column bu
           x.post,
         ]);
       }
+      checkRecordingLinks(sent.at(-1));
       assert.ok(sent.at(-1).caption.includes(x.title));
       if (x.seconds) assert.ok(sent.at(-1).caption.includes("⏱"));
     }
@@ -623,6 +625,7 @@ test("rejected library file falls back once to its matching channel recording", 
   };
   const sent = await u.press("play|p1730");
   assert.deepEqual(sent.slice(0, 4), ["copy", 71, "@sobhanforex", 1730]);
+  checkRecordingLinks(sent[4]);
   assert.match(sent[4].caption, /عیار یک/);
   assert.ok(JSON.stringify(sent[4].reply_markup).includes("V|save|p1730"));
   assert.equal(attempts, 1);
@@ -654,4 +657,42 @@ test("no mirror for a hidden, restricted or ambiguously failed voice", async () 
   assert.ok(!JSON.stringify(last).includes("https://"));
   assert.equal(u.calls.some(([m]) => m === "copy"), false);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM content_requests").get().n, 0);
+});
+
+function checkRecordingLinks({ caption, caption_entities }) {
+  assert.ok(caption.length <= 1024);
+  assert.deepEqual(
+    caption_entities.map(({ type, offset, length, url }) => {
+      assert.equal(type, "text_link");
+      return [caption.slice(offset, offset + length), url];
+    }),
+    [
+      ["اینستاگرام @sobhansamaddi", "https://instagram.com/sobhansamaddi"],
+      ["وب‌سایت sobhansamadi.com", "https://sobhansamadi.com/"],
+      ["کانال تلگرام @sobhanforex", "https://t.me/sobhanforex"],
+    ],
+  );
+  assert.equal(caption.trimEnd().length, caption_entities.at(-1).offset + caption_entities.at(-1).length);
+}
+
+test("recording links stay clickable after emoji, raw title text and account changes", async () => {
+  const { env, user } = await setup();
+  const u = user();
+  const x = (await catalog(env)).find((item) => item.post === 1856);
+  await play(u, { ...x, title: "🎧 <آموزش> & " + "🎧".repeat(900) });
+  const opts = u.calls.at(-1).at(-1);
+  assert.ok(opts.caption.includes("🎧 <آموزش> &"));
+  checkRecordingLinks(opts);
+  try {
+    await setLink(env, "INSTAGRAM", "https://www.instagram.com/test.academy/");
+    await setLink(env, "TG_CHANNEL", "https://t.me/test_academy");
+    const updated = (await u.press("play|p1730")).at(-1);
+    assert.ok(updated.caption.includes("@test.academy"));
+    assert.ok(updated.caption.includes("@test_academy"));
+    assert.equal(updated.caption_entities[0].url, "https://www.instagram.com/test.academy/");
+    assert.equal(updated.caption_entities[2].url, "https://t.me/test_academy");
+  } finally {
+    await resetLink(env, "INSTAGRAM");
+    await resetLink(env, "TG_CHANNEL");
+  }
 });
