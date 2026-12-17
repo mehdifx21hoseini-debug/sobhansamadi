@@ -1,3 +1,4 @@
+import { collectSpot } from "./spot/archive.js";
 import { dailyQuestions } from './support/daily.js';
 import {businessStudentMiddleware} from './businessStudent/middleware.js';
 import {acknowledgeFollowup} from './support/followup.js';
@@ -233,6 +234,7 @@ export function createBot(token, env, botInfo, build = "?") {
   // نمی‌شود؛ فقط فایل در کتابخانه می‌نشیند.
   bot.on(["channel_post", "edited_channel_post"], async (ctx) => {
     try {
+      if (await collectSpot(ctx.env, ctx.update.channel_post || ctx.update.edited_channel_post)) return;
       if (!await collectPublic(ctx)) await handleChannelPost(ctx);
     } catch (err) {
       console.error("دریافت پست کانال شکست خورد:", err && err.message);
