@@ -1,3 +1,4 @@
+import { mediaRestriction,voiceGuide } from '../voices/restrictions.js';
 import { inspectChat,destinationUnavailable } from './recipient.js';
 import { memberFetch } from '../channelMembership.js';
 
@@ -44,13 +45,34 @@ export async function attemptRecipient(env,job,row,{isRunning,pace,intervalMs,ma
     }
     if(!(await isRunning())) return finish({stop:true});
     const started=Date.now();let body;
+    // A confirmed refusal is recipient-specific. On a cooldown, resume only
+    // the text guidance, never the rejected forward or the rest of the set.
+    const part=row.parts[request.indices[0]];
+    const notify=()=>send(env,'sendMessage',{chat_id:row.chat_id,text:voiceGuide},beforeDelivery?()=>beforeDelivery(1):null);
     try {
-      body=request.group
-        ?await send(env,'forwardMessages',{chat_id:row.chat_id,from_chat_id:messages[0].source_chat,message_ids:messages.map(m=>m.source_message)},beforeDelivery?()=>beforeDelivery(messages.length):null)
-        :await sendEntry(env,messages[request.indices[0]],row.chat_id,beforeDelivery?()=>beforeDelivery(1):null);
+      if(part.voiceHelp) body=await notify();
+      else {
+        body=request.group
+          ?await send(env,'forwardMessages',{chat_id:row.chat_id,from_chat_id:messages[0].source_chat,message_ids:messages.map(m=>m.source_message)},beforeDelivery?()=>beforeDelivery(messages.length):null)
+          :await sendEntry(env,messages[request.indices[0]],row.chat_id,beforeDelivery?()=>beforeDelivery(1):null);
+      }
     } catch {
       for(const index of request.indices)row.parts[index].status='uncertain';
       return finish({stop:true});
+    }
+    let destination;
+    if(!part.voiceHelp && !body.ok && !body.membership_required && !body.recipient_unavailable &&
+       (request.group || messages[request.indices[0]].kind==='forward')) {
+      const rule=await mediaRestriction(body,async()=>{
+        destination=await inspectChat(env,row.chat_id);
+        return destination.type==='private' && destination.restricted_voice_video;
+      });
+      if(rule==='voice') {
+        part.voiceHelp=true;
+        if(!(await isRunning()))return finish({stop:true});
+        try { body=await notify(); }
+        catch { blockPending('failed');return finish(); }
+      }
     }
     if(body.broadcast_deferred)return finish({stop:true,deferredAfter:body.retry_after||30});
     if(body.broadcast_stopped)return finish({stop:true});
@@ -59,9 +81,14 @@ export async function attemptRecipient(env,job,row,{isRunning,pace,intervalMs,ma
     if(body.recipient_unavailable) {blockPending('blocked');return finish();}
     if(body.membership_required) {blockPending('skipped');return finish();}
     if(/USER_IS_BLOCKED|BOT_(?:IS_)?BLOCKED|INPUT_USER_DEACTIVATED|USER_DEACTIVATED|USER_IS_BOT|bot was blocked|user is deactivated|bot can.t initiate conversation|bot can.t send messages to bots/i.test(body.description||'')) {blockPending('blocked');return finish();}
+    if(part.voiceHelp) {
+      blockPending('failed');
+      if(intervalMs>0) await pace(started,intervalMs*(request.indices.length+1));
+      return finish();
+    }
     if(!body.ok && [400,403].includes(body.error_code)) {
       // A missing destination must not pause an otherwise valid source for everybody.
-      const destination=await inspectChat(env,row.chat_id);
+      destination??=await inspectChat(env,row.chat_id);
       if(destinationUnavailable(destination)) {blockPending('blocked');return finish();}
       if(destination.unavailable || destination.error_code===429 || destination.error_code>=500)
         return finish({stop:true,retryAfter:destination.retry_after||15});
