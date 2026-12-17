@@ -120,8 +120,9 @@ export async function registerFollowupManagers(env, now=Date.now()) {
     unresolved:resolved.filter(m=>!m.verified).map(m=>m.username)};
 }
 
-async function callTelegram(env, method, body) {
+async function callTelegram(env, method, body, reminder=null) {
   if(method==='sendMessage' && !await waitSupportSlot(env,body.chat_id))return{ok:false,error_code:429};
+  if(reminder && await noticeBlock(env,reminder))return {blocked:true};
   const response = await memberFetch(env, 'https://api.telegram.org/bot' + env.BOT_TOKEN + '/' + method, {
     method: 'POST', headers: {'Content-Type':'application/json'},
     signal: AbortSignal.timeout(10000), body: JSON.stringify(body),
@@ -140,6 +141,31 @@ async function policy(env) {
   } catch { return null; }
 }
 
+// A human reply covers the notification backlog of this private conversation.
+// Use the START of a confirmed send, so a question arriving while the API is
+// running stays eligible. Never invent delivery receipts for sibling tickets.
+// Exact tickets remain covered even if timestamps are missing or skewed.
+const covered = `EXISTS (SELECT 1 FROM support_reply_delivery d
+  WHERE d.status='delivered' AND d.ticket_id=t.ticket_id)
+  OR EXISTS (SELECT 1 FROM support_reply_delivery d
+    WHERE d.telegram_user_id=t.telegram_user_id AND d.status='delivered'
+      AND julianday(t.created_at)<julianday(d.created_at))`;
+
+// Recheck after any chat throttle, immediately before each Telegram request.
+// A pending send gets a short grace period, never an indefinite suppression.
+export async function noticeBlock(env,ticket){
+  const row=await env.DB.prepare(`WITH t(ticket_id,telegram_user_id,created_at) AS (VALUES(?,?,?))
+    SELECT CASE WHEN ${covered} THEN 'covered'
+      WHEN EXISTS(SELECT 1 FROM support_followup_users f WHERE f.telegram_user_id=t.telegram_user_id
+        AND julianday(f.acknowledged_through)>=julianday(t.created_at)) THEN 'covered'
+      WHEN EXISTS(SELECT 1 FROM support_reply_delivery d WHERE d.telegram_user_id=t.telegram_user_id
+        AND d.status='pending' AND julianday(d.created_at)>julianday('now','-2 minutes')
+        AND (d.ticket_id=t.ticket_id OR julianday(t.created_at)<julianday(d.created_at)))
+        THEN 'sending' END AS blocked FROM t`)
+    .bind(ticket.ticket_id,String(ticket.telegram_user_id),ticket.created_at).first();
+  return row.blocked;
+}
+
 // Both stores are read: a failed CRM mirror must never lose a referral.
 // A successful Telegram API result is required; merely saving an outbound
 // CRM message, assigning a staff member or an AI answer does not count.
@@ -151,7 +177,9 @@ const CANDIDATES = `WITH tickets AS (
     s.status, s.created_at, s.message FROM support_tickets s
     WHERE NOT EXISTS (SELECT 1 FROM crm_support_tickets c WHERE c.ticket_id=s.ticket_id)
 ), pending AS (
-  SELECT t.* FROM tickets t
+  SELECT t.telegram_user_id,t.ticket_id,t.created_at,
+    ROW_NUMBER() OVER (PARTITION BY t.telegram_user_id ORDER BY t.created_at,t.ticket_id) AS seq
+  FROM tickets t
   LEFT JOIN support_followup_users f ON f.telegram_user_id=t.telegram_user_id
   WHERE julianday(t.created_at)>=julianday(?) AND julianday(t.created_at)<=julianday(?)
     AND lower(trim(coalesce(t.message,''),char(9,10,13,32))) NOT IN ('/support','/support@sobhansamadiacademy_bot')
@@ -159,23 +187,23 @@ const CANDIDATES = `WITH tickets AS (
     AND lower(trim(coalesce(t.status,''))) NOT IN
       ('closed','resolved','answered','done','completed','بسته','حل شده','حل‌شده','پاسخ داده شد','بسته شده')
     AND (f.acknowledged_through IS NULL OR julianday(t.created_at)>julianday(f.acknowledged_through))
-    AND NOT EXISTS (SELECT 1 FROM support_reply_delivery d WHERE d.ticket_id=t.ticket_id
-      AND d.status='delivered' AND julianday(d.delivered_at)>=julianday(t.created_at))
+    AND NOT (${covered})
+), grouped AS (
+  SELECT telegram_user_id,min(created_at) AS first_at,max(created_at) AS cutoff_at,
+    max(CASE WHEN seq=1 THEN ticket_id END) AS ticket_id
+  FROM pending
+  GROUP BY telegram_user_id
+  HAVING julianday(min(created_at))<=julianday(?)
 )
-SELECT p.telegram_user_id, max(p.telegram_username) AS username,
-  max(p.first_name) AS first_name, max(p.last_name) AS last_name,
-  count(*) AS ticket_count, min(p.created_at) AS first_at, max(p.created_at) AS cutoff_at,
-  min(p.ticket_id) AS ticket_id
-FROM pending p LEFT JOIN support_followup_users f ON f.telegram_user_id=p.telegram_user_id
-GROUP BY p.telegram_user_id
-HAVING julianday(min(p.created_at))<=julianday(?) AND EXISTS (
+SELECT * FROM grouped p WHERE EXISTS (
   SELECT 1 FROM json_each(?) r WHERE NOT EXISTS (
     SELECT 1 FROM support_followup_deliveries d
     WHERE d.telegram_user_id=p.telegram_user_id AND d.recipient_id=r.value
+      AND julianday(d.last_notified_at)>=julianday(p.first_at)
       AND julianday(d.last_notified_at)>julianday(?)
   )
 )
-ORDER BY min(p.created_at), p.telegram_user_id LIMIT ?`;
+ORDER BY first_at,telegram_user_id LIMIT ?`;
 
 async function candidates(env, p, now, limit=5) {
   const recipients=(await followupManagers(env)).map(m=>m.id);
@@ -254,7 +282,8 @@ export async function sweepFollowup(env, now=Date.now()) {
         .bind(row.telegram_user_id).run();
       for (const manager of managers) {
         const previous=deliveries.find(d=>d.recipient_id===manager.id);
-        if (Date.parse(previous?.last_notified_at)>now-REPEAT_MS) continue;
+        if (Date.parse(previous?.last_notified_at)>=Date.parse(row.first_at) &&
+            Date.parse(previous.last_notified_at)>now-REPEAT_MS) continue;
         // Bounded independently of news work. A recipient failure never
         // prevents attempts for the other explicitly authorized recipients.
         if (attempts>=4) break users;
@@ -264,15 +293,12 @@ export async function sweepFollowup(env, now=Date.now()) {
           (telegram_user_id,recipient_id,nonce,cutoff_at) VALUES(?,?,?,?)
           ON CONFLICT(telegram_user_id,recipient_id) DO UPDATE SET nonce=excluded.nonce,cutoff_at=excluded.cutoff_at`)
           .bind(row.telegram_user_id,manager.id,nonce,row.cutoff_at).run();
-        // A teammate may have acknowledged while this sweep was running.
-        const state=await env.DB.prepare('SELECT acknowledged_through FROM support_followup_users WHERE telegram_user_id=?')
-          .bind(row.telegram_user_id).first();
-        if (Date.parse(state?.acknowledged_through)>=Date.parse(row.cutoff_at)) continue;
         let result;
         try {
           const parts=await alertPayload({...row,...question,first_at:row.first_at},nonce,now,manager.id,responders.has(manager.id));
           for(const payload of parts){
-            result=await callTelegram(env,'sendMessage',payload);
+            result=await callTelegram(env,'sendMessage',payload,question);
+            if(result.blocked)continue users;
             if(!result?.ok || !result.result?.message_id)break;
             await rememberSupportRoute(env,manager.id,result.result.message_id,'manager',row.telegram_user_id,question.ticket_id,question.created_at,nonce);
           }

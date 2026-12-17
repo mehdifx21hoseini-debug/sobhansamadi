@@ -3,7 +3,7 @@ import { bareSupport } from './entry.js';
 import {followupManagers,followupResponders,FOLLOWUP_KEY} from './followup.js';
 import {supportCardParts,supportReplyKeyboard} from './cards.js';
 import {ensureSupportRoutes,rememberSupportRoute,waitSupportSlot} from './routes.js';
-import {ensureFollowupSchema} from './followup.js';
+import {ensureFollowupSchema,noticeBlock} from './followup.js';
 import {createSupportTicket} from '../db.js';
 import {ensureCrmSchema} from '../crm/schema.js';
 import {readConfig} from '../content/channel.js';
@@ -14,8 +14,12 @@ import {completeSupportCase,supportCaseAnswered,answeredSupportKeyboard} from '.
 const esc=s=>String(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const stamp=()=>new Date().toISOString();
 const nonce=()=>crypto.randomUUID().replaceAll('-','').slice(0,12);
-async function api(env,method,payload){
+async function api(env,method,payload,notice=null){
   if(!await waitSupportSlot(env,payload.chat_id))return{ok:false,error_code:429};
+  if(notice){
+    const blocked=await noticeBlock(env,notice);
+    if(blocked)return {blocked};
+  }
   const r=await memberFetch(env,'https://api.telegram.org/bot'+env.BOT_TOKEN+'/'+method,{
     method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(12000),body:JSON.stringify(payload)});
   return r.json();
@@ -52,7 +56,7 @@ export async function drainSupportNotices(env,now=Date.now()){
   // Reading policy first keeps disabled installations inert.
   let p;try{p=JSON.parse(await readConfig(env,FOLLOWUP_KEY)||'null');}catch{}
   if(!p?.enabled)return{attempted:0,sent:0};
-  await ensureSupportRoutes(env);await ensureCrmSchema(env);
+  await ensureSupportRoutes(env);await ensureCrmSchema(env);await ensureFollowupSchema(env);
   const managers=await followupManagers(env),allowed=new Set(managers.map(m=>m.id));
   const responders=new Set((await followupResponders(env)).map(m=>m.id));
   const {results}=await env.DB.prepare(`SELECT * FROM support_notice_jobs WHERE state='pending'
@@ -74,12 +78,13 @@ export async function drainSupportNotices(env,now=Date.now()){
     try{
       if(job.media){
         const media=await api(env,'copyMessage',{chat_id:job.recipient_id,from_chat_id:job.source_chat_id,
-          message_id:job.source_message_id,caption:'فایل پیوست سؤال دانشجو',protect_content:true});
+          message_id:job.source_message_id,caption:'فایل پیوست سؤال دانشجو',protect_content:true},t);
+        if(media.blocked)out=media;
         if(media.ok && media.result?.message_id)await rememberSupportRoute(env,job.recipient_id,media.result.message_id,'manager',t.telegram_user_id,t.ticket_id,t.created_at,key);
       }
-      for(let i=0;i<parts.length;i++){
+      for(let i=0;!out?.blocked && i<parts.length;i++){
         out=await api(env,'sendMessage',{chat_id:job.recipient_id,protect_content:true,text:parts[i],
-          ...(canReply && i===parts.length-1?{reply_markup:supportReplyKeyboard(key)}:{})});
+          ...(canReply && i===parts.length-1?{reply_markup:supportReplyKeyboard(key)}:{})},t);
         if(!out.ok || !out.result?.message_id)break;
         await rememberSupportRoute(env,job.recipient_id,out.result.message_id,'manager',t.telegram_user_id,t.ticket_id,t.created_at,key);
       }
@@ -87,6 +92,14 @@ export async function drainSupportNotices(env,now=Date.now()){
       // A timeout may have delivered the message. Never blindly duplicate it.
       await env.DB.prepare("UPDATE support_notice_jobs SET state='uncertain' WHERE ticket_id=? AND recipient_id=?")
         .bind(job.ticket_id,job.recipient_id).run();continue;
+    }
+    if(out.blocked){
+      // Keep unconfirmed work retryable. A successful conversation reply
+      // retires only this notification, not the underlying ticket.
+      const wait=out.blocked==='sending';
+      await env.DB.prepare("UPDATE support_notice_jobs SET state=?,lease_until=? WHERE ticket_id=? AND recipient_id=? AND state='sending'")
+        .bind(wait?'pending':'superseded',wait?now+15000:0,job.ticket_id,job.recipient_id).run();
+      continue;
     }
     if(!out.ok || !out.result?.message_id){
       await env.DB.prepare("UPDATE support_notice_jobs SET state='pending',lease_until=? WHERE ticket_id=? AND recipient_id=?")
