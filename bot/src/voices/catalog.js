@@ -182,7 +182,9 @@ export function search(list, text) {
   if (!s) return [];
   return list
     .map((x) => {
-      const t = norm([x.title, x.original, x.note, topics[x.topic]].join(" "));
+      const t = norm(
+        [x.title, x.alias, x.original, x.note, topics[x.topic]].join(" "),
+      );
       const score =
         (t.includes(s) ? 10 : 0) +
         s.split(" ").filter((w) => w.length > 2 && t.includes(w)).length +

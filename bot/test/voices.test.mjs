@@ -17,6 +17,9 @@ import { EXECUTION } from "../src/broadcast/adapter.js";
 import { getUserState } from "../src/db.js";
 import { ensureContentSchema, upsertContent } from "../src/content/store.js";
 import { OWNER_ID } from "../src/owner.js";
+import { voiceLabel } from "../src/voices/labels.js";
+
+const publishedCount = archive.filter((x) => !x.review).length;
 
 async function setup() {
   const db = new DatabaseSync(":memory:");
@@ -108,15 +111,15 @@ function post(env, n, caption, uid = "abc") {
 test("archive contains distinct live items; old edits, hiding and removal still win", async () => {
   const { env, db } = await setup();
   const a = await catalog(env);
-  assert.equal(a.length, 56);
-  assert.equal(new Set(a.map((x) => x.id)).size, 56);
+  assert.equal(a.length, publishedCount);
+  assert.equal(new Set(a.map((x) => x.id)).size, publishedCount);
   assert.ok(a.every((x) => topics[x.topic] && !duplicates[x.post]));
   assert.equal(search(a, "نشخوار فكري")[0].legacy, 425);
   db.exec(
     "UPDATE content_library SET hidden=1 WHERE content_id LIKE '%425';UPDATE content_library SET active=0 WHERE content_id LIKE '%446';UPDATE content_library SET title='جدید' WHERE content_id LIKE '%441'",
   );
   const updated = await catalog(env);
-  assert.equal(updated.length, 54);
+  assert.equal(updated.length, publishedCount - 2);
   assert.equal(updated.find((x) => x.legacy === 441).title, "جدید");
   assert.ok(!updated.some((x) => x.post === 1027 || x.post === 455));
 });
@@ -132,7 +135,7 @@ test("channel collection, edited tags, retries, unrelated posts, hidden audio, u
   await collectPublic(p);
   await collectPublic(post(env, 3002, "نظم\n#ویس‌روانشناسی"));
   await collectPublic(post(env, 3003, "حرف دلی", "other"));
-  assert.equal((await catalog(env)).length, 57);
+  assert.equal((await catalog(env)).length, publishedCount + 1);
   assert.ok((await catalog(env, true)).some((x) => x.post === 3003));
   assert.ok(!(await catalog(env)).some((x) => x.post === 3003));
   await collectPublic({
@@ -146,7 +149,7 @@ test("channel collection, edited tags, retries, unrelated posts, hidden audio, u
     },
   });
   await collectPublic(p);
-  assert.equal((await catalog(env)).length, 56);
+  assert.equal((await catalog(env)).length, publishedCount);
 });
 test("manager-only review, no direct access to private candidates or group playback", async () => {
   const { user, env } = await setup();
@@ -154,15 +157,15 @@ test("manager-only review, no direct access to private candidates or group playb
     m = user(+OWNER_ID);
   await voiceHome(u);
   assert.ok(!JSON.stringify(u.calls).includes("review"));
-  assert.equal((await u.press("publish|p1716"))[0], "answer");
-  assert.equal((await u.press("play|p1716"))[0], "reply");
-  await m.press("publish|p1716");
-  assert.equal((await u.press("play|p1716"))[0], "copy");
-  await m.press("hide|p1716");
-  assert.ok((await catalog(env, "hidden")).some((r) => r.post === 1716));
-  assert.equal((await u.press("play|p1716"))[0], "reply");
+  assert.equal((await u.press("publish|p1252"))[0], "answer");
+  assert.equal((await u.press("play|p1252"))[0], "reply");
+  await m.press("publish|p1252");
+  assert.equal((await u.press("play|p1252"))[0], "copy");
+  await m.press("hide|p1252");
+  assert.ok((await catalog(env, "hidden")).some((r) => r.post === 1252));
+  assert.equal((await u.press("play|p1252"))[0], "reply");
   m.chat.type = "group";
-  assert.equal((await m.press("publish|p1716"))[0], "answer");
+  assert.equal((await m.press("publish|p1252"))[0], "answer");
   assert.equal((await m.press("play|p84"))[0], "answer");
 });
 test("delivery, pagination, isolated favorites, repeatable feedback, reporting and search", async () => {
@@ -330,7 +333,7 @@ test("compact library: 5 default-style actions, no public access to manager menu
     ),
   );
   assert.ok(
-    buttons(await owner.press("manage|p1716")).includes("V|publish|p1716"),
+    buttons(await owner.press("manage|p1252")).includes("V|publish|p1252"),
   );
 });
 test("grouped topics expose each recording once, including future miscellaneous recordings", async () => {
@@ -359,4 +362,87 @@ test("grouped topics expose each recording once, including future miscellaneous 
   }
   assert.deepEqual(ids.sort(), (await catalog(env)).map((x) => x.id).sort());
   assert.ok((await menu("list|fear")).some((a) => a.startsWith("play|")));
+});
+
+test("every distinct tagged recording is reachable from a short single-column button", async () => {
+  const { env, user } = await setup();
+  const visitor = user();
+  const items = await catalog(env);
+  // Public #ویس_روانشناسی posts through channel post 1858, including two reposts.
+  const posts = [
+    455, 540, 576, 625, 647, 661, 674, 676, 712, 729, 757, 771, 783, 816, 832,
+    859, 879, 889, 911, 1027, 1040, 1048, 1057, 1099, 1180, 1186, 1232, 1260,
+    1390, 1391, 1444, 1522, 1571, 1618, 1631, 1664, 1672, 1679, 1716,
+  ];
+  const distinct = new Set(posts.map((id) => duplicates[id] || id));
+  assert.equal(distinct.size, 37);
+  for (const id of [58, 489, 684, 943, 971, 1280, 1640, 1650, 1676, 1856])
+    assert.ok(
+      items.some((x) => x.post === id),
+      String(id),
+    );
+  for (const id of distinct)
+    assert.ok(
+      items.some((x) => x.post === id),
+      String(id),
+    );
+  assert.ok(items.every((x) => ![1234, 1252, 515, 55, 1803].includes(x.post)));
+  const seen = [];
+  let action = "list|all";
+  while (action) {
+    const rows = (await visitor.press(action))[2].reply_markup.inline_keyboard;
+    for (const row of rows.filter((r) =>
+      r[0].callback_data.startsWith("V|play|"),
+    )) {
+      assert.equal(row.length, 1);
+      const [b] = row;
+      assert.equal(b.style, undefined);
+      const x = items[seen.length];
+      assert.equal(b.callback_data, "V|play|" + x.id);
+      assert.equal(b.text, x.title);
+      assert.ok(Array.from(b.text).length <= 22 && !b.text.includes("…"));
+      seen.push(b.text);
+      const sent = await visitor.press(b.callback_data.slice(2));
+      if (x.legacy) {
+        assert.equal(sent[0], "voice");
+        assert.equal(sent[2], "voice" + x.legacy);
+      } else {
+        assert.deepEqual(sent.slice(0, 4), [
+          "copy",
+          71,
+          "@sobhanforex",
+          x.post,
+        ]);
+      }
+      assert.ok(sent.at(-1).caption.includes(x.title));
+      if (x.seconds) assert.ok(sent.at(-1).caption.includes("⏱"));
+    }
+    action = rows
+      .flat()
+      .find((b) => b.text === "بعدی")
+      ?.callback_data.slice(2);
+  }
+  assert.equal(new Set(seen).size, items.length);
+  assert.equal(
+    search(items, "چرا ذهنم بعد از معامله آرام نمی‌شود؟")[0].post,
+    1027,
+  );
+  assert.equal(
+    search(items, "پژوهش جوجه معامله گر").filter((x) =>
+      [1679, 1716].includes(x.post),
+    ).length,
+    2,
+  );
+});
+test("long incoming or custom titles stay short on buttons without losing the full title", async () => {
+  const { env, user } = await setup();
+  const title = "چطور بعد از یک ضرر سنگین دوباره به پلن معاملاتی خودم برگردم؟";
+  await collectPublic(post(env, 3200, title + "\n#ویس_روانشناسی"));
+  const item = (await catalog(env)).find((x) => x.post === 3200);
+  assert.ok(item.title.length > 22);
+  assert.equal(voiceLabel(item.title), "چطور بعد از یک ضرر…");
+  assert.ok(Array.from(voiceLabel("🎧".repeat(50))).length <= 22);
+  assert.ok(
+    (await user().press("play|p3200")).at(-1).caption.includes(item.title),
+  );
 });

@@ -109,6 +109,7 @@ export async function collectPublic(ctx) {
       x.seconds === file.duration &&
       x.seconds > 0 &&
       (norm(first) === norm(x.title) ||
+        (x.alias && norm(first) === norm(x.alias)) ||
         (x.original && norm(first) === norm(x.original))),
   );
   const origin = p.forward_origin;

@@ -1,3 +1,4 @@
+import { voiceLabel } from "./labels.js";
 import {
   catalog,
   CHANNEL,
@@ -186,7 +187,7 @@ async function list(ctx, view, page, editing = true) {
   const buttons = items.slice(start, start + pageSize).map((x) => {
     const row = [
       button(
-        (x.seconds ? fa(time(x.seconds)) + " · " : "") + x.title.slice(0, 52),
+        voiceLabel(x.title),
         (staffLists.includes(view) ? "manage|" : "play|") + x.id,
       ),
     ];
