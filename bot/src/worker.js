@@ -81,7 +81,8 @@ import {
 } from "./econ/sender.js";
 import { readConfig, writeConfig } from "./content/channel.js";
 import { NOTICES, NOTICE_DATES, noticeTextFor, noticeButtonFor, noticeForwardFor, parsePostLink } from "./content/notices.js";
-import { OWNER_ID } from "./owner.js";
+import { OWNER_ID, OWNER_IDS } from "./owner.js";
+import { inspectChat } from "./broadcast/recipient.js";
 import {
   digestAudienceStats as greetAudienceStats,
   ensureSubscriberSchema,
@@ -158,7 +159,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-190-voice-link-labels";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-191-voice-privacy";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -701,6 +702,20 @@ async function handleAdmin(request, url, env) {
   // file_id برگردانده نمی‌شود. راز نیست، ولی چیزی هم به این سؤال اضافه
   // نمی‌کند و این پاسخ از راهِ لاگِ یک ورک‌فلوی عمومی خوانده می‌شود.
   // آنچه لازم است همین سه‌تاست: هست یا نه، از چه نوع، و کِی عوض شد.
+  if (url.pathname === "/admin/voice-status") {
+    if (request.method !== "GET") return json({ ok: false }, 405);
+    if (!env.ADMIN_KEY || request.headers.get("x-admin-key") !== env.ADMIN_KEY)
+      return json({ ok: false }, 401);
+    // Fixed owner set only. No chat identifiers or per-account data in ops logs.
+    const chats = await Promise.all(OWNER_IDS.map(id => inspectChat(env, id)));
+    const checked = chats.filter(chat => chat.ok && chat.type === "private");
+    return json({
+      checked: checked.length,
+      restricted: checked.filter(chat => chat.restricted_voice_video).length,
+      unavailable: chats.length - checked.length,
+    });
+  }
+
   if (url.pathname === "/admin/expert-video-status") {
     return json({ ok: true, build: BUILD, ...await expertVideoStatus(env) });
   }
@@ -2078,6 +2093,7 @@ export default {
       url.pathname === "/admin/schema" ||
       url.pathname === "/admin/batch" ||
       url.pathname === "/admin/content" ||
+      url.pathname === "/admin/voice-status" ||
       url.pathname === "/admin/expert-video-status" ||
       url.pathname === "/admin/econ-day" ||
       url.pathname === "/admin/crm-import" ||

@@ -639,7 +639,7 @@ test("no mirror for a hidden, restricted or ambiguously failed voice", async () 
   for (const error of [
     new Error("timeout"),
     { error_code: 429, description: "Too many requests" },
-    { error_code: 400, description: "Voice_messages_forbidden" },
+    { error_code: 400, description: "Chat_write_forbidden" },
     { error_code: 400, description: "protected content" },
     { error_code: 403, description: "Forbidden" },
   ]) {
@@ -695,4 +695,68 @@ test("recording links stay clickable after emoji, raw title text and account cha
     await resetLink(env, "INSTAGRAM");
     await resetLink(env, "TG_CHANNEL");
   }
+});
+
+test("owner and member see voice privacy guidance and a public link, without media retries", async () => {
+  const { user, db } = await setup();
+  for (const id of [71, Number(OWNER_ID)]) {
+    const u = user(id);
+    u.api.sendVoice = async () => {
+      throw { error_code: 400, description: "Bad Request: VOICE_MESSAGES_FORBIDDEN" };
+    };
+    const [type, message, keyboard] = await u.press("play|p1730");
+    assert.equal(type, "reply");
+    assert.match(message, /حریم خصوصی/);
+    const rows = keyboard.reply_markup.inline_keyboard;
+    assert.equal(rows[0][0].url, "https://t.me/sobhanforex/1730");
+    assert.equal(rows[1][0].callback_data, "V|play|p1730");
+    assert.ok(!u.calls.some(([m]) => m === "copy"));
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM content_requests").get().n, 0);
+});
+
+test("verify ambiguous restrictions on a private channel copy and keep hidden posts private", async () => {
+  const { user, db } = await setup();
+  const u = user();
+  let restricted = false;
+  u.api.copyMessage = async () => {
+    throw { error_code: 400, description: "Bad Request: privacy restricted" };
+  };
+  u.api.getChat = async (id) => {
+    assert.equal(id, 71);
+    return { type: "private", has_restricted_voice_and_video_messages: restricted };
+  };
+  const failed = await u.press("play|p1679");
+  assert.doesNotMatch(failed[1], /حریم خصوصی/);
+  restricted = true;
+  const r = await u.press("play|p1679");
+  assert.match(r[1], /حریم خصوصی/);
+  assert.equal(r[2].reply_markup.inline_keyboard[0][0].url, "https://t.me/sobhanforex/1679");
+  u.api.copyMessage = async () => {
+    db.exec("INSERT INTO psy_choice(id,visible) VALUES('p1679',0)");
+    throw { error_code: 400, description: "Voice_messages_forbidden" };
+  };
+  assert.ok(!JSON.stringify(await u.press("play|p1679")).includes("https://"));
+  u.api.copyMessage = async () => {
+    throw { error_code: 429, parameters: { retry_after: 11 } };
+  };
+  assert.match((await u.press("play|p84"))[1], /۱۱ ثانیه/);
+});
+
+test("voice diagnostics only inspect fixed owner accounts and return aggregate counts", async (t) => {
+  const { default: worker } = await import("../src/worker.js");
+  const { OWNER_IDS } = await import("../src/owner.js");
+  const env = { ADMIN_KEY: "test-key", BOT_TOKEN: "fake" };
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.ok(String(url).endsWith("/getChat"));
+    calls.push(JSON.parse(opts.body).chat_id);
+    return Response.json({ ok: true, result: {type:"private",has_restricted_voice_and_video_messages:calls.length===1} });
+  });
+  const check = (key, method="GET") => worker.fetch(new Request("https://test/admin/voice-status?user_id=12", {method,headers:{"x-admin-key":key}}),env);
+  assert.equal((await check("bad")).status,401);
+  assert.equal((await check("test-key","POST")).status,405);
+  assert.equal(calls.length,0);
+  assert.deepEqual(await (await check("test-key")).json(),{checked:OWNER_IDS.length,restricted:1,unavailable:0});
+  assert.deepEqual(calls,OWNER_IDS);
 });
