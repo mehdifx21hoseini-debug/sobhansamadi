@@ -302,3 +302,14 @@ test("visual answers use only existing, reviewed media types",async()=>{
     assert.ok(r.media===id||r.url?.endsWith("/"+id),query);
   }
 });
+test("short device questions and the model prompt respect academy restrictions",async()=>{
+  for(const q of ["من آیفون دارم چیکار کنم؟","آی او اس پشتیبانی میشه؟","نسخه وب چطور؟","برای آیفون چطوری برنامه رو نصب کنم؟","آیفون دارم","آیفون چی؟","با آیپد چی؟","نسخهٔ وب اسپات پلیر","دوره روی مرورگر"]) {
+    assert.equal(spotAnswer(q)?.licenseContact,true,q);
+  }
+  for(const q of ["تلگرام آیفون رو چطوری نصب کنم","وبینار دارید؟","متاتریدر روی آیفون","وب سایت آکادمی"]) assert.equal(spotAnswer(q),null);
+  assert.match(spotAnswer("اسپات پلیر ارور ۰").answer,/آخرین نسخه/);
+  const {buildSystemPrompt}=await import("../src/ai/prompt.js");
+  const prompt=buildSystemPrompt({upd:{},rows:[],labels:[]}).systemPrompt;
+  assert.match(prompt,/فقط برای ویندوز، اندروید و مک/);
+  assert.match(prompt,/نسخه وب.*@samadiforex/);
+});
