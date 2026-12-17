@@ -18,7 +18,11 @@ import {
   logContentRequest,
 } from "../db.js";
 import { isOwner } from "../owner.js";
-import { resolveSection } from "../content/sectionText.js";
+import {
+  editWithText,
+  resolveSection,
+  sendSection,
+} from "../content/sectionText.js";
 
 const pageSize = 6;
 const fa = (n) => String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
@@ -51,7 +55,19 @@ const groups = {
   identity: ["خودشناسی و ذهنیت مالی", ["self", "mindset"]],
   more: ["سایر ویس‌ها", ["other"]],
 };
+// Curated, ordered recommendations. Resolve IDs only against the current public
+// catalog so that hidden, removed and review-only audio cannot leak into a list.
+const challenges = {
+  entry: ["از ورود به معامله می‌ترسم", [58, 318, 1013, 971, 954, 1180]],
+  recover: ["می‌خوام ضررم رو جبران کنم", [84, 1027, 889, 684, 242, 540]],
+  exit: ["زود از معامله خارج می‌شم", [935, 1232, 879, 1281, 1260, 318]],
+  follow: ["به پلنم پایبند نیستم", [1672, 1664, 1650, 1280, 486, 912]],
+  drive: ["انگیزه‌ام رو از دست دادم", [771, 1186, 1099, 1180, 638, 1219]],
+};
 const names = {
+  ...Object.fromEntries(
+    Object.entries(challenges).map(([id, [label]]) => [id, label]),
+  ),
   ...viewNames,
   ...topics,
   edit: "ویرایش ویس‌ها",
@@ -95,38 +111,39 @@ function management(ctx) {
   ]);
 }
 const blocked = "این گزینه در دسترس نیست.";
-const hint = "🎧 روانشناسی معامله‌گری با سبحان صمدی";
 async function screen(ctx, text, keyboard, edit = true) {
-  const options = { reply_markup: markup(keyboard) };
-  if (edit && ctx.callbackQuery?.message?.text) {
+  const keys = markup(keyboard);
+  const msg = ctx.callbackQuery?.message;
+  if (edit && (msg?.text || (msg?.photo && text.length <= 1024))) {
     try {
-      return await ctx.editMessageText(text, options);
+      return await editWithText(ctx, text, keys);
     } catch (e) {
       if (String(e?.description).includes("not modified")) return;
     }
   }
-  return ctx.reply(text, options);
+  return ctx.reply(text, { reply_markup: keys });
 }
 export async function voiceHome(ctx, edit = false) {
-  const keyboard = [
-    [button("🎧 همه ویس‌ها", "list|all")],
-    [button("🗂 موضوع‌ها", "topics"), button("⭐ گلچین", "explore")],
-    [button("🔍 جست‌وجو", "search"), button("❤️ ذخیره‌ها", "list|saved")],
-  ];
+  const keyboard = Object.entries(challenges).map(([id, [label]]) => [
+    button(label, "list|" + id),
+  ]);
+  keyboard.push([
+    button("❤️ علاقه‌مندی‌ها", "list|saved"),
+    button("🎧 همه ویس‌ها", "list|all"),
+  ]);
   if (admin(ctx)) keyboard.push([button("⚙️ مدیریت ویس‌ها", "admin")]);
   if (!edit) {
-    const intro = await resolveSection(ctx.env, "PSY_VOICES").catch(() => null);
-    if (intro?.photo) await ctx.replyWithPhoto(intro.photo).catch(() => {});
     await logContentRequest(
       ctx.env,
       ctx.from.id,
       ctx.from.username,
       "PSY_VOICES",
     ).catch(() => {});
-    if (intro?.custom && intro.text)
-      return screen(ctx, intro.text, keyboard, false);
+  } else if (ctx.callbackQuery?.message?.photo) {
+    const { text } = await resolveSection(ctx.env, "PSY_VOICES");
+    return screen(ctx, text, keyboard);
   }
-  return screen(ctx, hint, keyboard, edit);
+  return sendSection(ctx, "PSY_VOICES", markup(keyboard));
 }
 async function popular(env) {
   const since = new Date(Date.now() - 7 * 86400000).toISOString();
@@ -146,6 +163,10 @@ async function list(ctx, view, page, editing = true) {
     ctx.env,
     view === "review" ? true : view === "hidden" ? "hidden" : false,
   );
+  if (Object.hasOwn(challenges, view)) {
+    const byPost = new Map(items.map((x) => [x.post, x]));
+    items = challenges[view][1].map((id) => byPost.get(id)).filter(Boolean);
+  }
   if (Object.hasOwn(groups, view))
     items = items.filter((x) => groups[view][1].includes(x.topic));
   if (Object.hasOwn(topics, view))
@@ -187,7 +208,7 @@ async function list(ctx, view, page, editing = true) {
   const buttons = items.slice(start, start + pageSize).map((x) => {
     const row = [
       button(
-        voiceLabel(x.title),
+        voiceLabel(x.buttonTitle || x.title),
         (staffLists.includes(view) ? "manage|" : "play|") + x.id,
       ),
     ];
@@ -199,6 +220,15 @@ async function list(ctx, view, page, editing = true) {
   if (current + 1 < pages)
     nav.push(button("بعدی", "list|" + view + "|" + (current + 1)));
   if (nav.length) buttons.push(nav);
+  if (view === "all") {
+    buttons.push([
+      button("🗂 موضوع‌ها", "topics"),
+      button("🔍 جست‌وجو", "search"),
+      button("⭐ گلچین", "explore"),
+    ]);
+  } else if (Object.hasOwn(challenges, view)) {
+    buttons.push([button("🎧 همه ویس‌ها", "list|all")]);
+  }
   if (view === "find") buttons.push([button("🔍 جست‌وجوی دوباره", "search")]);
   if (staffLists.includes(view)) buttons.push(staffBack);
   else if (Object.hasOwn(groups, view) || Object.hasOwn(topics, view))
