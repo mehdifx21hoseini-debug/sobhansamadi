@@ -84,7 +84,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   await ctx.replyWithChatAction('typing').catch(() => {});
   const candidate = ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id
     ? spotAnswer(question, state?.temp_data?.spotContext) : null;
-  const spot = candidate && await pilotReady(ctx.env).catch(() => false) ? candidate : null;
+  const spot = candidate && (candidate.licenseContact || await pilotReady(ctx.env).catch(() => false)) ? candidate : null;
   if (candidate) question = question.replace(/[a-f0-9]{20,}/gi, '[کلید حذف شد]');
   const voice = !spot && ctx.chat?.type === 'private' ? await voiceAdvice(ctx.env,question).catch(()=>null) : null;
   let result = spot;
@@ -107,7 +107,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if (result.needsHuman) await notify(ctx, messageId, question);
   const rows = guideRows(result);
   if (spot?.url && !spot.media) rows.push([{text:'راهنمای رسمی اسپات‌پلیر',url:spot.url}]);
-  if (spot?.needsHuman) rows.push([{text:'پشتیبانی لایسنس',url:'https://t.me/samadiforex'}]);
+  if (spot?.needsHuman || spot?.licenseContact) rows.push([{text:'پشتیبانی لایسنس',url:'https://t.me/samadiforex'}]);
   const suggest = voice && !result.step && !result.isOffTopic && !result.needsHuman;
   const direct = suggest && /(?:ویس|صوت|پادکست).*(?:بفرست|میخوام|بده|می خوام)/.test(question);
   if(suggest && !direct) rows.push(voice.row);
