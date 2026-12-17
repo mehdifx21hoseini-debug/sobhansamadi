@@ -110,7 +110,7 @@ function buildListKeyboard(section, items, page, admin = false) {
     const main = {
       text: buttonLabel(start + i + 1, item.title, admin && item.hidden),
       callback_data: "CONTENT|" + item.content_id,
-      style: "primary",
+      ...(section.id === "PSY_VOICES" ? {} : { style: "primary" }),
     };
     if (!admin) return [main];
     // فقط یک دکمه‌ی مدیریت، نه سه‌تا کنار هم.
@@ -345,7 +345,7 @@ function itemPanel(item, index, contentId, page, section, stats) {
           { text: "👁‍🗨 دیدن خود فایل", callback_data: `CONTENT|${contentId}` },
         ],
         [
-          { text: "🗑 حذف", callback_data: `DEL|${contentId}|${page}`, style: "danger" },
+          { text: "🗑 حذف", callback_data: `DEL|${contentId}|${page}`, ...(section.id === "PSY_VOICES" ? {} : { style: "danger" }) },
           { text: "◀️ بازگشت به فهرست", callback_data: `LIST|${section.id}|${page}` },
         ],
       ],
@@ -417,7 +417,7 @@ export async function confirmContentDelete(ctx, contentId, page) {
         reply_markup: {
           inline_keyboard: [
             [
-              { text: "✅ بله، حذف کن", callback_data: `DELOK|${contentId}|${page}`, style: "danger" },
+              { text: "✅ بله، حذف کن", callback_data: `DELOK|${contentId}|${page}`, ...(section.id === "PSY_VOICES" ? {} : { style: "danger" }) },
               { text: "انصراف", callback_data: `ITEM|${contentId}|${page}` },
             ],
           ],

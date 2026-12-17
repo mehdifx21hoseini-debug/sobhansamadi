@@ -74,7 +74,6 @@ export async function voiceAdvice(env, question) {
       {
         text: "🎧 " + x.title.slice(0, 42) + (mark ? " · " + mark : ""),
         callback_data: "V|play|" + x.id,
-        style: "primary",
       },
     ],
   };

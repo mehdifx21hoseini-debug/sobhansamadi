@@ -25,10 +25,9 @@ const time = (n) => Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
 const privateChat = (ctx) =>
   ctx.chat?.type === "private" && ctx.chat.id === ctx.from?.id;
 const admin = (ctx) => privateChat(ctx) && isOwner(ctx);
-const button = (text, action, style) => ({
+const button = (text, action) => ({
   text,
   callback_data: "V|" + action,
-  ...(style ? { style } : {}),
 });
 const home = [button("↩️ فهرست ویس‌ها", "home")];
 const markup = (inline_keyboard) => ({ inline_keyboard });
@@ -42,10 +41,60 @@ const viewNames = {
   review: "نیاز به بررسی",
   hidden: "پنهان‌شده‌ها",
 };
-const names = { ...viewNames, ...topics };
+// Group the existing topics for browsing without rewriting saved categories or old keyboards.
+const groups = {
+  feelings: ["ترس و کنترل احساسات", ["fear", "emotion"]],
+  losses: ["ضرر و معاملات انتقامی", ["loss", "revenge"]],
+  plan: ["پلن و ثبات در معامله", ["discipline"]],
+  motivation: ["انگیزه و اعتمادبه‌نفس", ["growth", "confidence"]],
+  identity: ["خودشناسی و ذهنیت مالی", ["self", "mindset"]],
+  more: ["سایر ویس‌ها", ["other"]],
+};
+const names = {
+  ...viewNames,
+  ...topics,
+  edit: "ویرایش ویس‌ها",
+  ...Object.fromEntries(
+    Object.entries(groups).map(([id, [label]]) => [id, label]),
+  ),
+};
+const staffLists = ["review", "hidden", "edit"];
+const back = (action) => [button("↩️ بازگشت", action)];
+const staffBack = back("admin");
+async function showTopics(ctx) {
+  const available = new Set((await catalog(ctx.env)).map((x) => x.topic));
+  const buttons = Object.entries(groups)
+    .filter(([, [, keys]]) => keys.some((k) => available.has(k)))
+    .map(([k, [label]]) => [button(label, "list|" + k)]);
+  return screen(
+    ctx,
+    buttons.length
+      ? "کدام موضوع برایت مهم‌تر است؟"
+      : "هنوز ویسی در دسترس نیست.",
+    [...buttons, home],
+  );
+}
+function explore(ctx) {
+  return screen(ctx, "🎧 برای شنیدن از اینجا شروع کن", [
+    [button("⭐ پیشنهاد آکادمی", "list|picks")],
+    [button("🔥 محبوب‌های هفته", "list|top")],
+    [button("🆕 تازه‌ترین‌ها", "list|new")],
+    home,
+  ]);
+}
+function management(ctx) {
+  return screen(ctx, "⚙️ مدیریت ویس‌ها", [
+    [button("📥 صف بررسی", "list|review"), button("📊 گزارش", "report")],
+    [
+      button("✏️ ویرایش ویس‌ها", "list|edit"),
+      button("👁 پنهان‌شده‌ها", "list|hidden"),
+    ],
+    [button("مدیریت فایل‌های قبلی", "legacy")],
+    home,
+  ]);
+}
 const blocked = "این گزینه در دسترس نیست.";
-const hint =
-  "🎧 روانشناسی معامله‌گری با سبحان صمدی\n\nاین روزها بیشتر با کدام چالش روبه‌رویی؟";
+const hint = "🎧 روانشناسی معامله‌گری با سبحان صمدی";
 async function screen(ctx, text, keyboard, edit = true) {
   const options = { reply_markup: markup(keyboard) };
   if (edit && ctx.callbackQuery?.message?.text) {
@@ -58,33 +107,12 @@ async function screen(ctx, text, keyboard, edit = true) {
   return ctx.reply(text, options);
 }
 export async function voiceHome(ctx, edit = false) {
-  const keyboard = [];
-  const keys = Object.keys(topics);
-  for (let i = 0; i < keys.length; i += 2)
-    keyboard.push(
-      keys
-        .slice(i, i + 2)
-        .map((k) => button(topics[k], "list|" + k, "primary")),
-    );
-  keyboard.push(
-    [
-      button("⭐ پیشنهاد آکادمی", "list|picks"),
-      button("🔥 محبوب‌های هفته", "list|top"),
-    ],
-    [
-      button("🆕 تازه‌ترین‌ها", "list|new"),
-      button("❤️ علاقه‌مندی‌ها", "list|saved"),
-    ],
-    [button("🔍 جست‌وجو", "search"), button("🎧 همه ویس‌ها", "list|all")],
-  );
-  if (admin(ctx))
-    keyboard.push(
-      [button("📥 بررسی ویس‌ها", "list|review"), button("📊 گزارش", "report")],
-      [
-        button("👁 پنهان‌شده‌ها", "list|hidden"),
-        button("⚙️ مدیریت فایل‌های قبلی", "legacy"),
-      ],
-    );
+  const keyboard = [
+    [button("🎧 همه ویس‌ها", "list|all")],
+    [button("🗂 موضوع‌ها", "topics"), button("⭐ گلچین", "explore")],
+    [button("🔍 جست‌وجو", "search"), button("❤️ ذخیره‌ها", "list|saved")],
+  ];
+  if (admin(ctx)) keyboard.push([button("⚙️ مدیریت ویس‌ها", "admin")]);
   if (!edit) {
     const intro = await resolveSection(ctx.env, "PSY_VOICES").catch(() => null);
     if (intro?.photo) await ctx.replyWithPhoto(intro.photo).catch(() => {});
@@ -111,15 +139,14 @@ async function popular(env) {
   return new Map(data.map((r) => [r.content_id, r]));
 }
 async function list(ctx, view, page, editing = true) {
-  if (
-    !Object.hasOwn(names, view) ||
-    (["review", "hidden"].includes(view) && !admin(ctx))
-  )
+  if (!Object.hasOwn(names, view) || (staffLists.includes(view) && !admin(ctx)))
     return ctx.reply(blocked);
   let items = await catalog(
     ctx.env,
     view === "review" ? true : view === "hidden" ? "hidden" : false,
   );
+  if (Object.hasOwn(groups, view))
+    items = items.filter((x) => groups[view][1].includes(x.topic));
   if (Object.hasOwn(topics, view))
     items = items.filter((x) => x.topic === view);
   if (view === "saved") {
@@ -160,12 +187,9 @@ async function list(ctx, view, page, editing = true) {
     const row = [
       button(
         (x.seconds ? fa(time(x.seconds)) + " · " : "") + x.title.slice(0, 52),
-        (view === "review" || view === "hidden" ? "manage|" : "play|") + x.id,
-        "primary",
+        (staffLists.includes(view) ? "manage|" : "play|") + x.id,
       ),
     ];
-    if (admin(ctx) && view !== "review" && view !== "hidden")
-      row.push(button("⚙️", "manage|" + x.id));
     return row;
   });
   const nav = [];
@@ -175,7 +199,12 @@ async function list(ctx, view, page, editing = true) {
     nav.push(button("بعدی", "list|" + view + "|" + (current + 1)));
   if (nav.length) buttons.push(nav);
   if (view === "find") buttons.push([button("🔍 جست‌وجوی دوباره", "search")]);
-  buttons.push(home);
+  if (staffLists.includes(view)) buttons.push(staffBack);
+  else if (Object.hasOwn(groups, view) || Object.hasOwn(topics, view))
+    buttons.push(back("topics"));
+  else if (["new", "top", "picks"].includes(view))
+    buttons.push(back("explore"));
+  else buttons.push(home);
   const empty = {
     saved: "زیر ویس دلخواهت «ذخیره» را بزن.",
     find: "نتیجه‌ای پیدا نشد. یک عبارت دیگر را امتحان کن.",
@@ -344,7 +373,7 @@ async function report(ctx) {
     ]
       .filter(Boolean)
       .join("\n\n"),
-    [home],
+    [staffBack],
   );
 }
 async function lookup(ctx, id) {
@@ -413,7 +442,7 @@ async function manage(ctx, action, id, topic) {
     button("✏️ عنوان", "rename|" + id),
     button("موضوع", "category|" + id),
   ]);
-  if (x.scope) keyboard.push([button("✅ انتشار", "publish|" + id, "success")]);
+  if (x.scope) keyboard.push([button("✅ انتشار", "publish|" + id)]);
   else
     keyboard.push([
       button(
@@ -422,7 +451,15 @@ async function manage(ctx, action, id, topic) {
       ),
     ]);
   if (x.scope !== "hidden") keyboard.push([button("پنهان کن", "hide|" + id)]);
-  keyboard.push([button("صف بررسی", "list|review")], home);
+  keyboard.push(
+    back(
+      x.scope === "hidden"
+        ? "list|hidden"
+        : x.scope
+          ? "list|review"
+          : "list|edit",
+    ),
+  );
   const summary = x.note ? JSON.parse(x.note) : null;
   const detail = summary
     ? "پیشنهاد خودکار · " + fa(time(summary[0])) + "\n" + summary[1]
@@ -492,6 +529,7 @@ export async function voiceCallback(ctx) {
   const [, action, id, param] = ctx.callbackQuery.data.split("|");
   if (!privateChat(ctx)) return ctx.answerCallbackQuery({ text: blocked });
   const staff = [
+    "admin",
     "manage",
     "hide",
     "publish",
@@ -502,10 +540,7 @@ export async function voiceCallback(ctx) {
     "report",
     "legacy",
   ];
-  if (
-    (staff.includes(action) || ["review", "hidden"].includes(id)) &&
-    !admin(ctx)
-  )
+  if ((staff.includes(action) || staffLists.includes(id)) && !admin(ctx))
     return ctx.answerCallbackQuery({ text: blocked });
   await ctx.answerCallbackQuery().catch(() => {});
   if (action === "home") {
@@ -514,6 +549,9 @@ export async function voiceCallback(ctx) {
       await clearUserState(ctx.env, ctx.from.id);
     return voiceHome(ctx, true);
   }
+  if (action === "topics") return showTopics(ctx);
+  if (action === "explore") return explore(ctx);
+  if (action === "admin") return management(ctx);
   if (action === "list") return list(ctx, id, param);
   if (action === "search") return ask(ctx, "search");
   if (action === "report") return report(ctx);
