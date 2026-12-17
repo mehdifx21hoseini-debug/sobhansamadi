@@ -160,7 +160,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-204-ssprox-technical";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-205-faq-delivery";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -218,6 +218,21 @@ async function ensureChannelPostsAllowed(bot,env={}) {
 // از یک آپدیت در خودِ bot نمی‌ماند (هر آپدیت ctxِ خودش را دارد)، و env
 // در یک ایزوله همان bindingها را دارد. اگر توکن عوض شود، از نو ساخته
 // می‌شود.
+// Do not abandon the FAQ request when the default grammY timeout expires.
+// Keep the original promise alive after acknowledging a slow Telegram update.
+export async function finishUpdate(task, execution, delay=7500) {
+  if (!execution?.waitUntil) return task;
+  let timer;
+  const slow = new Promise(resolve => {
+    timer = setTimeout(() => {
+      execution.waitUntil(task.catch(() => console.error("Background update failed")));
+      resolve(new Response("ok"));
+    }, delay);
+  });
+  try { return await Promise.race([task, slow]); }
+  finally { clearTimeout(timer); }
+}
+
 let cachedHandler = null;
 let cachedHandlerToken = "";
 
@@ -242,7 +257,8 @@ async function handleTelegramUpdate(request, env, execution) {
         console.error("بررسی allowed_updates شکست خورد:", err && err.message)
       );
     }
-    const handler = webhookCallback(bot, telegramAdapter);
+    const receive = webhookCallback(bot, telegramAdapter, {timeoutMilliseconds:Infinity});
+    const handler = (req, execution) => finishUpdate(receive(req,execution), execution);
     cachedHandler = handler;
     cachedHandlerToken = env.BOT_TOKEN;
     return await handler(request, execution);

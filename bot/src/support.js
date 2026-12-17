@@ -1,3 +1,4 @@
+import { checkChannelMembership, sendMembershipPrompt } from './channelMembership.js';
 import { spotAnswer } from './spot/guide.js';
 import { sendSpotVisual } from './spot/archive.js';
 import { getUserState, setUserState, createSupportTicket } from './db.js';
@@ -9,7 +10,7 @@ import { logAnswer, answerKeyboard } from './ai/log.js';
 import { fixBidi } from './ai/bidi.js';
 import { notifySupportTicket } from './support/conversation.js';
 import { supportText } from './support/entry.js';
-import { guidance, guideRows, guideReply } from './support/guidance.js';
+import { RETRY, guidance, guideRows, guideReply } from './support/guidance.js';
 import { SUPPORT_INTRO_TEXT } from './content/defaults.js';
 
 export async function startSupport(ctx) {
@@ -77,6 +78,39 @@ export async function handleQuestion(ctx) {
   return answerQuestion(ctx, await getUserState(ctx.env, ctx.from.id), true);
 }
 
+// The model only returns data. When it runs late, never deliver a second answer.
+export async function boundedAnswer(task, ms=15500) {
+  let timer;
+  try {
+    return await Promise.race([task,new Promise(resolve=>{
+      timer=setTimeout(()=>resolve(null),ms);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+// Retry only explicit rejections. An ambiguous network timeout may already
+// have delivered the answer. Never bypass membership on a second check.
+export async function deliverReply(ctx, text, options) {
+  try {
+    return await ctx.reply(text,options);
+  } catch (e) {
+    if (e?.name==='ChannelMembershipError') {
+      const current = await checkChannelMembership(ctx.env,ctx.from.id);
+      if (!current.member) return sendMembershipPrompt(ctx,current);
+      return ctx.reply(text,options);
+    }
+    const retry=Number(e?.parameters?.retry_after);
+    if(e?.error_code===429 && retry>0 && retry<=3) {
+      await new Promise(resolve=>setTimeout(resolve,retry*1000));
+      return ctx.reply(text,options);
+    }
+    if(e?.error_code===400 && /reply markup|button|keyboard|entities/i.test(e.description||'')) {
+      return ctx.reply(text);
+    }
+    throw e;
+  }
+}
+
 export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq) {
   let {question, empty} = supportText(ctx.message.text);
   if (empty || /^\/[a-z0-9_]+(?:@\w+)?$/i.test(question)) return ctx.reply(SUPPORT_INTRO_TEXT);
@@ -89,17 +123,18 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   let result = spot;
   if (!spot) {
     try {
-      result = await ask(ctx.env, {
+      result = await boundedAnswer(ask(ctx.env, {
         voiceNote: voice?.note,
         question, user: ctx.from,
         history: state?.temp_data?.ai_history
           ? JSON.stringify({ai_history: state.temp_data.ai_history}) : '',
         currentFlow: state?.current_flow, currentStep: state?.current_step,
-      });
+      }));
     } catch {
       console.error('FAQ temporarily unavailable');
     }
-    result = await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide);
+    result = await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide)
+      .catch(()=>({answer:RETRY,needsHuman:true,reason:'unavailable'}));
   }
   const logId = await logAnswer(ctx.env, { ...result, userId: ctx.from.id, question });
   const messageId = ctx.message.message_id;
@@ -117,7 +152,8 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
     temp_data: { ...(inSupport ? {} : state?.temp_data), ai_history: history, spotContext: spot?.context || undefined,
       lessonGuide: step ? {lesson,step,expires,token,messageId,question,logId,notified:result.needsHuman} : null },
   }).catch(() => console.error('Could not store FAQ history'));
-  await ctx.reply(spot ? result.answer : fixBidi(result.answer), {
+  const text = spot ? result.answer : fixBidi(result.answer);
+  await deliverReply(ctx, text.length<=4096 ? text : text.slice(0,4000).trimEnd()+'…\nلطفاً بخش موردنظرتون رو بگید تا دقیق‌تر توضیح بدم.', {
     ...(spot ? {link_preview_options:{is_disabled:true}} : {}),
     reply_markup: answerKeyboard(result.needsHuman ? null : logId, rows),
   });

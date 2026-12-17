@@ -1,3 +1,4 @@
+import { expertTopic, formatExpertAnswer } from '../ai/expertHelp.js';
 import { resolveSection } from '../content/sectionText.js';
 
 const lessons = {
@@ -23,7 +24,7 @@ export async function contactGuidance(env) {
 }
 
 function lessonFor(q) {
-  if (/ss\s*pro\s*x|اکسپرت|اس اس پرو|ریسک لاین|کندل تایم/i.test(q)) return 'expert';
+  if (expertTopic(q) && !/واریز|برداشت|ثبت نام.*بروکر/.test(q)) return 'expert';
   if (/واریز|برداشت|تتر|usdt|bep20|trc20/i.test(q)) return 'deposit';
   if (/ثبت ?نام.*بروکر|بروکر.*ثبت ?نام|افتتاح حساب.*بروکر/.test(q)) return 'signup';
 }
@@ -63,10 +64,10 @@ export function guideReply(guide, input) {
 
 export async function guidance(env, result, question, previous) {
   const q = normalize(question);
-  const answer = String(result?.answer || '').trim();
+  const answer = formatExpertAnswer(question,String(result?.answer || '').trim());
   const stale = oldReferral.test(answer);
   const needsHuman = !result || !!result.needsHuman || !answer || stale;
-  const base = {...result, needsHuman, reason: result?.reason || (!result ? 'unavailable' : stale ? 'legacy_referral' : needsHuman ? 'no_answer' : '')};
+  const base = {...result, answer, needsHuman, reason: result?.reason || (!result ? 'unavailable' : stale ? 'legacy_referral' : needsHuman ? 'no_answer' : '')};
   if (result?.isOffTopic && !needsHuman) return base;
   // Account-specific cases must not be bounced back to a tutorial.
   if (personal(q)) return {...base,needsHuman:true,reason:'personal_case',answer:await contactGuidance(env)};
@@ -85,6 +86,11 @@ export async function guidance(env, result, question, previous) {
       return {...base, ...stage(lesson, 'student', studentQuestion), needsHuman:true, reason:'after_video'};
     }
     const intro = 'بزرگوار، لطفاً اول ویدیوی آموزش ' + lessons[lesson][0] + ' رو کامل ببینید.';
+    if (lesson === 'expert') {
+      const fallback = result ? intro + '\nاگر مشکل ادامه داشت، نسخهٔ متاتریدر و متن دقیق خطا رو بدون اطلاعات حساب بنویسید.'
+        : 'فعلاً بررسی کامل ممکن نیست. ویدیوی آموزش SSProX در دسترسه. لطفاً چند دقیقهٔ دیگه نسخهٔ متاتریدر و متن خطا رو همین‌جا بنویسید.';
+      return {...base,...stage(lesson,'video',needsHuman ? fallback : answer)};
+    }
     const body = needsHuman ? intro : active?.lesson === lesson || watched(q) ? answer : intro + '\n\n' + answer;
     return {...base, ...stage(lesson, 'video', body.length <= 4096 ? body : answer)};
   }

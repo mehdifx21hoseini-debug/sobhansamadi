@@ -328,6 +328,7 @@ export function createBot(token, env, botInfo, build = "?") {
   // بفرستد نادیده گرفته می‌شود، نه اینکه جایی بنشیند.
   bot.on(
     [
+      "message:video_note",
       "message:voice",
       "message:audio",
       "message:video",
@@ -352,7 +353,13 @@ export function createBot(token, env, botInfo, build = "?") {
         return;
       }
       if (state?.current_flow === "section_edit" && state.current_step === "ask_photo") {
-        await handleSectionPhoto(ctx, state);
+        return handleSectionPhoto(ctx, state);
+      }
+      if (ctx.chat?.type === "private" && !ctx.message.sticker) {
+        const audio = ctx.message.voice || ctx.message.audio;
+        return ctx.reply(audio
+          ? "برای اینکه دقیق راهنمایی‌تون کنم، لطفاً سؤال صوتی رو کوتاه همین‌جا تایپ کنید."
+          : "امکان بررسی محتوای فایل یا تصویر رو ندارم. لطفاً سؤال یا متن خطا رو بدون رمز و اطلاعات حساب همین‌جا تایپ کنید.");
       }
     }
   );
@@ -396,6 +403,10 @@ export function createBot(token, env, botInfo, build = "?") {
       // دروازه‌ی شماره پیش از مسیر ثبت‌نام: هر دو قدمی به نام ask_phone
       // دارند و بدون این ترتیب، متنِ کاربر به فرم اشتباه می‌رفت.
       if (state.current_flow === GATE_FLOW) {
+        // The phone gate still protects downloads. Answer questions without
+        // consuming the contact request or treating typed phone numbers as FAQ.
+        if (/[?؟]|اکسپرت|ژورنال|ss\s*pro|چطور|چرا|خطا|ارور/i.test(text) && !/[0-9۰-۹٠-٩]{7,}/.test(text))
+          return handleFreeText(ctx,state);
         await handleGateText(ctx, state);
         return;
       }
