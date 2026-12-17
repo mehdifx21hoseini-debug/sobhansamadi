@@ -347,6 +347,51 @@ function recordingCaption(x, links) {
   return { caption, caption_entities };
 }
 
+// A voice-note privacy rule is specific to the recipient. Do not retry
+// the media or change its type. A regular audio file is a different case.
+async function voicePrivacy(ctx, x, error) {
+  if (![400, 403].includes(error?.error_code)) return false;
+  const detail = error.description || "";
+  if (/protect|blocked|not found|deactivated|chat_write_forbidden/i.test(detail))
+    return false;
+  if (/voice[_ ]messages?[_ ]forbidden|(?:can't|cannot) send voice messages to this user/i.test(detail))
+    return true;
+  if ((x.file_type && x.file_type !== "voice") ||
+      !/privacy|restrict|forbidden|voice message/i.test(detail))
+    return false;
+  try {
+    const chat = await ctx.api.getChat(ctx.chat.id, AbortSignal.timeout(3500));
+    return chat.type === "private" && chat.has_restricted_voice_and_video_messages === true;
+  } catch {
+    return false;
+  }
+}
+
+async function voiceFailure(ctx, x, error) {
+  const privacy = await voicePrivacy(ctx, x, error);
+  const restricted = /protect|restrict|forbidden|privacy/i.test(error?.description || "");
+  const reason = privacy ? "voice-privacy" : restricted ? "restricted" :
+    rejectedFile(error) ? "file" : "other";
+  console.warn("Voice delivery failed", x.id, error?.error_code || "unknown", reason);
+  const rows = [];
+  if (x.post && (privacy || (error?.error_code === 400 && !restricted))) {
+    // Re-check visibility before exposing a public link after an API call.
+    const current = await catalog(ctx.env).catch(() => []);
+    if (current.some(item => item.id === x.id && item.post === x.post && item.file_id === x.file_id))
+      rows.push([{ text: "مشاهده در کانال", url: CHANNEL_URL + x.post }]);
+  }
+  const wait = Number(error?.parameters?.retry_after);
+  let text = "ارسال ویس انجام نشد. کمی بعد دوباره امتحان کن.";
+  if (privacy) {
+    text = "تلگرام دریافت ویس از ربات را برای این حساب محدود کرده. در تنظیمات تلگرام، «حریم خصوصی و امنیت» ← «پیام‌های صوتی» را بررسی کن و برای ربات آکادمی اجازه بده.";
+    if (rows.length) text += "\nمی‌تونی بدون تغییر تنظیمات، همین ویس رو در کانال گوش بدی.";
+    rows.push([button("🔄 تلاش دوباره", "play|" + x.id)]);
+  } else if (error?.error_code === 429 && Number.isSafeInteger(wait) && wait > 0) {
+    text = "محدودیت موقت تلگرام. لطفاً " + fa(wait) + " ثانیه دیگه دوباره امتحان کن.";
+  }
+  return ctx.reply(text, { reply_markup: markup([...rows, home]) });
+}
+
 export async function play(ctx, x) {
   if (!x || !privateChat(ctx)) return ctx.reply(blocked);
   const [links, reply_markup] = await Promise.all([
@@ -358,28 +403,7 @@ export async function play(ctx, x) {
     if (!(await sendRecording(ctx, x, opts))) return ctx.reply(blocked);
   } catch (e) {
     if (e?.name === "ChannelMembershipError") throw e;
-    const restricted = /protect|restrict|forbidden|privacy/i.test(e?.description || "");
-    console.warn(
-      "Voice delivery failed",
-      x.id,
-      e?.error_code || "unknown",
-      restricted ? "restricted" : rejectedFile(e) ? "file" : "other",
-    );
-    // Never retry an ambiguous Telegram response or expose an unverified file URL.
-    const fallback =
-      e?.error_code === 400 && x.post && !restricted
-        ? [
-            [
-              {
-                text: "مشاهده در کانال",
-                url: "https://t.me/sobhanforex/" + x.post,
-              },
-            ],
-          ]
-        : [];
-    return ctx.reply("ارسال ویس انجام نشد. کمی بعد دوباره امتحان کن.", {
-      reply_markup: markup([...fallback, home]),
-    });
+    return voiceFailure(ctx, x, e);
   }
   await logContentRequest(
     ctx.env,
