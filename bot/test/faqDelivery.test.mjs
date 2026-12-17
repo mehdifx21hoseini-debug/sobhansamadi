@@ -53,3 +53,21 @@ test('failed keyboard can fall back to text and ambiguous sends never duplicate'
  await assert.rejects(deliverReply({reply:async()=>{n++;throw Error('timeout')}},'test'));
  assert.equal(n,1);
 });
+
+test('desktop, permissions and menu guidance do not guess compatibility or send financial cases to a video',async()=>{
+ const web=expertHelp('آیا میشه از اکسپرت SSProX روی متاتریدر ۵ تحت وب در ویندوز ۷ نسخه ۳۲ بیتی استفاده کرد؟');
+ assert.match(web.answer,/وب یا موبایل/);
+ assert.match(web.answer,/سازگاری/);
+ assert.equal(expertHelp('اعلان اکسپرت روی گوشی چطور فعال میشه؟'),null);
+ const trade=expertHelp('اکسپرت نصب شده و الگو ترید هم فعاله ولی معامله باز نمی‌کنه');
+ assert.match(trade.answer,/History/);assert.match(trade.answer,/Experts/);
+ const menu=await askFaq({},{question:'چطور به تقویم اقتصادی دسترسی داشته باشم؟'});
+ assert.match(menu.answer,/تقویم اقتصادی/);
+ const question='ویدیوی آموزش واریز و برداشت رو از کدوم قسمت ربات ببینم؟';
+ const answer=await guidance({},await askFaq({},{question}),question);
+ assert.equal(guideRows(answer)[0][0].callback_data,'BROKER_VID|DEPOSIT');
+ assert.doesNotMatch(answer.answer,/رایگان|بزرگوار/);
+ const unresolved=question+' مبلغ واریز نرسیده';
+ assert.equal(await askFaq({},{question:unresolved}),null);
+ assert.equal((await guidance({},null,unresolved)).reason,'personal_case');
+});

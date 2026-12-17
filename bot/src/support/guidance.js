@@ -91,7 +91,7 @@ export async function guidance(env, result, question, previous) {
         : 'فعلاً بررسی کامل ممکن نیست. ویدیوی آموزش SSProX در دسترسه. لطفاً چند دقیقهٔ دیگه نسخهٔ متاتریدر و متن خطا رو همین‌جا بنویسید.';
       return {...base,...stage(lesson,'video',needsHuman ? fallback : answer)};
     }
-    const body = needsHuman ? intro : active?.lesson === lesson || watched(q) ? answer : intro + '\n\n' + answer;
+    const body = needsHuman ? intro : active?.lesson === lesson || watched(q) || base.reason === 'navigation' ? answer : intro + '\n\n' + answer;
     return {...base, ...stage(lesson, 'video', body.length <= 4096 ? body : answer)};
   }
   if (!result) return {...base, answer:RETRY};
