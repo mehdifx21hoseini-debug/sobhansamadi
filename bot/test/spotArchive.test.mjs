@@ -44,7 +44,8 @@ function telegram(t, overrides={}) {
     else if(method==="forwardMessage") {
       sent.push(body);
       if(overrides.timeout) throw Error("timeout");
-      if(overrides.reject) return Response.json({ok:false,error_code:400});
+      if(overrides.reject && body.message_id===120)
+        return Response.json({ok:false,error_code:400,description:overrides.reject});
       result=item(body.message_id);
     } else throw Error(method);
     return Response.json({ok:true,result});
@@ -103,7 +104,7 @@ test("pilot forwards exactly the fixed samples once to private archive and index
   assert.equal((await spotStatus(env,true)).ready,true);
   assert.equal((await spotStatus(env,true)).indexed,3);
   assert.deepEqual(sent.map(s=>s.message_id),[120,188,189]);
-  assert.ok(sent.every(s=>s.chat_id===String(target.id)&&s.disable_notification));
+  assert.ok(sent.every(s=>s.chat_id===String(target.id)&&s.from_chat_id===String(source.id)&&s.disable_notification));
 });
 test("unknown forward receipt stays locked and never triggers blind retry",async t=>{
   const {env}=setup(), sent=telegram(t,{timeout:true});
@@ -140,4 +141,23 @@ test("FAQ sends only approved media in private after verification, never forward
   await sendSpotVisual({...ctx,chat:{type:"group",id:1}},189);
   assert.equal(calls.length,2);
   assert.equal(db.prepare('SELECT intent FROM ai_log').get().intent,"spotplayer");
+});
+
+test("missing single post preserves other successful receipts and strips error detail",async t=>{
+  const {env}=setup(), sent=telegram(t,{reject:"Bad Request: message to forward not found SECRET"});
+  const result=await spotStatus(env,true);
+  assert.deepEqual(result.skipped,[{post:120, category:"missing_post"}]);
+  assert.equal(result.ready,false);
+  assert.equal(result.samples,2);
+  assert.ok(!JSON.stringify(result).includes("SECRET"));
+  await spotStatus(env,true);
+  assert.deepEqual(sent.map(s=>s.message_id),[120,188,189,120]);
+});
+test("channel access failure stops immediately with an anonymous category",async t=>{
+  const {env}=setup(), sent=telegram(t,{reject:"Bad Request: chat not found SECRET"});
+  const result=await spotStatus(env,true);
+  assert.equal(result.category,"chat_unavailable");
+  assert.equal(result.telegram_code,400);
+  assert.ok(!JSON.stringify(result).includes("SECRET"));
+  assert.equal(sent.length,1);
 });
