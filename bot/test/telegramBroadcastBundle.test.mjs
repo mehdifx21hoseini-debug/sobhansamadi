@@ -181,3 +181,57 @@ test('unknown first receipt cannot release second on resume',async()=>{
  await attemptRecipient(env(),{kind:'bundle',payload:JSON.stringify({messages:[{kind:'text'},{kind:'text'}]})},row,{isRunning:async()=>true});
  assert.equal(calls.length,0); assert.equal(row.status,'uncertain');
 });
+
+await test('single and grouped forward refusals notify only the restricted recipient and preserve counts',async()=>{
+  for(const n of [1,2]){
+    calls=[];
+    const e=env([11,12]),j=await bundle(e,[f(1),f(2)].slice(0,n));
+    await confirmBroadcast(e,j.id,OWNER,n);
+    override=async(method,b)=>{
+      if(b.chat_id!=='11')return;
+      if(method.startsWith('forward'))return json({ok:false,error_code:400,description:n===1?'VOICE_MESSAGES_FORBIDDEN':"message can't be forwarded"});
+      if(method==='getChat')return json({ok:true,result:{type:'private',has_restricted_voice_and_video_messages:true}});
+    };
+    await drainBroadcast(e,{paceMs:0});
+    const result=await getBroadcast(e,j.id);
+    assert.equal(result.failed,1);
+    assert.equal(result.sent,1);
+    assert.equal(result.messages_sent,n);
+    const notices=deliveries().filter(x=>x.method==='sendMessage');
+    assert.equal(notices.length,1);
+    assert.equal(notices[0].body.chat_id,'11');
+    assert.match(notices[0].body.text,/Always Allow/);
+  }
+});
+await test('rate limited guidance resumes without another forward',async()=>{
+  const e=env([11]),j=await bundle(e,[f(1)]);
+  await confirmBroadcast(e,j.id,OWNER,1);
+  override=async(method,b)=>{
+    if(method==='forwardMessage')return json({ok:false,error_code:403,description:'VOICE_MESSAGES_FORBIDDEN'});
+    if(method==='sendMessage' && b.chat_id==='11')return json({ok:false,error_code:429,parameters:{retry_after:10}});
+  };
+  await drainBroadcast(e,{paceMs:0});
+  e.DB.raw.exec("UPDATE telegram_broadcasts SET cooldown_until=0;DELETE FROM bot_config WHERE key='econ_telegram_cooldown_until'");
+  override=null;
+  await drainBroadcast(e,{paceMs:0});
+  assert.deepEqual(deliveries().map(x=>x.method),['forwardMessage','sendMessage','sendMessage']);
+  assert.equal((await getBroadcast(e,j.id)).failed,1);
+});
+await test('source protection still pauses forwarding without privacy notices',async()=>{
+  const e=env([11,12]),j=await bundle(e,[f(1)]);
+  await confirmBroadcast(e,j.id,OWNER,1);
+  override=async method=>method==='forwardMessage'?json({ok:false,error_code:400,description:'CHAT_FORWARDS_RESTRICTED'}):null;
+  await drainBroadcast(e,{paceMs:0});
+  assert.equal((await getBroadcast(e,j.id)).status,'paused');
+  assert.deepEqual(deliveries().map(x=>x.method),['forwardMessage']);
+});
+await test('owner forward preview gives guidance without creating a broadcast',async()=>{
+  const e=env(),c=context(e);
+  await broadcastCommand(c);
+  c.message={message_id:4,forward_origin:{type:'channel',chat:{id:-100123},message_id:1}};
+  c.api.forwardMessage=async()=>{throw {error_code:400,description:'VOICE_MESSAGES_FORBIDDEN'};};
+  await broadcastInput(c,()=>assert.fail('expected preview'));
+  assert.match(c.replies.at(-1)[0],/Always Allow/);
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM telegram_broadcasts').get().n,0);
+  assert.equal(deliveries().length,0);
+});

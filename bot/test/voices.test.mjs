@@ -760,3 +760,37 @@ test("voice diagnostics only inspect fixed owner accounts and return aggregate c
   assert.deepEqual(await (await check("test-key")).json(),{checked:OWNER_IDS.length,restricted:1,unavailable:0});
   assert.deepEqual(calls,OWNER_IDS);
 });
+
+test("channel post 1755 keeps the caption wording on buttons and playback while older names still work", async () => {
+  const { env, user } = await setup();
+  const items = await catalog(env);
+  const x = items.find(item => item.post === 1755);
+  assert.equal(x.title, x.original.replaceAll("🔖", "").trim());
+  assert.equal(x.buttonTitle || x.title, "خودت گول نزن");
+  assert.equal((await user().press("play|p1755")).at(-1).caption.split("\n")[0], "🎙 خودت گول نزن");
+  for (const q of ["خودت رو گول نزن", "خودت را گول نزن", "دام خودفریبی"])
+    assert.equal(search(items, q)[0].post, 1755);
+});
+
+test("forward and copy refusals show recipient steps, never suggest changing settings for protected posts", async () => {
+  const { user } = await setup();
+  const u = user();
+  let lookups = 0;
+  u.api.getChat = async () => {
+    lookups++;
+    return { type:"private", has_restricted_voice_and_video_messages:true };
+  };
+  for (const description of ["Bad Request: message can't be forwarded", "message can't be copied"]) {
+    u.api.copyMessage = async () => { throw {error_code:400,description}; };
+    const [,text,options] = await u.press("play|p1679");
+    assert.match(text, /Always Allow/);
+    assert.match(text, /پیام‌های فورواردشده/);
+    assert.match(text, /SobhanSamadiAcademy_bot/);
+    assert.equal(options.reply_markup.inline_keyboard[1][0].callback_data, "V|play|p1679");
+  }
+  u.api.copyMessage = async () => { throw {error_code:400,description:"CHAT_FORWARDS_RESTRICTED"}; };
+  const failed = await u.press("play|p1679");
+  assert.match(failed[1], /اجازه کپی یا فوروارد/);
+  assert.doesNotMatch(JSON.stringify(failed), /Always Allow|https:/);
+  assert.equal(lookups, 2);
+});

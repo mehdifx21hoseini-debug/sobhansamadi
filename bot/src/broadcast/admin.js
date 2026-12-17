@@ -1,3 +1,4 @@
+import { chatRestriction, conditionalGuide, sourceGuide, voiceGuide } from '../voices/restrictions.js';
 import { messageCount, messagesFor, MAX_MESSAGES } from './bundle.js';
 import { EXECUTION } from './adapter.js';
 import { isOwner } from '../owner.js';
@@ -44,6 +45,7 @@ export async function broadcastInput(ctx,next) {
   const direct=!source && mode!=='forward' && typeof m.text==='string';
   if(!source && !direct) return ctx.reply(mode==='forward'?'لینک پست کانال یا فوروارد اصلی آن را بفرستید. برای خروج: /broadcast_cancel':'متن خودتان یا فوروارد/لینک پست کانال را بفرستید. برای خروج: /broadcast_cancel');
   if(m.media_group_id) return ctx.reply('این پیام جزو آلبوم است. این مسیر فعلاً یک پست تکی را ارسال می‌کند؛ یک پست مستقل بفرستید.');
+  let forwarding=false;
   try {
     if(direct) {
       source=textPayload(m);
@@ -58,9 +60,17 @@ export async function broadcastInput(ctx,next) {
       if(!['administrator','creator'].includes(access.status)) return ctx.reply('ابتدا ربات را در کانالِ منبع ادمین کنید.');
       if(chat.has_protected_content || m.has_protected_content) return ctx.reply('فوروارد در این کانال محدود شده است. پیش از ارسال باید محدودیت محتوای کانال برداشته شود.');
       source.from_chat_id=chat.id;
+      forwarding=true;
       await ctx.api.forwardMessage(ctx.chat.id,source.from_chat_id,source.message_id);
     }
-  } catch {
+  } catch (error) {
+    if(forwarding) {
+      const rule=await chatRestriction(ctx,error);
+      if(rule) {
+        const guide=rule==='voice'?voiceGuide:rule==='source'?sourceGuide:conditionalGuide;
+        return ctx.reply(guide+'\n\nپیش‌نمایش ارسال نشد و هیچ ارسال همگانی شروع نشده است.');
+      }
+    }
     return ctx.reply(direct?'پیش‌نمایش متن ارسال نشد. متن و قالب‌بندی آن را بررسی کنید؛ هیچ ارسال همگانی شروع نشده است.':'پیش‌نمایش ارسال نشد. لینک و دسترسی ربات به پست را بررسی کنید. هیچ ارسال همگانی شروع نشده است.');
   }
   let j;

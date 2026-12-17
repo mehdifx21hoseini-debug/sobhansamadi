@@ -190,6 +190,7 @@ export function search(list, text) {
           x.buttonTitle,
           x.previousTitle,
           x.alias,
+          ...(x.searchAliases || []),
           x.original,
           x.note,
           topics[x.topic],
