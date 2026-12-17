@@ -1,3 +1,4 @@
+import { reviewedSample } from "./samples.js";
 import { defineSchema } from "../schemaGate.js";
 import { classify, sourceUrl, visuals } from "./guide.js";
 
@@ -26,6 +27,11 @@ export async function collectSpot(env, post) {
   // Recognised forwards are consumed even when not indexable. No legacy ingest.
   const id = origin.message_id;
   if (!valid(id) || !valid(post.message_id) || !privateArchive(post.chat) || post.has_protected_content) return true;
+  return indexPost(env,post,id);
+}
+
+// Only called for verified channel forwards or receipts from our pinned upload.
+async function indexPost(env,post,id) {
   const kind = post.video ? "video" : post.photo?.length ? "photo" :
     post.document ? "document" : post.audio ? "audio" : post.voice ? "voice" : "text";
   const media = kind === "photo" ? post.photo.at(-1) : post[kind];
@@ -85,9 +91,10 @@ function rejection(result) {
 }
 
 async function telegram(env, method, params = {}) {
+  const multipart = params instanceof FormData;
   const res = await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/"+method,{
-    method:"POST",headers:{"Content-Type":"application/json"},
-    signal:AbortSignal.timeout(8000),body:JSON.stringify(params),
+    method:"POST",headers:multipart ? undefined : {"Content-Type":"application/json"},
+    signal:AbortSignal.timeout(multipart ? 45000 : 8000),body:multipart ? params : JSON.stringify(params),
   });
   const result = await res.json();
   if (!result.ok) throw Object.assign(new Error("Telegram request failed"), {code:result.error_code, category:rejection(result), retry:result.parameters?.retry_after});
@@ -133,6 +140,26 @@ async function inventory(env) {
   }
 }
 
+async function uploadSample(env,id,sample) {
+  const {kind,caption,file,filename} = sample;
+  const params = {chat_id:archive,disable_notification:true};
+  let post;
+  if (kind==="text") {
+    post = await telegram(env,"sendMessage",{...params,text:caption,link_preview_options:{is_disabled:true}});
+  } else {
+    const form = new FormData();
+    form.set("chat_id",archive);
+    form.set("disable_notification","true");
+    form.set("caption",caption);
+    form.set(kind,file,filename);
+    post = await telegram(env,kind==="photo" ? "sendPhoto" : "sendVideo",form);
+  }
+  const receipt = kind==="photo" ? post.photo?.at(-1)?.file_id : kind==="video" ? post.video?.file_id : post.text;
+  if (!privateArchive(post.chat) || !valid(post.message_id) || !receipt ||
+      (post.text || post.caption) !== caption || post.has_protected_content) throw Error("Unverified");
+  await indexPost(env,post,id);
+}
+
 // The only write operation is a fixed, explicit three-post pilot. No caller
 // can supply a chat, a file, or text. GET never starts or resumes an import.
 export async function spotStatus(env, pilot = false) {
@@ -143,7 +170,24 @@ export async function spotStatus(env, pilot = false) {
         status.protected_source !== false || !valid(status.member_count))
       return {...status,ok:false,reason:"preflight"};
     await ensure(env);
+    const copies = new Map();
+    if (pilot==="copy") {
+      if (status.member_count!==2) return {...status,ok:false,reason:"audience_changed"};
+      // Validate every missing item before posting anything. An uncertain receipt
+      // remains locked across both native forwards and uploads.
+      for (const id of samples) {
+        const row = await env.DB.prepare("SELECT state FROM spot_archive WHERE source_post=?").bind(id).first();
+        if (row?.state==="ready") continue;
+        if (row) return {...status,ok:false,reason:"pending",post:id};
+        try { copies.set(id,await reviewedSample(id)); }
+        catch (e) {
+          const reason = ["fetch","identity","text_changed","media_url","media_changed"].includes(e.message) ? e.message : "source_unavailable";
+          return {...status,ok:false,reason,post:id};
+        }
+      }
+    }
     for (const id of samples) {
+      if (pilot==="copy" && !copies.has(id)) continue;
       const claim = await env.DB.prepare("INSERT OR IGNORE INTO spot_archive(source_post,state) VALUES (?,'pending')").bind(id).run();
       if (!claim.meta?.changes) {
         const existing = await env.DB.prepare("SELECT state FROM spot_archive WHERE source_post=?").bind(id).first();
@@ -151,11 +195,15 @@ export async function spotStatus(env, pilot = false) {
         return {...status,ok:false,reason:"pending",post:id};
       }
       try {
-        const post = await telegram(env,"forwardMessage",{
-          chat_id:archive, from_chat_id:source, message_id:id, disable_notification:true,
-        });
-        // Bot-originated channel posts may never arrive as webhook updates.
-        if (originOf(post)?.message_id !== id || !await collectSpot(env,post)) throw new Error("Unverified");
+        if (pilot==="copy") {
+          await uploadSample(env,id,copies.get(id));
+        } else {
+          const post = await telegram(env,"forwardMessage",{
+            chat_id:archive, from_chat_id:source, message_id:id, disable_notification:true,
+          });
+          // Bot-originated channel posts may never arrive as webhook updates.
+          if (originOf(post)?.message_id !== id || !await collectSpot(env,post)) throw new Error("Unverified");
+        }
         const saved = await env.DB.prepare("SELECT state FROM spot_archive WHERE source_post=?").bind(id).first();
         if (saved?.state!=="ready") throw new Error("Unconfirmed");
       } catch (error) {
@@ -163,7 +211,7 @@ export async function spotStatus(env, pilot = false) {
         const rejected = [400,403,429].includes(error.code);
         if (rejected) await env.DB.prepare("DELETE FROM spot_archive WHERE source_post=? AND state='pending'").bind(id).run();
         // An unavailable album item need not prevent other, independent posts.
-        if (error.code === 400 && ["missing_post","not_forwardable"].includes(error.category)) {
+        if (pilot!=="copy" && error.code === 400 && ["missing_post","not_forwardable"].includes(error.category)) {
           skipped.push({post:id, category:error.category});
         } else {
           return {...status,ok:false,reason:rejected?"rejected":"unconfirmed",post:id,
