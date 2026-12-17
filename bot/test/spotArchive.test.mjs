@@ -248,3 +248,10 @@ test("bulk operations require separate authentication, a complete pilot and the 
   assert.ok(!result.todo.includes(188));
   assert.deepEqual(sent,[]);
 });
+import { article } from "../src/spot/library.js";
+test("web guide stores actual content and linked tutorials, never the navigation",()=>{
+  const text=article('<x-main><aside><x-main>menu</x-main></aside><x-main><p>guide</p><video src="/assets/demo.mp4"></video></x-main></x-main>',"https://app.spotplayer.ir/player/help/windows");
+  assert.match(text,/guide/);
+  assert.match(text,/https:\/\/app.spotplayer.ir\/assets\/demo.mp4/);
+  assert.doesNotMatch(text,/menu/);
+});
