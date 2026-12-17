@@ -33,7 +33,7 @@ async function sendOne(ctx, row, extra = {}) {
 
 /**
  * تلاش برای فرستادن یک محتوا.
- * @param {{includeHidden?: boolean}} [opts] مدیر موردهای مخفی را هم
+ * @param {{includeHidden?: boolean, extra?: object, exactTypes?: string[]}} [opts] مدیر موردهای مخفی را هم
  *   می‌بیند؛ برای کاربر عادی مخفی یعنی وجود ندارد.
  * @returns {Promise<number>} تعداد فایل‌هایی که واقعاً رفت. صفر یعنی
  *   چیزی در کتابخانه نبود و صداکننده باید به مسیر «ثبت درخواست» برگردد.
@@ -43,9 +43,12 @@ export async function deliverContent(ctx, contentId, opts = {}) {
   // تکرار شود، پنج بار همان دکمه است - و کاربر نمی‌فهمد کدامش «بعدی»
   // است. زیر آخرین فایل اما دقیقاً همان‌جایی است که تمام شده و قدم بعد
   // را می‌خواهد.
-  const { extra, ...findOpts } = opts;
+  const { extra, exactTypes, ...findOpts } = opts;
 
   const exact = await getContent(ctx.env, contentId, findOpts);
+  // A single recording may have been hidden, deleted or replaced since listing.
+  // Never substitute a similarly named part or send an unexpected media type.
+  if (exactTypes && (!exact?.file_id || !exactTypes.includes(exact.file_type))) return 0;
   if (exact && exact.file_id) {
     await sendOne(ctx, exact, extra);
     return 1;

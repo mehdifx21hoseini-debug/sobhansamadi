@@ -1,4 +1,5 @@
 import { voiceLabel } from "./labels.js";
+import { deliverContent } from "../content/deliver.js";
 import {
   catalog,
   CHANNEL,
@@ -274,6 +275,50 @@ export async function legacyVoice(ctx, content) {
     (await catalog(ctx.env)).find((x) => x.content_id === content),
   );
 }
+const recordingMethods = {
+  voice: "sendVoice",
+  audio: "sendAudio",
+  document: "sendDocument",
+};
+
+function rejectedFile(error) {
+  return (
+    error?.error_code === 400 &&
+    !/protect|restrict|forbidden|privacy/i.test(error.description || "") &&
+    /wrong (?:remote )?file (?:identifier|id)|invalid file (?:identifier|id)|file_id_invalid|file_reference_(?:expired|invalid)|file reference (?:expired|invalid)|wrong type of (?:the )?file/i.test(
+      error.description || "",
+    )
+  );
+}
+
+async function sendRecording(ctx, x, opts) {
+  if (!x.file_id) {
+    await ctx.api.copyMessage(ctx.chat.id, CHANNEL, x.post, opts);
+    return true;
+  }
+  try {
+    if (x.content_id) {
+      // Use the original library delivery path, including a fresh visibility check.
+      const sent = await deliverContent(ctx, x.content_id, {
+        exactTypes: Object.keys(recordingMethods),
+        extra: opts,
+      });
+      return sent > 0;
+    }
+    if (!Object.hasOwn(recordingMethods, x.file_type)) return false;
+    await ctx.api[recordingMethods[x.file_type]](ctx.chat.id, x.file_id, opts);
+    return true;
+  } catch (error) {
+    if (!x.post || !rejectedFile(error)) throw error;
+    const current = (await catalog(ctx.env)).find((item) => item.id === x.id);
+    if (!current || current.post !== x.post || current.file_id !== x.file_id)
+      return false;
+    console.warn("Voice file rejected", x.id, error.error_code);
+    await ctx.api.copyMessage(ctx.chat.id, CHANNEL, x.post, opts);
+    return true;
+  }
+}
+
 export async function play(ctx, x) {
   if (!x || !privateChat(ctx)) return ctx.reply(blocked);
   const caption = [
@@ -283,23 +328,19 @@ export async function play(ctx, x) {
   ].join("\n");
   const opts = { caption, reply_markup: await controls(ctx, x) };
   try {
-    if (x.file_id) {
-      const method = {
-        voice: "sendVoice",
-        audio: "sendAudio",
-        document: "sendDocument",
-      }[x.file_type];
-      if (!method) return ctx.reply(blocked);
-      await ctx.api[method](ctx.chat.id, x.file_id, opts);
-    } else {
-      await ctx.api.copyMessage(ctx.chat.id, CHANNEL, x.post, opts);
-    }
+    if (!(await sendRecording(ctx, x, opts))) return ctx.reply(blocked);
   } catch (e) {
+    if (e?.name === "ChannelMembershipError") throw e;
+    const restricted = /protect|restrict|forbidden|privacy/i.test(e?.description || "");
+    console.warn(
+      "Voice delivery failed",
+      x.id,
+      e?.error_code || "unknown",
+      restricted ? "restricted" : rejectedFile(e) ? "file" : "other",
+    );
     // Never retry an ambiguous Telegram response or expose an unverified file URL.
     const fallback =
-      e?.error_code === 400 &&
-      x.post &&
-      !/protect|restrict/i.test(e.description || "")
+      e?.error_code === 400 && x.post && !restricted
         ? [
             [
               {

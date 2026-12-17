@@ -10,7 +10,7 @@ import {
   topics,
 } from "../src/voices/catalog.js";
 import { archive, duplicates } from "../src/voices/archive.js";
-import { voiceCallback, voiceHome, voiceText } from "../src/voices/library.js";
+import { legacyVoice, play, voiceCallback, voiceHome, voiceText } from "../src/voices/library.js";
 import { voiceAdvice } from "../src/voices/advice.js";
 import { collectPublic } from "../src/voices/ingest.js";
 import { EXECUTION } from "../src/broadcast/adapter.js";
@@ -591,4 +591,67 @@ test("typing a search edits the same photo and leaves the intro and navigation i
     u.calls.filter((c) => c[0] === "photo" || c[0] === "reply").length,
     0,
   );
+});
+
+test("legacy recording 405 reloads the library file and never substitutes hidden or deleted content", async () => {
+  const { db, env, user } = await setup();
+  const u = user();
+  const id = legacyId(405);
+  const old = (await catalog(env)).find((x) => x.post === 1730);
+  assert.equal(old.content_id, id);
+  db.prepare("UPDATE content_library SET file_type='audio', file_id='replacement' WHERE content_id=?").run(id);
+  await play(u, old);
+  assert.deepEqual(u.calls.at(-1).slice(0, 3), ["audio", 71, "replacement"]);
+  await legacyVoice(u, id);
+  assert.equal(u.calls.at(-1)[0], "audio");
+  for (const change of ["file_type='photo'", "hidden=1", "active=0, hidden=0"]) {
+    db.prepare("UPDATE content_library SET " + change + " WHERE content_id=?").run(id);
+    await play(u, old);
+    assert.equal(u.calls.at(-1)[0], "reply");
+  }
+  assert.equal(u.calls.some(([m]) => m === "copy"), false);
+});
+
+test("rejected library file falls back once to its matching channel recording", async () => {
+  const { db, user } = await setup();
+  const u = user();
+  let attempts = 0;
+  u.api.sendVoice = async (_, file) => {
+    attempts++;
+    assert.equal(file, "voice405");
+    throw { error_code: 400, description: "Bad Request: wrong file identifier/HTTP URL specified" };
+  };
+  const sent = await u.press("play|p1730");
+  assert.deepEqual(sent.slice(0, 4), ["copy", 71, "@sobhanforex", 1730]);
+  assert.match(sent[4].caption, /عیار یک/);
+  assert.ok(JSON.stringify(sent[4].reply_markup).includes("V|save|p1730"));
+  assert.equal(attempts, 1);
+  assert.equal(u.calls.filter(([m]) => m === "copy").length, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM content_requests WHERE content_id=?").get(legacyId(405)).n, 1);
+});
+
+test("no mirror for a hidden, restricted or ambiguously failed voice", async () => {
+  const { db, user } = await setup();
+  const u = user();
+  for (const error of [
+    new Error("timeout"),
+    { error_code: 429, description: "Too many requests" },
+    { error_code: 400, description: "Voice_messages_forbidden" },
+    { error_code: 400, description: "protected content" },
+    { error_code: 403, description: "Forbidden" },
+  ]) {
+    u.api.sendVoice = async () => { throw error; };
+    const result = await u.press("play|p1730");
+    assert.equal(result[0], "reply");
+    assert.ok(!JSON.stringify(result).includes("https://"));
+  }
+  u.api.sendVoice = async () => {
+    db.exec("INSERT INTO psy_choice(id,visible) VALUES('p1730',0)");
+    throw { error_code: 400, description: "FILE_REFERENCE_EXPIRED" };
+  };
+  const last = await u.press("play|p1730");
+  assert.equal(last[0], "reply");
+  assert.ok(!JSON.stringify(last).includes("https://"));
+  assert.equal(u.calls.some(([m]) => m === "copy"), false);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM content_requests").get().n, 0);
 });
