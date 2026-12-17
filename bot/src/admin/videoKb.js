@@ -1,5 +1,6 @@
 // The caller has already passed the /admin/ai gate. Ops logs are public.
 // Only wrapped keys, authenticated ciphertext and aggregate counts cross them.
+import { importTechnical, technicalStatus } from "./ssproxImport.js";
 import { ensureSourceSchema } from "../ai/source.js";
 import { loadKb, invalidateKbCache } from "../ai/kb.js";
 import { askFaq } from "../ai/faq.js";
@@ -74,6 +75,8 @@ async function status(env) {
 export async function videoImport(env, params) {
   const id = params.get("id");
   switch (params.get("op")) {
+    case "technical-write": return importTechnical(env, await unpack(env, id, params.get("chunk")));
+    case "technical-status": return technicalStatus(env);
     case "status": return status(env);
     case "check": {
       // Fixed synthetic questions only. No chat delivery or ticket creation.

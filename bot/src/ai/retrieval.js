@@ -169,11 +169,28 @@ export function rank(kb, queryVec, question) {
   const kwScores = bm25Scores(kb.index, tokenize(question));
   const maxKw = Math.max(0, ...kwScores.values()) || 1;
 
-  const scored = rows.map((r) => {
+  // Identical codes can have different meanings in MT4 compatibility
+  // messages and native MT5 responses. Keep both when no version is given.
+  const input = normalize(question);
+  const versions = new Set([...input.matchAll(/(?:\bmt|\bmeta\s*trader|متا\s*تریدر)\s*([45]|چهار|پنج)(?!\d)/g)]
+    .map(m => /4|چهار/.test(m[1]) ? "MT4" : "MT5"));
+  const platform = versions.size===1 ? [...versions][0] : null;
+  const codes = new Set(input.replace(/−/g,"-").match(/-?\d+/g) || []);
+  const tradeContext = versions.size || /ss ?pro|اکسپرت|متاتریدر|retcode|ژورنال/.test(input);
+  const scored = rows.filter(r => !platform || !r.category?.startsWith("SSProX V3 · ") ||
+    r.category.split(" · ")[1].includes(platform)).map((r) => {
     const vec = kb.vectors.get(r.id);
     const v = queryVec && vec ? Math.max(0, cosine(queryVec, vec)) : 0;
     const k = (kwScores.get(r.id) || 0) / maxKw;
-    return { row: r, score: W_VECTOR * v + W_KEYWORD * k, v, k };
+    const technical = r.category?.startsWith("SSProX V3 · ");
+    let exact = technical && normalize(r.question.split("\n")[0]) === input.trim();
+    if (codes.size && technical) {
+      for (const [,os,code] of r.answer.matchAll(/\[(MT[45]) #(-?\d+)\]/g)) {
+        if (codes.has(code) && (!platform || os===platform) &&
+            (code.length>=4 || (tradeContext && /ارور|خطا|error|کد|retcode/.test(input)))) exact = true;
+      }
+    }
+    return { row: r, score: W_VECTOR * v + W_KEYWORD * k + (exact ? 1 : 0), v, k };
   });
 
   scored.sort((a, b) => b.score - a.score);
