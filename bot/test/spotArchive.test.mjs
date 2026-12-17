@@ -35,12 +35,20 @@ function setup() {
 function telegram(t, overrides={}) {
   const sent=[];
   t.mock.method(globalThis,"fetch",async (url,opts)=>{
-    const method=url.split("/").at(-1), body=JSON.parse(opts.body);
+    if (url.startsWith("https://t.me/") || url.startsWith("https://cdn4.telesco.pe/"))
+      return overrides.embed(url);
+    const method=url.split("/").at(-1), body=opts.body instanceof FormData ? Object.fromEntries(opts.body) : JSON.parse(opts.body);
     let result;
     if(method==="getMe") result={id:99};
     else if(method==="getChat") result=body.chat_id==="@spotplayeruserguide"?overrides.source||source:overrides.target||target;
-    else if(method==="getChatMemberCount") result=3;
+    else if(method==="getChatMemberCount") result=overrides.count??3;
     else if(method==="getChatMember") result={status:"administrator",can_post_messages:overrides.canPost??true};
+    else if(["sendPhoto","sendVideo","sendMessage"].includes(method)) {
+      sent.push(body);
+      if (overrides.timeout) throw Error("timeout");
+      const id = {sendPhoto:120,sendMessage:188,sendVideo:189}[method];
+      result={...item(id),forward_origin:undefined,...(body.text?{text:body.text}:{caption:body.caption})};
+    }
     else if(method==="forwardMessage") {
       sent.push(body);
       if(overrides.timeout) throw Error("timeout");
@@ -159,5 +167,67 @@ test("channel access failure stops immediately with an anonymous category",async
   assert.equal(result.category,"chat_unavailable");
   assert.equal(result.telegram_code,400);
   assert.ok(!JSON.stringify(result).includes("SECRET"));
+  assert.equal(sent.length,1);
+});
+
+test("upload fails closed on a changed audience, wrong source, or changed content",async t=>{
+  const {env}=setup(), opts={count:3,embed:()=>new Response("unverified")};
+  const sent=telegram(t,opts);
+  assert.equal((await spotStatus(env,"copy")).reason,"audience_changed");
+  opts.count=2;
+  assert.equal((await spotStatus(env,"copy")).reason,"identity");
+  opts.embed=()=>new Response('<div data-post="spotplayeruserguide/120" data-peer="c1685729859_x"></div>');
+  assert.equal((await spotStatus(env,"copy")).reason,"text_changed");
+  assert.deepEqual(sent,[]);
+});
+const embed=url=>{
+  if (url.includes("cdn4.telesco.pe")) return new Response(new Uint8Array(url.endsWith("jpg")?14995:5025185));
+  const id=Number(url.split("?")[0].split("/").at(-1));
+  return new Response(`<div data-post="spotplayeruserguide/${id}" data-peer="c1685729859_x">
+    ${id===189?"":'<div class="tgme_widget_message_text js-message_text" dir="auto">'+id+'</div>'}
+    <a class="js-message_photo" style="background-image:url('https://cdn4.telesco.pe/file/ssl.jpg')"></a>
+    <video src="https://cdn4.telesco.pe/file/example.mp4"></video></div>`);
+};
+function sampleHashes(t) {
+  const sha={
+    3:"f2f1b5ff1e44daed30de0947a704a9f5f1ed9002996b580b01803f3ca97bb024",
+    188:"3633c08257a567bebfac9072276fdeea34c6874436ecd43746485167f381a636",
+    14995:"2f4ce2c42fa7669ef825e67936c8519e1b7a3e55cfc28c9bb2f9cb1ec6fb6272",
+    5025185:"552ce1a0b099ac5c2af5bf89afb89c3c2b017c37159c62eab4dc6b23689c453e",
+  };
+  t.mock.method(crypto.subtle,"digest",async (_,buf)=>Buffer.from(sha[buf.length===3&&buf[1]===56?188:buf.length],"hex"));
+}
+test("attributed copies use only the pinned private destination, index receipts and answer via cached media",async t=>{
+  const {env}=setup(), sent=telegram(t,{count:2,embed});
+  sampleHashes(t);
+  const request=(method,key)=>worker.fetch(new Request("https://test/admin/spot-archive?confirm=spot-copy-120-188-189",
+    {method,headers:{"x-admin-key":key}}),env);
+  assert.equal((await request("POST","wrong")).status,401);
+  assert.equal((await (await request("GET","test")).json()).indexed,0);
+  assert.deepEqual(sent,[]);
+  const result=await (await request("POST","test")).json();
+  assert.equal(result.ready,true);
+  assert.equal((await spotStatus(env,"copy")).indexed,3);
+  assert.equal(sent.length,3);
+  for(const [i,p] of sent.entries()) {
+    assert.equal(p.chat_id,String(target.id));
+    assert.ok((p.text||p.caption).endsWith("https://t.me/spotplayeruserguide/"+[120,188,189][i]));
+  }
+  assert.equal(sent[0].photo.type,"image/jpeg");
+  assert.equal(sent[2].video.type,"video/mp4");
+  const calls=[];
+  for(const question of ["اسپات پلیر خطای ۶","اسپات پلیر AnyDesk"]) {
+    const record=async (id,file)=>calls.push([id,file]);
+    await answerQuestion({env,chat:{type:"private",id:12},from:{id:12},message:{message_id:calls.length+4,text:question},
+      replyWithChatAction:async()=>{},reply:async()=>{},api:{sendPhoto:record,sendVideo:record}},null,false,async()=>assert.fail());
+  }
+  assert.deepEqual(calls,[[12,"large"],[12,"video189"]]);
+});
+test("lost upload receipt blocks a second upload or forward",async t=>{
+  const {env}=setup(), sent=telegram(t,{count:2,embed,timeout:true});
+  sampleHashes(t);
+  assert.equal((await spotStatus(env,"copy")).reason,"unconfirmed");
+  assert.equal((await spotStatus(env,"copy")).reason,"pending");
+  assert.equal((await spotStatus(env,true)).reason,"pending");
   assert.equal(sent.length,1);
 });

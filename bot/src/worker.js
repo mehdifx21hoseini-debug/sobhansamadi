@@ -160,7 +160,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-195-spot-forward";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-196-spot-attribution";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -707,9 +707,10 @@ async function handleAdmin(request, url, env) {
     if (!env.ADMIN_KEY || request.headers.get("x-admin-key") !== env.ADMIN_KEY)
       return json({ ok: false }, 401);
     const pilot = request.method === "POST" && url.searchParams.get("confirm") === "spot-test-120-188-189";
-    if (request.method !== "GET" && !pilot) return json({ ok: false }, 405);
+    const upload = request.method === "POST" && url.searchParams.get("confirm") === "spot-copy-120-188-189";
+    if (request.method !== "GET" && !pilot && !upload) return json({ ok: false }, 405);
     try {
-      return json({build:BUILD,...await spotStatus(env,pilot)});
+      return json({build:BUILD,...await spotStatus(env,upload ? "copy" : pilot)});
     } catch {
       return json({ok:false,reason:"archive_check_unavailable"},503);
     }
