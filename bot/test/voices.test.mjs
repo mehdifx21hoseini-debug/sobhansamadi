@@ -279,3 +279,84 @@ test("bad Telegram response, duplicate callbacks and stale media must never leak
   assert.ok(!(await catalog(env)).some((x) => x.post === 3007));
   assert.ok((await catalog(env, true)).some((x) => x.post === 3007));
 });
+
+test("compact library: 5 default-style actions, no public access to manager menus", async () => {
+  const { user } = await setup();
+  const visitor = user(),
+    owner = user(+OWNER_ID);
+  function buttons(call) {
+    const keys = call[2].reply_markup.inline_keyboard.flat();
+    assert.ok(keys.every((k) => !("style" in k)));
+    return keys.map((k) => k.callback_data);
+  }
+  for (const u of [visitor, owner]) {
+    await voiceHome(u);
+    const expected = [
+      "V|list|all",
+      "V|topics",
+      "V|explore",
+      "V|search",
+      "V|list|saved",
+    ];
+    if (u === owner) expected.push("V|admin");
+    assert.deepEqual(buttons(u.calls.at(-1)), expected);
+    assert.deepEqual(buttons(await u.press("explore")), [
+      "V|list|picks",
+      "V|list|top",
+      "V|list|new",
+      "V|home",
+    ]);
+    assert.ok(
+      !buttons(await u.press("list|all")).some((k) =>
+        k.startsWith("V|manage|"),
+      ),
+    );
+    assert.ok(buttons(await u.press("list|picks")).includes("V|explore"));
+    assert.deepEqual(buttons(await u.press("home")), expected);
+  }
+  for (const data of [
+    "admin",
+    "list|edit",
+    "list|hidden",
+    "list|review",
+    "report",
+  ]) {
+    assert.equal((await visitor.press(data))[0], "answer");
+  }
+  assert.ok(buttons(await owner.press("admin")).includes("V|list|edit"));
+  assert.ok(
+    buttons(await owner.press("list|edit")).some((k) =>
+      k.startsWith("V|manage|"),
+    ),
+  );
+  assert.ok(
+    buttons(await owner.press("manage|p1716")).includes("V|publish|p1716"),
+  );
+});
+test("grouped topics expose each recording once, including future miscellaneous recordings", async () => {
+  const { env, user } = await setup();
+  const u = user();
+  const menu = async (key) =>
+    (await u.press(key))[2].reply_markup.inline_keyboard
+      .flat()
+      .map((b) => b.callback_data.slice(2));
+  assert.ok(!(await menu("topics")).includes("list|more"));
+  await collectPublic(post(env, 3008, "یادداشتی کوتاه\n#ویس_روانشناسی"));
+  const names = (await menu("topics")).filter((x) => x.startsWith("list|"));
+  assert.equal(names.length, 6);
+  assert.ok(names.includes("list|more"));
+  const ids = [];
+  for (const n of names) {
+    let page = 0;
+    while (true) {
+      const actions = await menu(n + "|" + page);
+      assert.ok(actions.includes("topics"));
+      ids.push(
+        ...actions.filter((v) => v.startsWith("play|")).map((v) => v.slice(5)),
+      );
+      if (!actions.includes(n + "|" + ++page)) break;
+    }
+  }
+  assert.deepEqual(ids.sort(), (await catalog(env)).map((x) => x.id).sort());
+  assert.ok((await menu("list|fear")).some((a) => a.startsWith("play|")));
+});
