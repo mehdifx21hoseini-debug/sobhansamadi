@@ -1,4 +1,4 @@
-import { sources, loadSource } from "./library.js";
+import { sources, loadSource, siteLink } from "./library.js";
 import { reviewedSample } from "./samples.js";
 import { defineSchema } from "../schemaGate.js";
 import { classify, sourceUrl, visuals } from "./guide.js";
@@ -56,7 +56,7 @@ async function indexPost(env,post,id,verified) {
 // Replies only use reviewed media, never raw archive captions or arbitrary message IDs.
 export async function sendSpotVisual(ctx, id) {
   const kind = visuals.get(id);
-  if (!kind || ctx.chat?.type !== "private" || ctx.chat.id !== ctx.from?.id) return;
+  if (!kind || [25,134,135,136,137,152,153,185,186].includes(id) || ctx.chat?.type !== "private" || ctx.chat.id !== ctx.from?.id) return;
   let row;
   try {
     await ensure(ctx.env);
@@ -74,7 +74,7 @@ export async function sendSpotVisual(ctx, id) {
     }
   }
   await ctx.reply("آموزش این مورد رو در راهنمای رسمی اسپات‌پلیر ببینید.", {
-    reply_markup:{inline_keyboard:[[{text:"مشاهده آموزش",url:sourceUrl+id}]]},
+    reply_markup:{inline_keyboard:[[{text:"مشاهده آموزش",url:id<0 ? siteLink(id) : sourceUrl+id}]]},
   });
 }
 

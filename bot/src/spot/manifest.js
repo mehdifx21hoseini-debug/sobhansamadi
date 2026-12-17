@@ -4,7 +4,6 @@ export const catalog = [
   [-1,"document","https://app.spotplayer.ir/player/help/android","آموزش اندروید","f719522ef8c4f3586dc3165773eb43e08274e6776e8c66275134b06048bf6fa2"],
   [-2,"document","https://app.spotplayer.ir/player/help/download","دانلود شبانه","8c0501dca64fdd5a7a409ebe964d03826733a320775126f24daeb129931e791e"],
   [-3,"document","https://app.spotplayer.ir/player/help/errors","خطاهای برنامه","177145606c89c92143a9db1d3d8fe31b21e5f4b7c9f6cd0ad117808739f64c00"],
-  [-4,"document","https://app.spotplayer.ir/player/help/iphone","آموزش آیفون","0d18e1eb2afdfc899736b80c9465a40b567070bcceaee2b2c600e4838efc8b06"],
   [-5,"document","https://app.spotplayer.ir/player/help/macos","نصب مک","3f667cd91b47441363ec69ef52f058805848cb5fa3886af6f5117ef5cb1240fd"],
   [-6,"document","https://app.spotplayer.ir/player/help/manage","مدیریت دوره‌ها و فایل‌ها","878778787aef5f4351f5f3acd644ad916b8a3c145eee7ac92348d41a7742660e"],
   [-7,"document","https://app.spotplayer.ir/player/help/playback","پخش صدا و تصویر","9d7fb5fa1d0083f525235fe7dc1c068328d15f7869d07c57ae3d439f5b130e5c"],

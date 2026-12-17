@@ -123,7 +123,7 @@ test("unknown forward receipt stays locked and never triggers blind retry",async
 test("curated answers separate platforms, feature areas, and account restrictions",()=>{
   assert.equal(spotAnswer("اسپات پلیر خطای ۶").media,120);
   assert.equal(spotAnswer("spotplayer AnyDesk").media,189);
-  assert.equal(spotAnswer("اسپات‌پلیر روی آیفون نصب میشه؟").media,137);
+  assert.equal(spotAnswer("اسپات‌پلیر روی آیفون نصب میشه؟").media,null);
   assert.equal(spotAnswer("اسپات پلیر نصب روی مک").media,30);
   assert.equal(spotAnswer("اسپات پلیر تیم ویور ویندوز ۷").media,52);
   const first=spotAnswer("اسپات پلیر تیم ویور");
@@ -254,4 +254,51 @@ test("web guide stores actual content and linked tutorials, never the navigation
   assert.match(text,/guide/);
   assert.match(text,/https:\/\/app.spotplayer.ir\/assets\/demo.mp4/);
   assert.doesNotMatch(text,/menu/);
+});
+
+test("academy policy supersedes installation, audio, web and error guidance",()=>{
+  for (const q of ["اسپات پلیر روی آیفون صدا نداره","SpotPlayer iOS","دوره روی آیپد","لایسنس تحت وب","لایسنس نسخهٔ وب","لایسنس آی او اس","اسپات پلیر خطای ۵۹۹","اسپات پلیر روی اندروید یا آیفون","Spot Player web","اسپات پلیر روی اوبونتو"]) {
+    const a=spotAnswer(q);
+    assert.ok(a?.licenseContact,q);
+    assert.match(a.answer,/@samadiforex/);
+    assert.equal(a.media,null);
+    assert.equal(a.url,null);
+    assert.doesNotMatch(a.answer,/Safari|Home Screen|https:/i);
+  }
+  for(const q of ["اسپات پلیر ویندوز","لایسنس مک","لایسنس اندروید","لایسنس مکینتاش"]) {
+    const a=spotAnswer(q);
+    assert.match(a.answer,/ویندوز، اندروید و مک/);
+    assert.ok(!a.licenseContact);
+  }
+  const install=spotAnswer("اسپات پلیر چجوری نصب کنم");
+  for (const q of ["آیفون دارم","من آیفون دارم","تحت وب","توی مرورگر","web","با آیپد چی؟"]) {
+    const denied=spotAnswer(q,install.context);
+    assert.ok(denied?.licenseContact,q);
+    assert.ok(spotAnswer("فیلم نصب",denied.context).licenseContact);
+    assert.equal(spotAnswer("مک",denied.context).media,30);
+  }
+  assert.equal(spotAnswer("متاتریدر آیفون"),null);
+  assert.equal(spotAnswer("اکسپرت وب"),null);
+  assert.equal(spotAnswer("وب سایت آکادمی"),null);
+});
+test("private referral works without an archive or model, includes a direct license button, no extra ticket",async()=>{
+  const {env}=setup(), calls=[];
+  await answerQuestion({env,chat:{type:"private",id:12},from:{id:12},message:{message_id:4,text:"با آیفون دوره رو چطور ببینم؟"},
+    replyWithChatAction:async()=>{},reply:async (...args)=>calls.push(args),api:{}},null,false,async()=>assert.fail("no model"));
+  assert.equal(calls.length,1);
+  assert.match(calls[0][0],/@samadiforex/);
+  assert.match(JSON.stringify(calls[0][1]),/https:\/\/t.me\/samadiforex/);
+  assert.doesNotMatch(JSON.stringify(calls),/spotplayer\.ir|spotplayeruserguide/);
+});
+test("visual answers use only existing, reviewed media types",async()=>{
+  const {sources}=await import("../src/spot/library.js");
+  const {visuals}=await import("../src/spot/guide.js");
+  for (const [id,type] of visuals) {
+    assert.equal(sources.get(id)?.[1],type,String(id));
+    assert.ok(![25,134,135,136,137,152,153,185,186].includes(id));
+  }
+  for (const [query,id] of [["اسپات پلیر ویندوز اسپیکر",-106],["اسپات پلیر خطای ۶",120],["اسپات پلیر محل ذخیره مک",56],["اسپات پلیر ویندوز ۷ DWM",12],["اسپات پلیر خطای mobsync",43]]) {
+    const r=spotAnswer(query);
+    assert.ok(r.media===id||r.url?.endsWith("/"+id),query);
+  }
 });
