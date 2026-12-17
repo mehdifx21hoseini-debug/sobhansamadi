@@ -71,13 +71,26 @@ export async function sendSpotVisual(ctx, id) {
   });
 }
 
+// Ops probes log their response. Expose categories, never API payloads.
+function rejection(result) {
+  const detail = result.description || "";
+  if (result.error_code === 429) return "rate_limit";
+  if (/protected|forwards_restricted/i.test(detail)) return "protected";
+  if (/message to forward not found|message_id_invalid|message not found/i.test(detail)) return "missing_post";
+  if (/chat not found|peer_id_invalid/i.test(detail)) return "chat_unavailable";
+  if (/not a member|channel_private|channel private/i.test(detail)) return "membership_required";
+  if (/not enough rights|write forbidden|chat_write_forbidden/i.test(detail)) return "posting_denied";
+  if (/can.t be forwarded|cannot be forwarded/i.test(detail)) return "not_forwardable";
+  return "other";
+}
+
 async function telegram(env, method, params = {}) {
   const res = await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/"+method,{
     method:"POST",headers:{"Content-Type":"application/json"},
     signal:AbortSignal.timeout(8000),body:JSON.stringify(params),
   });
   const result = await res.json();
-  if (!result.ok) throw Object.assign(new Error("Telegram request failed"), {code:result.error_code});
+  if (!result.ok) throw Object.assign(new Error("Telegram request failed"), {code:result.error_code, category:rejection(result), retry:result.parameters?.retry_after});
   return result.result;
 }
 
@@ -124,6 +137,7 @@ async function inventory(env) {
 // can supply a chat, a file, or text. GET never starts or resumes an import.
 export async function spotStatus(env, pilot = false) {
   const status = await inspect(env);
+  const skipped = [];
   if (pilot) {
     if (!status.private_archive || !status.can_post || !status.official_source ||
         status.protected_source !== false || !valid(status.member_count))
@@ -138,7 +152,7 @@ export async function spotStatus(env, pilot = false) {
       }
       try {
         const post = await telegram(env,"forwardMessage",{
-          chat_id:archive, from_chat_id:"@"+handle, message_id:id, disable_notification:true,
+          chat_id:archive, from_chat_id:source, message_id:id, disable_notification:true,
         });
         // Bot-originated channel posts may never arrive as webhook updates.
         if (originOf(post)?.message_id !== id || !await collectSpot(env,post)) throw new Error("Unverified");
@@ -148,11 +162,18 @@ export async function spotStatus(env, pilot = false) {
         // Only a definitive rejection can be tried again. Leave uncertain claims locked.
         const rejected = [400,403,429].includes(error.code);
         if (rejected) await env.DB.prepare("DELETE FROM spot_archive WHERE source_post=? AND state='pending'").bind(id).run();
-        return {...status,ok:false,reason:rejected?"rejected":"unconfirmed",post:id};
+        // An unavailable album item need not prevent other, independent posts.
+        if (error.code === 400 && ["missing_post","not_forwardable"].includes(error.category)) {
+          skipped.push({post:id, category:error.category});
+        } else {
+          return {...status,ok:false,reason:rejected?"rejected":"unconfirmed",post:id,
+            telegram_code:rejected ? error.code : undefined, category:error.category, retry_after:error.retry,
+            skipped, ...await inventory(env)};
+        }
       }
       if (id!==samples.at(-1)) await new Promise(resolve=>setTimeout(resolve,1100));
     }
   }
   const counts = await inventory(env);
-  return {...status,ok:true,...counts,ready:counts.samples===samples.length && await pilotReady(env)};
+  return {...status,ok:!skipped.length,skipped,...counts,ready:counts.samples===samples.length && await pilotReady(env)};
 }
