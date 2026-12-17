@@ -177,13 +177,23 @@ export function rank(kb, queryVec, question) {
   const platform = versions.size===1 ? [...versions][0] : null;
   const codes = new Set(input.replace(/−/g,"-").match(/-?\d+/g) || []);
   const tradeContext = versions.size || /ss ?pro|اکسپرت|متاتریدر|retcode|ژورنال/.test(input);
-  const scored = rows.filter(r => !platform || !r.category?.startsWith("SSProX V3 · ") ||
-    r.category.split(" · ")[1].includes(platform)).map((r) => {
+  // Match a pasted error even when it contains actual point values. A
+  // pending-order alert can contain the entire generic market alert.
+  const alertText = s => s.replace(/\bmt\s*[45]\b/g,"").replace(/\d+(?:\.\d+)?/g,"…")
+    .replace(/\s+/g," ").trim().replace(/[.!?؟]+$/,"");
+  const alert = /[a-z]{3}/.test(input) ? alertText(input) : "";
+  const scored = rows.flatMap((r) => {
+    const technical = r.category?.startsWith("SSProX V3 · ");
+    if (technical && platform && !r.category.split(" · ")[1].includes(platform)) return [];
     const vec = kb.vectors.get(r.id);
     const v = queryVec && vec ? Math.max(0, cosine(queryVec, vec)) : 0;
     const k = (kwScores.get(r.id) || 0) / maxKw;
-    const technical = r.category?.startsWith("SSProX V3 · ");
     let exact = technical && normalize(r.question.split("\n")[0]) === input.trim();
+    if (alert && technical) {
+      for (const [,os,message] of r.answer.matchAll(/^\[(MT[45])\] (.+?) — /gm)) {
+        if ((!platform || os===platform) && alertText(normalize(message))===alert) exact = true;
+      }
+    }
     if (codes.size && technical) {
       for (const [,os,code] of r.answer.matchAll(/\[(MT[45]) #(-?\d+)\]/g)) {
         if (codes.has(code) && (!platform || os===platform) &&

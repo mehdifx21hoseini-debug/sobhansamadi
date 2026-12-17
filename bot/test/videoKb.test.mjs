@@ -129,3 +129,12 @@ test('technical references survive sync, keep private metadata out of prompts an
   await importTechnical(env,[a]);
   assert.equal(env.DB.raw.prepare("SELECT answer FROM kb_source WHERE origin='ssprox-v3:SX3-TEST-004'").get().answer,'custom');
 });
+
+test('pasted pending alert with point values takes priority over a generic market warning',async()=>{
+  const { buildIndex }=await import('../src/ai/retrieval.js');
+  const rows=["Stop too close: distance=… points.","Pending: stop too close: distance=… points."].map((m,id)=>({
+    id,category:"SSProX V3 · MT5 · تست",question:"test",answer:"[MT5] "+m+" — مثال"
+  }));
+  const kb={rows,vectors:new Map([[0,[1,0]]]),index:buildIndex(rows)};
+  assert.equal(rank(kb,[1,0],"MT5 Pending: stop too close: distance=۲.۵ points.")[0].id,1);
+});
