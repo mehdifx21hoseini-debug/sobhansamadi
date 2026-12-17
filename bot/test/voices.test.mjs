@@ -1,0 +1,281 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import {
+  catalog,
+  legacyId,
+  classifyAudio,
+  search,
+  topics,
+} from "../src/voices/catalog.js";
+import { archive, duplicates } from "../src/voices/archive.js";
+import { voiceCallback, voiceHome, voiceText } from "../src/voices/library.js";
+import { voiceAdvice } from "../src/voices/advice.js";
+import { collectPublic } from "../src/voices/ingest.js";
+import { EXECUTION } from "../src/broadcast/adapter.js";
+import { getUserState } from "../src/db.js";
+import { ensureContentSchema, upsertContent } from "../src/content/store.js";
+import { OWNER_ID } from "../src/owner.js";
+
+async function setup() {
+  const db = new DatabaseSync(":memory:");
+  db.exec(
+    readFileSync(new URL("../schema.sql", import.meta.url), "utf8").replace(
+      "CREATE TABLE IF NOT EXISTS user_state (",
+      "CREATE TABLE IF NOT EXISTS user_state (blocked_at TEXT,",
+    ),
+  );
+  const env = {
+    DB: {
+      prepare(s) {
+        let args = [];
+        return {
+          bind(...a) {
+            args = a;
+            return this;
+          },
+          async first() {
+            return db.prepare(s).get(...args);
+          },
+          async all() {
+            return { results: db.prepare(s).all(...args) };
+          },
+          async run() {
+            return { meta: db.prepare(s).run(...args) };
+          },
+        };
+      },
+      batch(list) {
+        return Promise.all(list.map((q) => q.run()));
+      },
+    },
+  };
+  await ensureContentSchema(env);
+  for (const x of archive.filter((x) => x.legacy)) {
+    await upsertContent(env, {
+      contentId: legacyId(x.legacy),
+      title: x.original,
+      fileId: "voice" + x.legacy,
+      fileType: "voice",
+    });
+  }
+  function user(id = 71) {
+    const calls = [];
+    const log =
+      (type) =>
+      async (...args) => {
+        calls.push([type, ...args]);
+      };
+    const ctx = {
+      env,
+      chat: { type: "private", id },
+      from: { id },
+      calls,
+      reply: log("reply"),
+      answerCallbackQuery: log("answer"),
+      editMessageReplyMarkup: log("edit"),
+      editMessageText: log("text"),
+      api: {
+        sendVoice: log("voice"),
+        sendAudio: log("audio"),
+        copyMessage: log("copy"),
+      },
+    };
+    ctx.press = async (data) => {
+      ctx.callbackQuery = { data: "V|" + data, message: { text: "list" } };
+      await voiceCallback(ctx);
+      return calls.at(-1);
+    };
+    return ctx;
+  }
+  return { env, user, db };
+}
+function post(env, n, caption, uid = "abc") {
+  return {
+    env,
+    update: {
+      channel_post: {
+        chat: { type: "channel", username: "sobhanforex" },
+        message_id: n,
+        date: 1700000000,
+        voice: { file_id: "ref" + n, file_unique_id: uid, duration: 123 },
+        caption,
+      },
+    },
+  };
+}
+test("archive contains distinct live items; old edits, hiding and removal still win", async () => {
+  const { env, db } = await setup();
+  const a = await catalog(env);
+  assert.equal(a.length, 56);
+  assert.equal(new Set(a.map((x) => x.id)).size, 56);
+  assert.ok(a.every((x) => topics[x.topic] && !duplicates[x.post]));
+  assert.equal(search(a, "نشخوار فكري")[0].legacy, 425);
+  db.exec(
+    "UPDATE content_library SET hidden=1 WHERE content_id LIKE '%425';UPDATE content_library SET active=0 WHERE content_id LIKE '%446';UPDATE content_library SET title='جدید' WHERE content_id LIKE '%441'",
+  );
+  const updated = await catalog(env);
+  assert.equal(updated.length, 54);
+  assert.equal(updated.find((x) => x.legacy === 441).title, "جدید");
+  assert.ok(!updated.some((x) => x.post === 1027 || x.post === 455));
+});
+test("channel collection, edited tags, retries, unrelated posts, hidden audio, unique files", async () => {
+  const { env } = await setup();
+  const other = post(env, 3000, "#ويس_روانشناسى");
+  other.update.channel_post.chat.username = "other";
+  assert.equal(await collectPublic(other), false);
+  assert.equal(classifyAudio("پادکست صوتی کتاب #ویس_روانشناسی"), "skip");
+  assert.equal(classifyAudio("درباره نظم #ويس_روانشناسى"), "live");
+  const p = post(env, 3001, "چطور از پلن پیروی کنم؟\n#ويس_روانشناسى");
+  await collectPublic(p);
+  await collectPublic(p);
+  await collectPublic(post(env, 3002, "نظم\n#ویس‌روانشناسی"));
+  await collectPublic(post(env, 3003, "حرف دلی", "other"));
+  assert.equal((await catalog(env)).length, 57);
+  assert.ok((await catalog(env, true)).some((x) => x.post === 3003));
+  assert.ok(!(await catalog(env)).some((x) => x.post === 3003));
+  await collectPublic({
+    env,
+    update: {
+      edited_channel_post: {
+        ...p.update.channel_post,
+        edit_date: 1800000000,
+        caption: "#حذف",
+      },
+    },
+  });
+  await collectPublic(p);
+  assert.equal((await catalog(env)).length, 56);
+});
+test("manager-only review, no direct access to private candidates or group playback", async () => {
+  const { user, env } = await setup();
+  const u = user(),
+    m = user(+OWNER_ID);
+  await voiceHome(u);
+  assert.ok(!JSON.stringify(u.calls).includes("review"));
+  assert.equal((await u.press("publish|p1716"))[0], "answer");
+  assert.equal((await u.press("play|p1716"))[0], "reply");
+  await m.press("publish|p1716");
+  assert.equal((await u.press("play|p1716"))[0], "copy");
+  await m.press("hide|p1716");
+  assert.ok((await catalog(env, "hidden")).some((r) => r.post === 1716));
+  assert.equal((await u.press("play|p1716"))[0], "reply");
+  m.chat.type = "group";
+  assert.equal((await m.press("publish|p1716"))[0], "answer");
+  assert.equal((await m.press("play|p84"))[0], "answer");
+});
+test("delivery, pagination, isolated favorites, repeatable feedback, reporting and search", async () => {
+  const { env, user, db } = await setup();
+  const u = user(),
+    v = user(72);
+  assert.equal((await u.press("play|p1027"))[0], "voice");
+  assert.deepEqual((await u.press("play|p84")).slice(0, 4), [
+    "copy",
+    71,
+    "@sobhanforex",
+    84,
+  ]);
+  await u.press("save|p84");
+  await u.press("save|p84");
+  await u.press("like|p84");
+  await u.press("dislike|p84");
+  assert.equal(db.prepare("SELECT score FROM psy_feedback").get().score, -1);
+  assert.ok(JSON.stringify(await u.press("list|saved")).includes("play|p84"));
+  assert.ok(!JSON.stringify(await v.press("list|saved")).includes("play|p84"));
+  assert.ok(JSON.stringify(await u.press("list|all|1")).includes("list|all|2"));
+  assert.ok(JSON.stringify(await u.press("list|top")).includes("play|p84"));
+  assert.match((await user(+OWNER_ID).press("report"))[1], /گزارش/);
+  await u.press("search");
+  u.message = { text: "کایزن" };
+  assert.ok(await voiceText(u, await getUserState(env, 71), null));
+  assert.ok(JSON.stringify(u.calls.at(-1)).includes("play|p1099"));
+  assert.equal((await getUserState(env, 71)).current_flow, null);
+  assert.ok(["voice", "copy"].includes((await u.press("related|p84"))[0]));
+});
+test("AI uses reviewed landmarks only and leaves account support alone", async () => {
+  const { env } = await setup();
+  assert.equal(
+    (await voiceAdvice(env, "برای جبران ضرر دوباره معامله می‌کنم")).mark,
+    "00:27",
+  );
+  assert.equal(
+    await voiceAdvice(env, "برای لایسنس دوره معامله گری ضرر کردم"),
+    null,
+  );
+  assert.equal(await voiceAdvice(env, "هوا چطور است؟"), null);
+});
+test("analysis only sees public audio bytes and fails closed on uncertain outcomes", async (t) => {
+  const { env } = await setup();
+  env.GEMINI_API_KEY = "fake";
+  env.BOT_TOKEN = "fake";
+  let task;
+  const p = post(env, 3004, "چطور با ترس از معامله روبرو میشوید؟");
+  p.update.channel_post.voice.file_size = 3;
+  p.api = { getFile: async () => ({ file_size: 3, file_path: "voice.ogg" }) };
+  p.update[EXECUTION] = {
+    waitUntil(promise) {
+      task = promise;
+    },
+  };
+  t.mock.method(globalThis, "fetch", async (url, params) => {
+    if (url.startsWith("https://api.telegram.org/")) return new Response("foo");
+    assert.ok(!params.body.includes("fake"));
+    const text = JSON.stringify({
+      title: "ترس از معامله",
+      note: "ترس از ورود",
+      relevant: true,
+      second: 12,
+    });
+    return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+  });
+  await collectPublic(p);
+  await task;
+  assert.ok(
+    (await catalog(env)).some((x) => x.post === 3004 && x.topic === "fear"),
+  );
+});
+test("simultaneous users: many independent saves, votes and list requests", async () => {
+  const { user, db } = await setup();
+  const users = Array.from({ length: 100 }, (_, i) => user(10000 + i));
+  await Promise.all(
+    users.map(async (u, i) => {
+      await u.press("list|all");
+      await u.press(i % 2 ? "save|p84" : "save|p912");
+      await u.press(i % 4 ? "like|p84" : "dislike|p84");
+      const saved = JSON.stringify(await u.press("list|saved"));
+      assert.equal(saved.includes("play|p84"), Boolean(i % 2));
+      assert.equal(saved.includes("play|p912"), !(i % 2));
+    }),
+  );
+  assert.equal(db.prepare("SELECT SUM(score) s FROM psy_feedback").get().s, 50);
+  assert.equal(
+    db.prepare("SELECT SUM(saved) n FROM psy_feedback").get().n,
+    100,
+  );
+});
+test("bad Telegram response, duplicate callbacks and stale media must never leak hidden copies", async () => {
+  const { user, env } = await setup();
+  const u = user(),
+    m = user(+OWNER_ID);
+  u.api.copyMessage = async () => {
+    throw new Error("timeout");
+  };
+  assert.ok(!JSON.stringify(await u.press("play|p84")).includes("https://"));
+  await m.press("hide|p84");
+  assert.equal(
+    await voiceAdvice(env, "برای جبران ضرر دوباره معامله می‌کنم"),
+    null,
+  );
+  const a = post(env, 3007, "صوت تازه");
+  await collectPublic(a);
+  await m.press("publish|p3007");
+  assert.ok((await catalog(env)).some((x) => x.post === 3007));
+  const edited = post(env, 3007, "صوت دیگری", "changed").update.channel_post;
+  await collectPublic({
+    env,
+    update: { edited_channel_post: { ...edited, edit_date: 1800000000 } },
+  });
+  assert.ok(!(await catalog(env)).some((x) => x.post === 3007));
+  assert.ok((await catalog(env, true)).some((x) => x.post === 3007));
+});

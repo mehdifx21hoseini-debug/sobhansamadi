@@ -82,7 +82,7 @@ export function videoSources(result, selected) {
  *   null یعنی «دستیار در دسترس نیست» - نه اینکه سوال بی‌جواب است. صداکننده
  *   باید در آن حالت تیکت بسازد.
  */
-export async function askFaq(env, { question, user, history, currentFlow, currentStep }) {
+export async function askFaq(env, { question, user, history, currentFlow, currentStep, voiceNote }) {
   if (!env.GEMINI_API_KEY) return null;
 
   const kb = await loadKb(env);
@@ -119,7 +119,8 @@ export async function askFaq(env, { question, user, history, currentFlow, curren
     labels: await getLabels(env).catch(() => null),
   });
 
-  const parsed = await generateAnswer(env, systemPrompt, question);
+  const guidance = voiceNote ? "\nنکته تأییدشده از ویس آکادمی برای این سؤال، در صورت ارتباط استفاده کن و زمان یا لینک نساز.\n"+voiceNote : "";
+  const parsed = await generateAnswer(env, systemPrompt + guidance, question);
   const result = decide(parsed);
 
   const updatedHistory = recentHistory

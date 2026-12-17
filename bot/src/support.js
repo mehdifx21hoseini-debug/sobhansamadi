@@ -1,4 +1,6 @@
 import { getUserState, setUserState, createSupportTicket } from './db.js';
+import { voiceAdvice } from './voices/advice.js';
+import { play } from './voices/library.js';
 import { askFaq } from './ai/faq.js';
 import { recordKbUsage } from './ai/kb.js';
 import { logAnswer, answerKeyboard } from './ai/log.js';
@@ -78,9 +80,11 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if (empty || /^\/[a-z0-9_]+(?:@\w+)?$/i.test(question)) return ctx.reply(SUPPORT_INTRO_TEXT);
   if (await advance(ctx, state, question)) return;
   await ctx.replyWithChatAction('typing').catch(() => {});
+  const voice = ctx.chat?.type === 'private' ? await voiceAdvice(ctx.env,question).catch(()=>null) : null;
   let result;
   try {
     result = await ask(ctx.env, {
+      voiceNote: voice?.note,
       question, user: ctx.from,
       history: state?.temp_data?.ai_history
         ? JSON.stringify({ai_history: state.temp_data.ai_history}) : '',
@@ -94,6 +98,9 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   const messageId = ctx.message.message_id;
   if (result.needsHuman) await notify(ctx, messageId, question);
   const rows = guideRows(result);
+  const suggest = voice && !result.step && !result.isOffTopic && !result.needsHuman;
+  const direct = suggest && /(?:ویس|صوت|پادکست).*(?:بفرست|میخوام|بده|می خوام)/.test(question);
+  if(suggest && !direct) rows.push(voice.row);
   if (inSupport) rows.push(MAIN_MENU_ROW);
   const {lesson,step,expires,token} = result;
   const history = [...(state?.temp_data?.ai_history || []), {q:question,a:result.answer}].slice(-2);
@@ -105,5 +112,6 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   await ctx.reply(fixBidi(result.answer), {
     reply_markup: answerKeyboard(result.needsHuman ? null : logId, rows),
   });
+  if(direct) await play(ctx,voice.x).catch(()=>{});
   await recordKbUsage(ctx.env, result.matchedKbIds || []).catch(() => {});
 }
