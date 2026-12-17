@@ -1,3 +1,5 @@
+import { spotAnswer } from './spot/guide.js';
+import { pilotReady, sendSpotVisual } from './spot/archive.js';
 import { getUserState, setUserState, createSupportTicket } from './db.js';
 import { voiceAdvice } from './voices/advice.js';
 import { play } from './voices/library.js';
@@ -76,28 +78,36 @@ export async function handleQuestion(ctx) {
 }
 
 export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq) {
-  const {question, empty} = supportText(ctx.message.text);
+  let {question, empty} = supportText(ctx.message.text);
   if (empty || /^\/[a-z0-9_]+(?:@\w+)?$/i.test(question)) return ctx.reply(SUPPORT_INTRO_TEXT);
   if (await advance(ctx, state, question)) return;
   await ctx.replyWithChatAction('typing').catch(() => {});
-  const voice = ctx.chat?.type === 'private' ? await voiceAdvice(ctx.env,question).catch(()=>null) : null;
-  let result;
-  try {
-    result = await ask(ctx.env, {
-      voiceNote: voice?.note,
-      question, user: ctx.from,
-      history: state?.temp_data?.ai_history
-        ? JSON.stringify({ai_history: state.temp_data.ai_history}) : '',
-      currentFlow: state?.current_flow, currentStep: state?.current_step,
-    });
-  } catch {
-    console.error('FAQ temporarily unavailable');
+  const candidate = ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id
+    ? spotAnswer(question, state?.temp_data?.spotContext) : null;
+  const spot = candidate && await pilotReady(ctx.env).catch(() => false) ? candidate : null;
+  if (candidate) question = question.replace(/[a-f0-9]{20,}/gi, '[کلید حذف شد]');
+  const voice = !spot && ctx.chat?.type === 'private' ? await voiceAdvice(ctx.env,question).catch(()=>null) : null;
+  let result = spot;
+  if (!spot) {
+    try {
+      result = await ask(ctx.env, {
+        voiceNote: voice?.note,
+        question, user: ctx.from,
+        history: state?.temp_data?.ai_history
+          ? JSON.stringify({ai_history: state.temp_data.ai_history}) : '',
+        currentFlow: state?.current_flow, currentStep: state?.current_step,
+      });
+    } catch {
+      console.error('FAQ temporarily unavailable');
+    }
+    result = await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide);
   }
-  result = await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide);
   const logId = await logAnswer(ctx.env, { ...result, userId: ctx.from.id, question });
   const messageId = ctx.message.message_id;
   if (result.needsHuman) await notify(ctx, messageId, question);
   const rows = guideRows(result);
+  if (spot?.url && !spot.media) rows.push([{text:'راهنمای رسمی اسپات‌پلیر',url:spot.url}]);
+  if (spot?.needsHuman) rows.push([{text:'پشتیبانی لایسنس',url:'https://t.me/samadiforex'}]);
   const suggest = voice && !result.step && !result.isOffTopic && !result.needsHuman;
   const direct = suggest && /(?:ویس|صوت|پادکست).*(?:بفرست|میخوام|بده|می خوام)/.test(question);
   if(suggest && !direct) rows.push(voice.row);
@@ -106,12 +116,13 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   const history = [...(state?.temp_data?.ai_history || []), {q:question,a:result.answer}].slice(-2);
   await setUserState(ctx.env, ctx.from.id, {
     ...(inSupport ? {current_flow:'faq',current_step:'ask_question'} : {}),
-    temp_data: { ...(inSupport ? {} : state?.temp_data), ai_history: history,
+    temp_data: { ...(inSupport ? {} : state?.temp_data), ai_history: history, spotContext: spot?.context || undefined,
       lessonGuide: step ? {lesson,step,expires,token,messageId,question,logId,notified:result.needsHuman} : null },
   }).catch(() => console.error('Could not store FAQ history'));
-  await ctx.reply(fixBidi(result.answer), {
+  await ctx.reply(spot ? result.answer : fixBidi(result.answer), {
     reply_markup: answerKeyboard(result.needsHuman ? null : logId, rows),
   });
+  if (spot?.media) await sendSpotVisual(ctx, spot.media);
   if(direct) await play(ctx,voice.x).catch(()=>{});
   await recordKbUsage(ctx.env, result.matchedKbIds || []).catch(() => {});
 }

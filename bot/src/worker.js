@@ -1,3 +1,4 @@
+import { spotStatus } from "./spot/archive.js";
 import { sendQuestionReport } from './support/daily.js';
 import { dowNotice } from "./broadcast/dowNotice.js";
 import { unpack as unpackNotice } from "./admin/videoKb.js";
@@ -159,7 +160,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-193-voice-icons";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-194-spot-archive";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -702,6 +703,18 @@ async function handleAdmin(request, url, env) {
   // file_id برگردانده نمی‌شود. راز نیست، ولی چیزی هم به این سؤال اضافه
   // نمی‌کند و این پاسخ از راهِ لاگِ یک ورک‌فلوی عمومی خوانده می‌شود.
   // آنچه لازم است همین سه‌تاست: هست یا نه، از چه نوع، و کِی عوض شد.
+  if (url.pathname === "/admin/spot-archive") {
+    if (!env.ADMIN_KEY || request.headers.get("x-admin-key") !== env.ADMIN_KEY)
+      return json({ ok: false }, 401);
+    const pilot = request.method === "POST" && url.searchParams.get("confirm") === "spot-test-120-188-189";
+    if (request.method !== "GET" && !pilot) return json({ ok: false }, 405);
+    try {
+      return json({build:BUILD,...await spotStatus(env,pilot)});
+    } catch {
+      return json({ok:false,reason:"archive_check_unavailable"},503);
+    }
+  }
+
   if (url.pathname === "/admin/voice-status") {
     if (request.method !== "GET") return json({ ok: false }, 405);
     if (!env.ADMIN_KEY || request.headers.get("x-admin-key") !== env.ADMIN_KEY)
@@ -2093,6 +2106,7 @@ export default {
       url.pathname === "/admin/schema" ||
       url.pathname === "/admin/batch" ||
       url.pathname === "/admin/content" ||
+      url.pathname === "/admin/spot-archive" ||
       url.pathname === "/admin/voice-status" ||
       url.pathname === "/admin/expert-video-status" ||
       url.pathname === "/admin/econ-day" ||

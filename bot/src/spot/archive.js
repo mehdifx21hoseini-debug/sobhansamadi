@@ -1,0 +1,158 @@
+import { defineSchema } from "../schemaGate.js";
+import { classify, sourceUrl, visuals } from "./guide.js";
+
+// Pin both ends independently of the public membership channel and content settings.
+const archive = "-1003927858965";
+const source = "-1001685729859";
+const handle = "spotplayeruserguide";
+const samples = [120, 188, 189]; // SSL image, AnyDesk explanation, corresponding video.
+const ddl = `CREATE TABLE IF NOT EXISTS spot_archive (
+  source_post INTEGER PRIMARY KEY, archive_post INTEGER UNIQUE, revision INTEGER,
+  kind TEXT, file_id TEXT, body TEXT, topic TEXT, platform TEXT, album TEXT,
+  state TEXT NOT NULL DEFAULT 'ready'
+)`;
+const ensure = defineSchema("spot_archive", ddl, env => env.DB.prepare(ddl).run());
+const sameChannel = (chat, id) => chat?.type === "channel" && String(chat.id) === id;
+const privateArchive = chat => sameChannel(chat, archive) && !chat.username &&
+  !chat.active_usernames?.length && !chat.linked_chat_id;
+const valid = n => Number.isSafeInteger(n) && n > 0;
+const originOf = post => post.forward_origin ||
+  (post.forward_from_chat && {type:"channel", chat:post.forward_from_chat, message_id:post.forward_from_message_id});
+
+export async function collectSpot(env, post) {
+  if (!sameChannel(post?.chat, archive)) return false;
+  const origin = originOf(post);
+  if (origin?.type !== "channel" || !sameChannel(origin.chat, source)) return false;
+  // Recognised forwards are consumed even when not indexable. No legacy ingest.
+  const id = origin.message_id;
+  if (!valid(id) || !valid(post.message_id) || !privateArchive(post.chat) || post.has_protected_content) return true;
+  const kind = post.video ? "video" : post.photo?.length ? "photo" :
+    post.document ? "document" : post.audio ? "audio" : post.voice ? "voice" : "text";
+  const media = kind === "photo" ? post.photo.at(-1) : post[kind];
+  const body = (post.text || post.caption || "").slice(0, 4096);
+  if (!body && !media?.file_id) return true;
+  const {topic,platform} = classify(id,body);
+  await ensure(env);
+  await env.DB.prepare(`INSERT INTO spot_archive
+    (source_post,archive_post,revision,kind,file_id,body,topic,platform,album,state)
+    VALUES (?,?,?,?,?,?,?,?,?,'ready')
+    ON CONFLICT(source_post) DO UPDATE SET
+      archive_post=excluded.archive_post,revision=excluded.revision,kind=excluded.kind,
+      file_id=excluded.file_id,body=excluded.body,topic=excluded.topic,platform=excluded.platform,
+      album=excluded.album,state='ready'
+    WHERE spot_archive.state!='ready' OR excluded.revision>spot_archive.revision`)
+    .bind(id,post.message_id,post.edit_date || post.date || 0,kind,media?.file_id || null,
+      body,topic,platform,post.media_group_id || null).run();
+  return true;
+}
+
+// Replies only use reviewed media, never raw archive captions or arbitrary message IDs.
+export async function sendSpotVisual(ctx, id) {
+  const kind = visuals.get(id);
+  if (!kind || ctx.chat?.type !== "private" || ctx.chat.id !== ctx.from?.id) return;
+  let row;
+  try {
+    await ensure(ctx.env);
+    row = await ctx.env.DB.prepare("SELECT file_id FROM spot_archive WHERE source_post=? AND kind=? AND state='ready'")
+      .bind(id,kind).first();
+  } catch { console.warn("Spot guide lookup unavailable"); }
+  if (row?.file_id) {
+    try {
+      const method = kind === "video" ? "sendVideo" : "sendPhoto";
+      await ctx.api[method](ctx.chat.id,row.file_id,{caption:"آموزش اسپات‌پلیر"});
+      return;
+    } catch (error) {
+      if (error?.name === "ChannelMembershipError") throw error;
+      // Do not retry an uncertain media delivery.
+    }
+  }
+  await ctx.reply("آموزش این مورد رو در راهنمای رسمی اسپات‌پلیر ببینید.", {
+    reply_markup:{inline_keyboard:[[{text:"مشاهده آموزش",url:sourceUrl+id}]]},
+  });
+}
+
+async function telegram(env, method, params = {}) {
+  const res = await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/"+method,{
+    method:"POST",headers:{"Content-Type":"application/json"},
+    signal:AbortSignal.timeout(8000),body:JSON.stringify(params),
+  });
+  const result = await res.json();
+  if (!result.ok) throw Object.assign(new Error("Telegram request failed"), {code:result.error_code});
+  return result.result;
+}
+
+async function inspect(env) {
+  const [me, target, original, count] = await Promise.all([
+    telegram(env,"getMe"), telegram(env,"getChat",{chat_id:archive}),
+    telegram(env,"getChat",{chat_id:"@"+handle}).catch(()=>null),
+    telegram(env,"getChatMemberCount",{chat_id:archive}),
+  ]);
+  const member = await telegram(env,"getChatMember",{chat_id:archive,user_id:me.id});
+  return {
+    private_archive:privateArchive(target),
+    can_post:member.status==="administrator" && member.can_post_messages===true,
+    official_source:sameChannel(original,source) && original.username?.toLowerCase()===handle,
+    protected_source:original ? !!original.has_protected_content : null,
+    member_count:count,
+  };
+}
+
+// Do not change public FAQ behaviour before all pilot formats are indexed.
+export async function pilotReady(env) {
+  await ensure(env);
+  const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM spot_archive
+    WHERE state='ready' AND ((source_post=120 AND kind='photo' AND file_id IS NOT NULL)
+    OR (source_post=188 AND kind='text' AND length(body)>0)
+    OR (source_post=189 AND kind='video' AND file_id IS NOT NULL))`).first();
+  return row.n === samples.length;
+}
+
+async function inventory(env) {
+  try {
+    return await env.DB.prepare(`SELECT COUNT(*) AS indexed,
+      COUNT(CASE WHEN kind='video' THEN 1 END) AS videos,
+      COUNT(CASE WHEN kind='photo' THEN 1 END) AS photos,
+      COUNT(CASE WHEN source_post IN (120,188,189) THEN 1 END) AS samples
+      FROM spot_archive WHERE state='ready'`).first();
+  } catch (err) {
+    if (!/no such table: (?:main\.)?spot_archive/i.test(err.message)) throw err;
+    return {indexed:0,videos:0,photos:0,samples:0};
+  }
+}
+
+// The only write operation is a fixed, explicit three-post pilot. No caller
+// can supply a chat, a file, or text. GET never starts or resumes an import.
+export async function spotStatus(env, pilot = false) {
+  const status = await inspect(env);
+  if (pilot) {
+    if (!status.private_archive || !status.can_post || !status.official_source ||
+        status.protected_source !== false || !valid(status.member_count))
+      return {...status,ok:false,reason:"preflight"};
+    await ensure(env);
+    for (const id of samples) {
+      const claim = await env.DB.prepare("INSERT OR IGNORE INTO spot_archive(source_post,state) VALUES (?,'pending')").bind(id).run();
+      if (!claim.meta?.changes) {
+        const existing = await env.DB.prepare("SELECT state FROM spot_archive WHERE source_post=?").bind(id).first();
+        if (existing?.state==="ready") continue;
+        return {...status,ok:false,reason:"pending",post:id};
+      }
+      try {
+        const post = await telegram(env,"forwardMessage",{
+          chat_id:archive, from_chat_id:"@"+handle, message_id:id, disable_notification:true,
+        });
+        // Bot-originated channel posts may never arrive as webhook updates.
+        if (originOf(post)?.message_id !== id || !await collectSpot(env,post)) throw new Error("Unverified");
+        const saved = await env.DB.prepare("SELECT state FROM spot_archive WHERE source_post=?").bind(id).first();
+        if (saved?.state!=="ready") throw new Error("Unconfirmed");
+      } catch (error) {
+        // Only a definitive rejection can be tried again. Leave uncertain claims locked.
+        const rejected = [400,403,429].includes(error.code);
+        if (rejected) await env.DB.prepare("DELETE FROM spot_archive WHERE source_post=? AND state='pending'").bind(id).run();
+        return {...status,ok:false,reason:rejected?"rejected":"unconfirmed",post:id};
+      }
+      if (id!==samples.at(-1)) await new Promise(resolve=>setTimeout(resolve,1100));
+    }
+  }
+  const counts = await inventory(env);
+  return {...status,ok:true,...counts,ready:counts.samples===samples.length && await pilotReady(env)};
+}
