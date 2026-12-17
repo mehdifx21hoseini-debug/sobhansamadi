@@ -11,7 +11,7 @@ import {
 } from "./catalog.js";
 
 const limit = 10 * 1024 * 1024;
-async function analyze(ctx, media, post, revision, caption) {
+async function analyze(ctx, media, post, revision, caption, heading) {
   const { env } = ctx;
   if (!env.GEMINI_API_KEY || !media.file_size || media.file_size > limit)
     return;
@@ -58,7 +58,7 @@ async function analyze(ctx, media, post, revision, caption) {
     `UPDATE psy_source SET title=?,topic=?,note=?,
       status=CASE WHEN ?=1 THEN 'live' ELSE status END
     WHERE post=? AND revision=? AND status!='hidden'`,
-    title,
+    heading || title,
     topic,
     JSON.stringify([info.second, note]),
     +confident,
@@ -100,6 +100,7 @@ export async function collectPublic(ctx) {
   }
   const first = caption
     .replace(/#[^\s#]+|https?:\S+|@\S+/g, " ")
+    .replace(/^[\s🔖📌✅🎙🎧🔴⭕️🟢]+|[\s🔖📌]+$/gmu, "")
     .trim()
     .split("\n")[0]
     .trim();
@@ -110,6 +111,8 @@ export async function collectPublic(ctx) {
       x.seconds > 0 &&
       (norm(first) === norm(x.title) ||
         (x.alias && norm(first) === norm(x.alias)) ||
+        (x.previousTitle && norm(first) === norm(x.previousTitle)) ||
+        (x.buttonTitle && norm(first) === norm(x.buttonTitle)) ||
         (x.original && norm(first) === norm(x.original))),
   );
   const origin = p.forward_origin;
@@ -160,8 +163,8 @@ export async function collectPublic(ctx) {
     !knownReview(post)
   ) {
     execution.waitUntil(
-      analyze(ctx, file, post, revision, caption).catch(() =>
-        console.warn("Voice analysis deferred to manual review"),
+      analyze(ctx, file, post, revision, caption, first ? title : "").catch(
+        () => console.warn("Voice analysis deferred to manual review"),
       ),
     );
   }

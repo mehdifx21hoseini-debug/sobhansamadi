@@ -73,7 +73,10 @@ export async function voiceAdvice(env, question) {
     mark,
     row: [
       {
-        text: "🎧 " + voiceLabel(x.title) + (mark ? " · " + mark : ""),
+        text:
+          "🎧 " +
+          voiceLabel(x.buttonTitle || x.title) +
+          (mark ? " · " + mark : ""),
         callback_data: "V|play|" + x.id,
       },
     ],

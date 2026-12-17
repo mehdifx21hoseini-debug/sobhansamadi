@@ -76,6 +76,8 @@ async function setup() {
       from: { id },
       calls,
       reply: log("reply"),
+      replyWithPhoto: log("photo"),
+      editMessageCaption: log("caption"),
       answerCallbackQuery: log("answer"),
       editMessageReplyMarkup: log("edit"),
       editMessageText: log("text"),
@@ -85,8 +87,8 @@ async function setup() {
         copyMessage: log("copy"),
       },
     };
-    ctx.press = async (data) => {
-      ctx.callbackQuery = { data: "V|" + data, message: { text: "list" } };
+    ctx.press = async (data, message = { text: "list" }) => {
+      ctx.callbackQuery = { data: "V|" + data, message };
       await voiceCallback(ctx);
       return calls.at(-1);
     };
@@ -234,6 +236,10 @@ test("analysis only sees public audio bytes and fails closed on uncertain outcom
   });
   await collectPublic(p);
   await task;
+  assert.equal(
+    (await catalog(env)).find((x) => x.post === 3004).title,
+    "چطور با ترس از معامله روبرو میشوید؟",
+  );
   assert.ok(
     (await catalog(env)).some((x) => x.post === 3004 && x.topic === "fear"),
   );
@@ -283,7 +289,7 @@ test("bad Telegram response, duplicate callbacks and stale media must never leak
   assert.ok((await catalog(env, true)).some((x) => x.post === 3007));
 });
 
-test("compact library: 5 default-style actions, no public access to manager menus", async () => {
+test("compact library: five challenges and an archive row, no public access to manager menus", async () => {
   const { user } = await setup();
   const visitor = user(),
     owner = user(+OWNER_ID);
@@ -295,11 +301,13 @@ test("compact library: 5 default-style actions, no public access to manager menu
   for (const u of [visitor, owner]) {
     await voiceHome(u);
     const expected = [
-      "V|list|all",
-      "V|topics",
-      "V|explore",
-      "V|search",
+      "V|list|entry",
+      "V|list|recover",
+      "V|list|exit",
+      "V|list|follow",
+      "V|list|drive",
       "V|list|saved",
+      "V|list|all",
     ];
     if (u === owner) expected.push("V|admin");
     assert.deepEqual(buttons(u.calls.at(-1)), expected);
@@ -399,7 +407,7 @@ test("every distinct tagged recording is reachable from a short single-column bu
       assert.equal(b.style, undefined);
       const x = items[seen.length];
       assert.equal(b.callback_data, "V|play|" + x.id);
-      assert.equal(b.text, x.title);
+      assert.equal(b.text, x.buttonTitle || x.title);
       assert.ok(Array.from(b.text).length <= 22 && !b.text.includes("…"));
       seen.push(b.text);
       const sent = await visitor.press(b.callback_data.slice(2));
@@ -445,4 +453,84 @@ test("long incoming or custom titles stay short on buttons without losing the fu
   assert.ok(
     (await user().press("play|p3200")).at(-1).caption.includes(item.title),
   );
+});
+
+test("photo menu stays attached through all challenges and back, excludes hidden items", async () => {
+  const { user, env } = await setup();
+  const visitor = user();
+  await voiceHome(visitor);
+  const [kind, photo, options] = visitor.calls.at(-1);
+  assert.equal(kind, "photo");
+  assert.ok(photo.endsWith("/assets/voices/trader-186.png"));
+  assert.equal(
+    options.caption,
+    "🎧 روانشناسی معامله‌گری\n\nامروز درگیر کدوم چالشی؟",
+  );
+  assert.deepEqual(
+    options.reply_markup.inline_keyboard.map((row) => row.map((b) => b.text)),
+    [
+      ["از ورود به معامله می‌ترسم"],
+      ["می‌خوام ضررم رو جبران کنم"],
+      ["زود از معامله خارج می‌شم"],
+      ["به پلنم پایبند نیستم"],
+      ["انگیزه‌ام رو از دست دادم"],
+      ["❤️ علاقه‌مندی‌ها", "🎧 همه ویس‌ها"],
+    ],
+  );
+  const msg = { photo: [{ file_id: "cover" }] };
+  const checklist = async (action) => {
+    const [kind, opts] = await visitor.press(action, msg);
+    assert.equal(kind, "caption");
+    return opts.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  };
+  for (const [view, first] of Object.entries({
+    entry: 58,
+    recover: 84,
+    exit: 935,
+    follow: 1672,
+    drive: 771,
+  })) {
+    const buttons = await checklist("list|" + view);
+    assert.equal(buttons[0], "V|play|p" + first);
+    assert.equal(buttons.filter((b) => b.startsWith("V|play|")).length, 6);
+    assert.ok(buttons.includes("V|home"));
+  }
+  const all = await checklist("list|all");
+  for (const a of ["V|topics", "V|search", "V|explore"])
+    assert.ok(all.includes(a));
+  await visitor.press("home", msg);
+  assert.deepEqual(visitor.calls.at(-1)[1], options);
+  assert.equal(visitor.calls.filter(([kind]) => kind === "photo").length, 1);
+  await user(+OWNER_ID).press("hide|p84");
+  assert.ok(!(await checklist("list|recover")).includes("V|play|p84"));
+  assert.ok(!(await catalog(env)).some((x) => x.post === 84));
+});
+test("channel captions, short labels, historical search, manager titles and upload fallback", async () => {
+  const { user, env, db } = await setup();
+  const items = await catalog(env);
+  assert.equal(items.find((x) => x.post === 889).title, "مغالطه قمارباز");
+  assert.equal(items.find((x) => x.post === 1099).title, "قانون کایزن");
+  assert.equal(search(items, "دام ذهنی قمارباز")[0].post, 889);
+  assert.equal(
+    items.find((x) => x.post === 1664).buttonTitle,
+    "سود خارج از پلن",
+  );
+  db.exec("INSERT INTO psy_choice(id,title) VALUES ('p1664','عنوان مدیر')");
+  const renamed = (await catalog(env)).find((x) => x.post === 1664);
+  assert.equal(renamed.title, "عنوان مدیر");
+  assert.equal(renamed.buttonTitle, undefined);
+  await collectPublic(
+    post(env, 3201, "🔖 از پلن تخطی کردی؟ 🔖\nمتن دیگر\n#ویس_روانشناسی"),
+  );
+  assert.equal(
+    (await catalog(env)).find((x) => x.post === 3201).title,
+    "از پلن تخطی کردی؟",
+  );
+  const u = user();
+  u.replyWithPhoto = async () => {
+    throw new Error("cover unavailable");
+  };
+  await voiceHome(u);
+  assert.equal(u.calls.at(-1)[0], "reply");
+  assert.equal(u.calls.at(-1)[2].reply_markup.inline_keyboard.length, 6);
 });

@@ -100,6 +100,7 @@ export function combine(library, incoming, changes, review = false) {
     result.push({
       ...x,
       title: choice?.title || x.title,
+      buttonTitle: choice?.title ? undefined : x.buttonTitle,
       topic: choice?.topic || x.topic,
       pin: choice?.pin ?? +[1664, 912, 1027, 486, 540, 1099].includes(x.post),
     });
@@ -113,6 +114,8 @@ export function combine(library, incoming, changes, review = false) {
       originals.delete(key);
       if (!old?.file_id || old.hidden) continue;
       Object.assign(x, old);
+      if (titleOf(old.title) && titleOf(old.title) !== entry.original)
+        delete x.buttonTitle;
       x.title =
         titleOf(old.title) === entry.original
           ? entry.title
@@ -183,7 +186,15 @@ export function search(list, text) {
   return list
     .map((x) => {
       const t = norm(
-        [x.title, x.alias, x.original, x.note, topics[x.topic]].join(" "),
+        [
+          x.title,
+          x.buttonTitle,
+          x.previousTitle,
+          x.alias,
+          x.original,
+          x.note,
+          topics[x.topic],
+        ].join(" "),
       );
       const score =
         (t.includes(s) ? 10 : 0) +
