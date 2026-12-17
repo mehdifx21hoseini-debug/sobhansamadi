@@ -505,3 +505,66 @@ test('private daily workbook excludes bare support, pages all questions, respect
  }
  assert.equal(delivered,1);
 });
+
+function backdate(f,id,ms){
+ for(const table of ['support_tickets','crm_support_tickets'])
+  f.raw.prepare('UPDATE '+table+' SET created_at=? WHERE ticket_id=?').run(new Date(ms).toISOString(),id);
+}
+
+test('one delivered reply retires earlier conversation reminders for all five, keeping separate tickets and new messages',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const now=Date.now();
+ const first=await f.add(USERS[0],'First question');
+ backdate(f,first,now-60*60000);
+ await enqueueSupportNotice(f.env,first);await drainSupportNotices(f.env);
+ const staff=f.raw.prepare("SELECT message_id FROM support_message_routes WHERE recipient_id=? AND ticket_id=?").get(MENTOR,first);
+ const others=[];
+ for(let n=0;n<7;n++){
+  const another=await f.add(USERS[0],'Older message '+n);
+  backdate(f,another,now-(45-n)*60000);
+  others.push(another);
+ }
+ await enqueueSupportNotice(f.env,others[0]); // pending when the reply lands
+ await f.run(f.context(MENTOR,{replyTo:staff.message_id}));
+ f.calls.length=0;
+ assert.equal((await sweepFollowup(f.env,now+3*3600000)).sent,0);
+ assert.equal((await drainSupportNotices(f.env)).sent,0);
+ assert.equal(f.raw.prepare("SELECT count(*) n FROM support_reply_delivery WHERE status='delivered'").get().n,1);
+ assert.equal(f.raw.prepare("SELECT COUNT(*) n FROM support_tickets").get().n,8);
+ const fresh=await f.add(USERS[0],'New after answer');
+ backdate(f,fresh,Date.now()+1000);
+ await enqueueSupportNotice(f.env,fresh);
+ assert.equal((await drainSupportNotices(f.env)).sent,5);
+ const later=Date.now()+4*3600000;
+ assert.equal((await sweepFollowup(f.env,later)).sent,4);
+ assert.equal((await sweepFollowup(f.env,later+1)).sent,1);
+ assert.ok(f.calls.filter(c=>c.method==='sendMessage').every(c=>c.body.text.includes('New after answer')));
+});
+
+test('reply during initial notice delivery stops the remaining recipients and prevents stale retries',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const id=await f.add();await enqueueSupportNotice(f.env,id);f.calls.length=0;
+ const mock=globalThis.fetch;
+ globalThis.fetch=async(url,init)=>{
+  const res=await mock(url,init);
+  if(JSON.parse(init.body).text?.startsWith('📩'))
+   f.raw.prepare("INSERT OR IGNORE INTO support_reply_delivery VALUES(1,?,?,'delivered',?,?)")
+    .run(id,USERS[0],new Date().toISOString(),new Date().toISOString());
+  return res;
+ };
+ assert.equal((await drainSupportNotices(f.env)).sent,1);
+ assert.equal((await drainSupportNotices(f.env,Date.now()+3600000)).sent,0);
+ assert.equal(f.calls.filter(c=>c.method==='sendMessage').length,1);
+});
+
+test('unconfirmed reply only pauses queued notices briefly, failed delivery restores them',async t=>{
+ const f=await fixture(t);const id=await f.add();const now=Date.now();
+ backdate(f,id,now-20*60000);
+ await enqueueSupportNotice(f.env,id);
+ f.raw.prepare("INSERT INTO support_reply_delivery VALUES(1,?,?,'pending',?,NULL)").run(id,USERS[0],new Date(now).toISOString());
+ assert.equal((await drainSupportNotices(f.env,now)).sent,0);
+ assert.equal((await sweepFollowup(f.env,now)).sent,0);
+ f.raw.exec("UPDATE support_reply_delivery SET status='failed'");
+ assert.equal((await drainSupportNotices(f.env,now+180000)).sent,1);
+ assert.equal((await sweepFollowup(f.env,now+180000)).sent,1);
+});

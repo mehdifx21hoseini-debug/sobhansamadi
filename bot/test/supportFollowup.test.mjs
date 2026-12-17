@@ -119,3 +119,41 @@ test('recipient tampering disables sends and dedicated cron avoids economic-news
   assert.equal((await sweepFollowup(f.env,NOW)).sent,0);assert.equal(f.sends().length,1);
   const wrangler=fs.readFileSync(new URL('../wrangler.toml',import.meta.url),'utf8');assert.ok(wrangler.includes('"'+FOLLOWUP_CRON+'"'));
 });
+
+test('CRM reply quiets existing reminders, not new questions during send or unrelated users',async t=>{
+  const f=await fixture(t);await f.enable();
+  f.add('original');f.add('extra','12345',NOW-18*60000,'باز',true);
+  f.add('different','56789');
+  await sweepFollowup(f.env,NOW);
+  await replyTicket(f.env,{ticket_id:'original',message:'Reply'},'Staff',async()=>true);
+  f.raw.prepare('UPDATE support_reply_delivery SET created_at=?,delivered_at=?').run(iso(NOW+1000),iso(NOW+3000));
+  assert.equal((await followupStatus(f.env,NOW+REPEAT_MS)).due_users,1);
+  f.add('during','12345',NOW+2000);
+  assert.equal((await sweepFollowup(f.env,NOW+20*60000)).sent,1);
+  assert.equal(f.raw.prepare("SELECT ticket_id FROM support_message_routes WHERE message_id=?").get(f.raw.prepare("SELECT message_id FROM support_followup_deliveries WHERE telegram_user_id='12345'").get().message_id).ticket_id,'during');
+  assert.equal((await sweepFollowup(f.env,NOW+REPEAT_MS)).sent,1);
+});
+
+test('successful reply during sweep cancels the alert after the send slot wait',async t=>{
+ const f=await fixture(t);await f.enable();f.add('waiting');
+ f.env.supportTiming.intervalMs=10;
+ const original=f.env.DB.prepare;
+ let triggered=false;
+ f.env.DB.prepare=sql=>{
+  const st=original(sql);
+  if(sql.includes('MAX(CAST(bot_config.value')){
+   const get=st.first;
+   st.first=async()=>{
+    const result=await get();
+    triggered=true;
+    f.raw.prepare("INSERT INTO support_reply_delivery VALUES(1,'waiting','12345','delivered',?,?)").run(iso(NOW),iso(NOW));
+    return result;
+   };
+  }
+  return st;
+ };
+ const result=await sweepFollowup(f.env,NOW);
+ assert.ok(triggered);
+ assert.equal(result.sent,0);assert.equal(result.failed,0);
+ assert.equal(f.sends().length,1);
+});
