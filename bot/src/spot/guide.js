@@ -2,13 +2,13 @@
 export const sourceUrl = "https://t.me/spotplayeruserguide/";
 const official = "https://app.spotplayer.ir/player/help/";
 const agent = "برای بررسی دسترسی دوره با @samadiforex در ارتباط باشید. کلید لایسنس رو در چت نفرستید.";
-const norm = text => String(text || "").toLowerCase().replace(/ي/g,"ی").replace(/ك/g,"ک")
+const norm = text => String(text || "").toLowerCase().replace(/[\u064b-\u065f\u200e\u200f]/g,"").replace(/ي/g,"ی").replace(/ك/g,"ک")
   .replace(/[۰-۹٠-٩]/g, c => String(c.charCodeAt(0) & 15)).replace(/[\s‌_-]+/g," ").trim();
 const product = /[اآ]?[سص]پ[او]ت ?پل[یا]ی?ر|spot ?player/;
 const license = /لای ?سن[زس]|لاینسس|لایسنس|licen[cs]e/;
 const other = /اکسپرت|متاتریدر|ss ?pro|بروکر|واریز|برداشت|شکایت|بازگشت وجه|خودکشی|هک شد|تراکنش/;
-const ios = /[آا]ی ?(?:فون|پد|[او]و? ?اس)|آیفُن|\b(?:ios|ipados|iphone|ipad|safari)(?:[0-9]+)?\b|سافاری|گوشی اپل|[آا]ی ?او ?اس/;
-const web = /(?:^| )وب(?! ?سایت)(?:$|[ ؟?،.])|تحت ?وب|نسخهٔ? ?(?:ی )?وب(?! ?سایت)|مرورگر|وب ?پلیر|\b(?:web|browser|pwa)\b|^599$|خطای? ?599|out of bounds memory/;
+const ios = /[آا]ی ?(?:فون|فن|پد|[او]و? ?اس)|\b(?:ios|ipados|iphone|ipad|safari)(?:[0-9]+)?\b|سافاری|گوشی اپل/;
+const web = /(?:^| )وب(?! ?سایت)(?:$|[ ؟?،.])|تحت ?وب|نسخه ?(?:ی )?وب(?! ?سایت)|مرورگر|وب ?پلیر|\b(?:web|browser|pwa)\b|^599$|(?:خطای?|ارور|error) ?599|out of bounds memory/;
 const unsupported = /لینوکس|اوبونتو|اوبانتو|\b(?:ubuntu|linux)\b/;
 const policyText = "آکادمی فقط برای ویندوز، اندروید و مک لایسنس صادر می‌کنه. برای آیفون، آیپد و نسخهٔ تحت وب امکان صدور لایسنس نداریم.";
 const policy = (platform,subject="") => ({
@@ -23,6 +23,7 @@ const windows = /ویندوز|ویندز|ویندوس|windows|\bwin(?:7|8|10|11)
 // Source post, platform, topic, optional approved visual. A post without a
 // caption is associated with its explanation explicitly, never by arrival order.
 const entries = [
+  ["register","license",/ارسال.*لایسنس|لایسنس.*(?:نرسید|نفرست|ارسال|نگرفتم|دریافت نکردم)/, "برای پیگیری دریافت لایسنس، مشخصات ثبت‌نام رو آماده داشته باشید."],
   [106, "license", /(?:^|\D)250(?!\d)|غیر ?فعال شده/, "این لایسنس از طرف ناشر غیرفعال شده."],
   [109, "license", /(?:^|\D)252(?!\d)|منقضی|انقضا/, "مدت دسترسی به دوره به پایان رسیده."],
   [112, "license", /دفعات مجاز|تعداد دفعات|سقف.*دستگاه/, "تعداد دفعات مجاز فعال‌سازی روی دستگاه یا سیستم‌عامل به پایان رسیده."],
@@ -67,6 +68,7 @@ const entries = [
   ["setting","setting",/پردازنده|گرافیک|کیفیت پخش|دیکود|تنظیمات تصویر/,"در تنظیمات تصویر، پردازش با پردازندهٔ گرافیکی رو بررسی کنید. در اندروید گزینهٔ دیکود سخت‌افزاری هم وجود داره."],
   ["manage","manage",/حذف دوره|حذف فایل|پاک کردن دوره|پاک کنم.*دوره/,"حذف دوره از فهرست، فایل‌ها رو پاک نمی‌کنه. حذف فایل‌ها فضای ذخیره‌سازی رو آزاد می‌کنه ولی برای پخش بعدی باید دوباره دانلودشون کنید."],
   ["manage","manage",/دانلود منیجر|دانلود جدا|صفحه دانلود|دانلود دستی/,"از منوی دوره «صفحه دانلود» رو باز کنید. فایل‌هایی رو که جداگانه می‌گیرید به پوشهٔ ذخیرهٔ همون دوره منتقل کنید."],
+  [144, "license", /دستگاه.*عوض|گوشی.*عوض|سیستم.*عوض|انتقال لایسنس|لایسنس.*انتقال/, "تغییر دستگاه باید از طرف پشتیبانی لایسنس بررسی بشه."],
   [144, "license", /دستگاه دیگر|دستگاه دیگه|تغییر دستگاه|تعویض دستگاه/, "برای بررسی فعال‌سازی روی دستگاه دیگر به پشتیبانی لایسنس نیاز دارید."],
   [116, "storage", /دوره دیگر|دوره دیگه.*ذخیره/, "برای هر دوره یک پوشه جدا لازمه. در قسمت Location یک پوشه خالی دیگه انتخاب کنید."],
   [55, "storage", /فضا.*(?:خالی|ندار|کم)|حافظه.*پر/, "فضای خالی مسیر ذخیره دوره رو بررسی کنید. در ویندوز و مک با راست‌کلیک روی نام دوره، محل ذخیره رو به درایوی با فضای کافی تغییر بدید."],
@@ -86,7 +88,7 @@ const entries = [
   [89,"network",/خطای? شبکه|اتصال.*سرور|وصل نمیشه|مشکل اتصال|دانلود فایل.*خطا/,"پلیر رو به‌روز کنید و یک اینترنت دیگه رو امتحان کنید. اگر مشکل باقی بود کد دقیق خطا و نوع دستگاه رو بفرستید."],
   ["setting","setting",/تنظیمات|ادامه پخش|تنظیم صدا/,"تنظیمات برنامه شامل ادامهٔ پخش، زمان دانلود، شبکه، تصویر و صداست. راهنمای هر بخش در لینک زیره."],
   [30, "install", /نصب|راه ?اندازی/, "نسخه مک رو از https://spotplayer.ir/ بگیرید. راهنمای تصویری نصب برای macOS 10.13 به بعد در دسترسه.", "mac", "video"],
-  [73, "update", /نسخه جدیدتر|به ?روز ?رسانی|آپدیت|خطای? ?0(?!\d)/, "آخرین نسخه سازگار با دستگاهتون رو از https://spotplayer.ir/ بگیرید و دوباره دوره رو باز کنید."],
+  [73, "update", /نسخه جدیدتر|به ?روز ?رسانی|آپدیت|(?:خطای?|ارور|error) ?0(?!\d)|^0$/, "آخرین نسخه سازگار با دستگاهتون رو از https://spotplayer.ir/ بگیرید و دوباره دوره رو باز کنید."],
   ["download", "download", /دانلود شبانه|دانلود.*شب/, "در تنظیمات، ساعت شروع و پایان دانلود شبانه رو تعیین کنید. روی هر فایل راست‌کلیک کنید و «افزودن به لیست دانلود» رو بزنید. برنامه باید در این بازه باز و در حال اجرا باشه."],
   ["register", "register", /ثبت دوره|اضافه کردن دوره|(?:ثبت|وارد کردن|کجا.*بزنم).*لایسنس|لایسنس.*کجا.*(?:بزنم|وارد)/, "در ثبت دوره جدید، کلید رو داخل License وارد کنید و از Location یک پوشه جدا برای فایل‌های دوره انتخاب کنید. کلید رو فقط داخل پلیر وارد کنید."],
   ["","install",/نصب|دانلود برنامه|دانلود پلیر/,"نسخهٔ اندروید رو از https://spotplayer.ir/#download دریافت و نصب کنید. بعد در بخش ثبت دوره، کلید رو داخل License وارد و محل ذخیره رو انتخاب کنید.","android"],
@@ -116,9 +118,14 @@ export function spotAnswer(question, previous) {
   const restricted = ios.test(input) || web.test(input) || unsupported.test(input);
   const course = /دوره|آموزش های (?:شما|آکادمی)|فیلم های (?:شما|آکادمی)|دانشجوی (?:شما|آکادمی)/.test(input);
   const followup = recent && (device || /^(?:خطا|ارور|کد|[0-9]|حل نشد|نشد|هنوز|ویدیو|فیلم|anydesk|تیم ویور|چطوری|چجوری|روش نصب)/.test(input));
-  if (!explicit && !license.test(input) && !followup && !(course && device) && !(restricted && /^(?:روی |با |برای |تحت )?(?:آیفون|ایفون|وب|تحت وب|ios|iphone|web)(?: چی| هم| دارم| میشه| چطور|[ ؟?])*$/i.test(input))) return null;
+  const accessQuestion = restricted && input.length<150 &&
+    (/نصب|نسخه|پشتیبانی|فعال ?سازی|می ?شه|می ?تون|چطور|چیکار|چه کار|دارم|دسترسی|تحت ?وب|فیلم.*ببین/.test(input)
+     || /^(?:(?:روی|برای|با) )?(?:[آا]ی ?(?:فون|پد|او اس)|وب|ios|iphone|ipad|web)(?: چی| هم|[ ؟?،.])*$/i.test(input))
+    && !/سایت|اینستاگرام|تلگرام|تریدینگ ?ویو|یوتیوب|وبینار|چارت|وای ?فای/.test(input);
+  const supportedQuestion = /چه دستگاه|کدوم دستگاه|چه سیستم عاملی|پلتفرم|روی چی|چه گوشی/.test(input);
+  if (!explicit && !license.test(input) && !followup && !(course && (device || supportedQuestion)) && !accessQuestion) return null;
   const context = followup && !explicit ? previous : null;
-  const platform = device || context?.platform;
+  const platform = device || context?.platform || (recent && explicit && /نصب|راه اندازی|فیلم|آموزش/.test(input) ? previous.platform : undefined);
   const subject = /team ?viewer|تیم ?ویور/.test(input) ? "teamviewer" :
     /نصب/.test(input) ? "نصب" : /ذخیره|انتقال فایل/.test(input) ? "انتقال فایل" :
     /صدا/.test(input) ? "صدا" : /کرش|میپره بیرون|می پره بیرون/.test(input) ? "کرش" : "";
@@ -129,12 +136,12 @@ export function spotAnswer(question, previous) {
     (!os || os === platform || (os === "win7" && /(?:ویندوز|windows) ?7/.test(q)) ||
       (os === "windows" && !platform && /any ?desk|انی ?دسک/.test(q))));
   const unresolved = /حل نشد|^نشد|هنوز.*مشکل|پشتیبانی|فعال نشد|خراب شده/.test(input);
-  const eligibility = !match && (device || /پلتفرم|سیستم عاملی|چه دستگاه|کدوم دستگاه|چه سیستم|روی چی|چه گوشی/.test(input));
+  const eligibility = !match && (supportedQuestion || (device && !/خطا|ارور|مشکل|نمیشه|نمی شه|خراب/.test(input)));
   const personal = match?.[1] === "license" || (!match && license.test(q) && !eligibility) || unresolved;
   let answer = match?.[3];
   if (personal) answer = [!unresolved && answer, agent].filter(Boolean).join("\n\n");
   else if (eligibility) answer = policyText + (device ? "\nاگر خطایی دارید، متنش رو بدون کلید لایسنس بفرستید." : "");
-  else if (!answer) answer = "لطفاً نوع دستگاه و متن دقیق خطای اسپات‌پلیر رو بفرستید. نیازی به ارسال کلید لایسنس نیست.";
+  else if (!answer) answer = "لطفاً نوع دستگاه و متن دقیق خطای اسپات‌پلیر رو بفرستید. کلید لایسنس رو در چت نفرستید.";
   const id = match?.[0];
   return {
     answer, needsHuman:!!personal, reason:"spotplayer", intent:"spotplayer",
