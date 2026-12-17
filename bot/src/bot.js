@@ -98,6 +98,8 @@ import {
 import { sendAbout, sendTrustedBroker, sendContact, sendBrokerVideo } from "./staticContent.js";
 import { sendLearnMenu, sendToolsMenu, sendAboutUsMenu } from "./sections.js";
 import { handleFreeText } from "./freeText.js";
+import { voiceCallback, voiceText, voiceHome, legacyVoice } from "./voices/library.js";
+import { collectPublic } from "./voices/ingest.js";
 import { handleChannelPost } from "./content/ingest.js";
 import { startSupport, handleQuestion, supportShortcut, guideCallback } from "./support.js";
 import { startFlow as startRegistrationFlow, isFlowTextStep, courseCodeForLabel, isBackToMenu, handleCourseChoice, handleCourseStart, handleCourseBack, handleRealChoice, handleChoiceButton, handleFlowBack, handleConfirmEdit, handleEditBack, handleEditPick, handleText as handleFlowText, handleContact, handleConfirm, handleCancel } from "./registrationFlow.js";
@@ -231,7 +233,7 @@ export function createBot(token, env, botInfo, build = "?") {
   // نمی‌شود؛ فقط فایل در کتابخانه می‌نشیند.
   bot.on(["channel_post", "edited_channel_post"], async (ctx) => {
     try {
-      await handleChannelPost(ctx);
+      if (!await collectPublic(ctx)) await handleChannelPost(ctx);
     } catch (err) {
       console.error("دریافت پست کانال شکست خورد:", err && err.message);
     }
@@ -387,6 +389,7 @@ export function createBot(token, env, botInfo, build = "?") {
     // اگر کاربر وسط یه فرآیند چندمرحله‌ای (ثبت‌نام/مشاوره/پشتیبانی) است
     // و این پیام یه دکمه‌ی منوی اصلی نیست، آن را به همون فرآیند بده.
     const action = await resolveMenuAction(ctx.env, text);
+    if(await voiceText(ctx,state,action)) return;
     if (state?.current_flow && !action) {
       // دروازه‌ی شماره پیش از مسیر ثبت‌نام: هر دو قدمی به نام ask_phone
       // دارند و بدون این ترتیب، متنِ کاربر به فرم اشتباه می‌رفت.
@@ -471,7 +474,7 @@ export function createBot(token, env, botInfo, build = "?") {
       case "FREE_COURSES":
         return sendFreeCoursesMenu(ctx);
       case "PSY_VOICES":
-        return sendPendingSection(ctx, "PSY_VOICES");
+        return voiceHome(ctx);
       case "EXPERT":
         if (await requirePhone(ctx, "EXPERT")) await sendExpert(ctx);
         return;
@@ -498,6 +501,17 @@ export function createBot(token, env, botInfo, build = "?") {
   bot.on("callback_query:data", async (ctx) => {
     const data = ctx.callbackQuery.data;
 
+    if (data.startsWith("V|")) {
+      try {
+        if(data==="V|legacy" && isOwner(ctx) && ctx.chat?.type==="private" && ctx.from.id===ctx.chat.id){
+          await ctx.answerCallbackQuery().catch(()=>{});
+          return await sendPendingSection(ctx,"PSY_VOICES");
+        }
+        return await voiceCallback(ctx);
+      } catch {
+        return ctx.reply("باز کردن این بخش انجام نشد. لطفاً دوباره روی ویس‌های روانشناسی بزنید.");
+      }
+    }
     if (data.startsWith(VOTE_PREFIX)) {
       const [, logId, vote] = data.split("|");
       const saved = await recordVote(ctx.env, logId, ctx.from.id, vote === "1");
@@ -670,7 +684,7 @@ export function createBot(token, env, botInfo, build = "?") {
     const SECTIONS = {
       SEC_FREE_COURSES: sendFreeCoursesMenu,
       SEC_LIBRARY: sendLibrary,
-      SEC_PSY_VOICES: (c) => sendPendingSection(c, "PSY_VOICES"),
+      SEC_PSY_VOICES: (c) => voiceHome(c),
       SEC_LIVE_TRADE: (c) => sendPendingSection(c, "LIVE_TRADE"),
       SEC_EXPERT: async (c) => {
         if (await requirePhone(c, "EXPERT")) await sendExpert(c);
@@ -824,6 +838,7 @@ export function createBot(token, env, botInfo, build = "?") {
     if (data.startsWith("LIST|")) {
       const [, key, page] = data.split("|");
       await ctx.answerCallbackQuery();
+      if (key === "PSY_VOICES" && !isOwner(ctx)) return voiceHome(ctx,true);
       await handleSectionListPage(ctx, key, Number(page) || 0);
       return;
     }
@@ -836,6 +851,7 @@ export function createBot(token, env, botInfo, build = "?") {
       if (contentId.startsWith("INTRO_P") && !(await requirePhone(ctx, "INTRO_COURSE"))) {
         return;
       }
+      if (contentId?.startsWith("PSY_VOICE_") && !isOwner(ctx)) return legacyVoice(ctx,contentId);
       await handleContentRequest(ctx, contentId);
       return;
     }
