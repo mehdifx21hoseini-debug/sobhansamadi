@@ -65,6 +65,11 @@ export const LINKS = [
     note: "همان پیج است ولی در کد دو شکلِ مختلف نوشته شده؛ هر دو را عوض کنید.",
   },
   {
+    key: "YOUTUBE",
+    title: "▶️ یوتیوب",
+    def: "https://www.youtube.com/@sobhansamaddi",
+  },
+  {
     key: "OWN_BOOK",
     title: "📕 صفحه‌ی خریدِ کتاب",
     def: "https://sobhansamadi.com/the-rich-mind-of-a-trader/",

@@ -85,6 +85,7 @@ export async function sendContact(ctx) {
         { text: "📢 کانال تلگرام", url: "https://t.me/sobhanforex", style: "primary" },
         { text: "📸 اینستاگرام", url: "https://instagram.com/sobhansamaddi", style: "primary" },
       ],
+      [{ text: "▶️ یوتیوب", url: "https://www.youtube.com/@sobhansamaddi", style: "primary" }],
     ],
   });
 }

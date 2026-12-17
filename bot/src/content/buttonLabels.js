@@ -293,6 +293,7 @@ export const INLINE_GROUPS = [
       ["INL_CONTACT", "📞 تماس با ما"],
       ["INL_CHANNEL", "📢 کانال تلگرام"],
       ["INL_INSTA", "📸 اینستاگرام"],
+      ["INL_YOUTUBE", "▶️ یوتیوب"],
     ],
   },
   {
