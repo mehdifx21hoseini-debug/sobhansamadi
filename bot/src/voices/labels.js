@@ -12,3 +12,8 @@ export function voiceLabel(title) {
   const whole = chars[21] === " " ? prefix : prefix.replace(/\s+\S*$/, "");
   return whole.replace(/[\s\u200c\u200d،:.-]+$/u, "") + "…";
 }
+
+export function recordingLabel(item) {
+  const title = (item.buttonTitle || item.title || "").replace(/^(?:\s*🎙️?\s*)+/u, "");
+  return "🎙️ " + voiceLabel(title);
+}

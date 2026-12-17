@@ -1,6 +1,6 @@
 import { chatRestriction, conditionalGuide, sourceGuide, voiceGuide } from "./restrictions.js";
 import { getLinks } from "../content/botLinks.js";
-import { voiceLabel } from "./labels.js";
+import { recordingLabel } from "./labels.js";
 import { deliverContent } from "../content/deliver.js";
 import {
   catalog,
@@ -204,7 +204,7 @@ async function list(ctx, view, page, menuId) {
   const buttons = items.slice(start, start + pageSize).map((x) => {
     const row = [
       button(
-        voiceLabel(x.buttonTitle || x.title),
+        recordingLabel(x),
         (staffLists.includes(view) ? "manage|" : "play|") + x.id,
       ),
     ];
@@ -322,10 +322,11 @@ async function sendRecording(ctx, x, opts) {
 }
 
 function recordingCaption(x, links) {
+  // Custom emoji used beside these links in the academy channel.
   const footer = [
-    ["اینستاگرام", links.INSTAGRAM],
-    ["کانال تلگرام", links.TG_CHANNEL],
-    ["وب‌سایت", "https://sobhansamadi.com/"],
+    ["📸", "5231051793210810793", "اینستاگرام", links.INSTAGRAM],
+    ["✈️", "5895665559558689321", "کانال تلگرام", links.TG_CHANNEL],
+    ["🌐", "5364078230426890290", "وب‌سایت", "https://sobhansamadi.com/"],
   ];
   let caption = [
     "🎙 " + Array.from(x.title).slice(0, 300).join(""),
@@ -335,8 +336,16 @@ function recordingCaption(x, links) {
   ].join("\n");
   // Telegram counts entity offsets in UTF-16 units, as does JS string.length.
   const caption_entities = [];
-  for (const [label, url] of footer) {
+  for (const [icon, custom_emoji_id, label, url] of footer) {
     caption += caption_entities.length ? " | " : "\n";
+    // A custom emoji and a text link must not overlap.
+    caption_entities.push({
+      type: "custom_emoji",
+      offset: caption.length,
+      length: icon.length,
+      custom_emoji_id,
+    });
+    caption += icon + " ";
     caption_entities.push({
       type: "text_link",
       offset: caption.length,
@@ -384,7 +393,18 @@ export async function play(ctx, x) {
   ]);
   const opts = { ...recordingCaption(x, links), reply_markup };
   try {
-    if (!(await sendRecording(ctx, x, opts))) return ctx.reply(blocked);
+    const sent = await sendRecording(ctx, x, opts).catch((error) => {
+      // Only a definitive emoji rejection is safe to retry. The underlying
+      // Unicode icons and the three link offsets stay unchanged.
+      if (![400, 403].includes(error?.error_code) ||
+          !/custom[_ ]?emoji|premium[_ ]required|entity_custom_emoji_invalid/i.test(error.description || ""))
+        throw error;
+      return sendRecording(ctx, x, {
+        ...opts,
+        caption_entities: opts.caption_entities.filter(e => e.type === "text_link"),
+      });
+    });
+    if (!sent) return ctx.reply(blocked);
   } catch (e) {
     if (e?.name === "ChannelMembershipError") throw e;
     return voiceFailure(ctx, x, e);

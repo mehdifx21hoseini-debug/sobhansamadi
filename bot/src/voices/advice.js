@@ -1,4 +1,4 @@
-import { voiceLabel } from "./labels.js";
+import { recordingLabel } from "./labels.js";
 import { catalog, norm, search, infer, interest } from "./catalog.js";
 
 // Reviewed excerpts only. Never put untrusted captions or model output into FAQ instructions.
@@ -74,8 +74,7 @@ export async function voiceAdvice(env, question) {
     row: [
       {
         text:
-          "🎧 " +
-          voiceLabel(x.buttonTitle || x.title) +
+          recordingLabel(x) +
           (mark ? " · " + mark : ""),
         callback_data: "V|play|" + x.id,
       },
