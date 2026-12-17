@@ -376,7 +376,7 @@ test("every distinct tagged recording is reachable from a short single-column bu
   ];
   const distinct = new Set(posts.map((id) => duplicates[id] || id));
   assert.equal(distinct.size, 37);
-  for (const id of [58, 489, 684, 943, 971, 1280, 1640, 1650, 1676, 1856])
+  for (const id of [58, 489, 684, 943, 971, 1280, 1527, 1640, 1650, 1676, 1856])
     assert.ok(
       items.some((x) => x.post === id),
       String(id),

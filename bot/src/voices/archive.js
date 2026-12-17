@@ -62,7 +62,7 @@ export const archive = [
   {"post": 1633, "date": "2026-04-20", "seconds": 1331, "topic": "growth", "title": "رشدت را دیده‌ای؟", "alias": "یک صحبت دلی درباره رشد"},
   {"post": 1638, "date": "2026-04-23", "seconds": 796, "topic": "other", "title": "معامله در حساب واقعی", "review": true},
   {"post": 1587, "date": "2025-11-20", "seconds": 155, "topic": "other", "title": "تریدینگ پلن چیست؟", "review": true},
-  {"post": 1527, "date": "2025-10-31", "seconds": 886, "topic": "other", "title": "معامله‌گری به‌عنوان شغل اول", "review": true},
+  {"post": 1527, "date": "2025-10-31", "seconds": 886, "topic": "self", "title": "تو بازار هم رئیسی؟", "alias": "معامله‌گری به‌عنوان شغل اول"},
   {"post": 1481, "date": "2025-10-22", "seconds": 608, "topic": "mindset", "title": "قبل از رسیدن ببینش", "alias": "حرف دلی"},
   {"post": 1288, "date": "2025-09-02", "seconds": 815, "topic": "discipline", "title": "تله روزمرگی", "alias": "حرف دلی موقت"},
   {"post": 1252, "date": "2025-08-27", "seconds": 299, "topic": "other", "title": "سؤال‌های چالش روانشناسی", "review": true},
