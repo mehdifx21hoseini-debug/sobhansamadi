@@ -62,10 +62,8 @@ export async function loadSource(id) {
   }
   if ((id>0 || kind==="document") && await hash(body)!==digest) throw Error("text_changed");
   const attribution="منبع آموزش اسپات‌پلیر\n"+link;
-  if (kind==="document") {
-    return {kind,body,caption:index+"\n"+attribution,filename:"spotplayer-"+(-id)+".txt",
-      file:new Blob([body],{type:"text/plain;charset=utf-8"})};
-  }
+  // Help articles belong in the knowledge base only. Never construct Telegram files.
+  if (kind==="document") return {kind,body};
   const description=id===186 ? "آموزش راه‌اندازی اسپات‌پلیر روی iOS در تلگرام" : body;
   let caption=[description,attribution].filter(Boolean).join("\n\n");
   if (kind==="text") return {kind,body,caption};
