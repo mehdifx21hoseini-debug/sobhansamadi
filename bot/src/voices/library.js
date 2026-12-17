@@ -38,10 +38,7 @@ const home = [button("↩️ فهرست ویس‌ها", "home")];
 const markup = (inline_keyboard) => ({ inline_keyboard });
 const viewNames = {
   all: "همه ویس‌ها",
-  new: "تازه‌ترین‌ها",
-  top: "محبوب‌های ۷ روز اخیر",
-  saved: "علاقه‌مندی‌های من",
-  picks: "پیشنهاد آکادمی",
+  saved: "علاقه‌مندی‌ها",
   find: "نتیجه جست‌وجو",
   review: "نیاز به بررسی",
   hidden: "پنهان‌شده‌ها",
@@ -91,14 +88,6 @@ async function showTopics(ctx) {
     [...buttons, home],
   );
 }
-function explore(ctx) {
-  return screen(ctx, "🎧 برای شنیدن از اینجا شروع کن", [
-    [button("⭐ پیشنهاد آکادمی", "list|picks")],
-    [button("🔥 محبوب‌های هفته", "list|top")],
-    [button("🆕 تازه‌ترین‌ها", "list|new")],
-    home,
-  ]);
-}
 function management(ctx) {
   return screen(ctx, "⚙️ مدیریت ویس‌ها", [
     [button("📥 صف بررسی", "list|review"), button("📊 گزارش", "report")],
@@ -111,17 +100,30 @@ function management(ctx) {
   ]);
 }
 const blocked = "این گزینه در دسترس نیست.";
-async function screen(ctx, text, keyboard, edit = true) {
+const homeQuestion = "امروز درگیر کدوم چالشی؟";
+// Keep the section intro identical on every page. After a search or rename
+// the incoming update is a text message, so use the saved menu message ID.
+async function screen(ctx, detail, keyboard, menuId) {
   const keys = markup(keyboard);
   const msg = ctx.callbackQuery?.message;
-  if (edit && (msg?.text || (msg?.photo && text.length <= 1024))) {
-    try {
-      return await editWithText(ctx, text, keys);
-    } catch (e) {
-      if (String(e?.description).includes("not modified")) return;
+  if (menuId || msg?.text || msg?.photo) {
+    const { text } = await resolveSection(ctx.env, "PSY_VOICES");
+    const caption = text + "\n\n" + detail;
+    if (msg?.text || caption.length <= 1024) {
+      try {
+        if (menuId) {
+          return await ctx.api.editMessageCaption(ctx.chat.id, menuId, {
+            caption,
+            reply_markup: keys,
+          });
+        }
+        return await editWithText(ctx, caption, keys);
+      } catch (e) {
+        if (String(e?.description).includes("not modified")) return;
+      }
     }
   }
-  return ctx.reply(text, { reply_markup: keys });
+  return sendSection(ctx, "PSY_VOICES", keys, { textSuffix: detail });
 }
 export async function voiceHome(ctx, edit = false) {
   const keyboard = Object.entries(challenges).map(([id, [label]]) => [
@@ -140,10 +142,11 @@ export async function voiceHome(ctx, edit = false) {
       "PSY_VOICES",
     ).catch(() => {});
   } else if (ctx.callbackQuery?.message?.photo) {
-    const { text } = await resolveSection(ctx.env, "PSY_VOICES");
-    return screen(ctx, text, keyboard);
+    return screen(ctx, homeQuestion, keyboard);
   }
-  return sendSection(ctx, "PSY_VOICES", markup(keyboard));
+  return sendSection(ctx, "PSY_VOICES", markup(keyboard), {
+    textSuffix: homeQuestion,
+  });
 }
 async function popular(env) {
   const since = new Date(Date.now() - 7 * 86400000).toISOString();
@@ -156,7 +159,7 @@ async function popular(env) {
   );
   return new Map(data.map((r) => [r.content_id, r]));
 }
-async function list(ctx, view, page, editing = true) {
+async function list(ctx, view, page, menuId) {
   if (!Object.hasOwn(names, view) || (staffLists.includes(view) && !admin(ctx)))
     return ctx.reply(blocked);
   let items = await catalog(
@@ -192,16 +195,6 @@ async function list(ctx, view, page, editing = true) {
         ? q.ids.map((id) => allowed.get(id)).filter(Boolean)
         : [];
   }
-  if (view === "top") {
-    const counts = await popular(ctx.env);
-    const score = (x) => counts.get(contentId(x))?.people || 0;
-    items = items
-      .filter(score)
-      .sort((a, b) => score(b) - score(a))
-      .slice(0, 12);
-  }
-  if (view === "new") items = items.slice(0, 12);
-  if (view === "picks") items = items.filter((x) => x.pin);
   const pages = Math.max(1, Math.ceil(items.length / pageSize));
   const current = Math.min(Math.max(0, parseInt(page, 10) || 0), pages - 1);
   const start = current * pageSize;
@@ -222,9 +215,8 @@ async function list(ctx, view, page, editing = true) {
   if (nav.length) buttons.push(nav);
   if (view === "all") {
     buttons.push([
-      button("🗂 موضوع‌ها", "topics"),
+      button("🗂 موضوعات", "topics"),
       button("🔍 جست‌وجو", "search"),
-      button("⭐ گلچین", "explore"),
     ]);
   } else if (Object.hasOwn(challenges, view)) {
     buttons.push([button("🎧 همه ویس‌ها", "list|all")]);
@@ -233,13 +225,10 @@ async function list(ctx, view, page, editing = true) {
   if (staffLists.includes(view)) buttons.push(staffBack);
   else if (Object.hasOwn(groups, view) || Object.hasOwn(topics, view))
     buttons.push(back("topics"));
-  else if (["new", "top", "picks"].includes(view))
-    buttons.push(back("explore"));
   else buttons.push(home);
   const empty = {
-    saved: "زیر ویس دلخواهت «ذخیره» را بزن.",
+    saved: "زیر ویس دلخواهت «افزودن به علاقه‌مندی‌ها» رو بزن.",
     find: "نتیجه‌ای پیدا نشد. یک عبارت دیگر را امتحان کن.",
-    top: "هنوز در این هفته درخواستی ثبت نشده.",
     review: "موردی در انتظار بررسی نیست.",
   };
   return screen(
@@ -254,26 +243,21 @@ async function list(ctx, view, page, editing = true) {
           fa(pages)
         : empty[view] || "فعلاً ویسی در این بخش نیست."),
     buttons,
-    editing,
+    menuId,
   );
 }
 async function controls(ctx, x) {
   const s = await query(
     ctx.env,
-    "SELECT saved,score FROM psy_feedback WHERE user=? AND id=?",
+    "SELECT saved FROM psy_feedback WHERE user=? AND id=?",
     String(ctx.from.id),
     x.id,
   ).first();
   return markup([
     [
       button(
-        s?.saved ? "❤️ ذخیره شد" : "🤍 ذخیره",
+        s?.saved ? "❤️ حذف از علاقه‌مندی‌ها" : "🤍 افزودن به علاقه‌مندی‌ها",
         (s?.saved ? "unsave|" : "save|") + x.id,
-      ),
-      button(s?.score === 1 ? "✅ مفید بود" : "👍 مفید بود", "like|" + x.id),
-      button(
-        s?.score === -1 ? "✅ مفید نبود" : "👎 مفید نبود",
-        "dislike|" + x.id,
       ),
     ],
     [
@@ -339,38 +323,32 @@ export async function play(ctx, x) {
 async function report(ctx) {
   const items = await catalog(ctx.env);
   const counts = await popular(ctx.env);
-  const votes = new Map(
+  const favorites = new Map(
     (
       await rows(
         ctx.env,
-        `SELECT id,SUM(saved) saves,SUM(score=1) likes,SUM(score=-1) dislikes
-    FROM psy_feedback GROUP BY id`,
+        "SELECT id,COUNT(*) AS saves FROM psy_feedback WHERE saved=1 GROUP BY id",
       )
-    ).map((r) => [r.id, r]),
+    ).map((r) => [r.id, r.saves]),
   );
   const score = (x) => counts.get(contentId(x))?.people || 0;
   const ranked = items
-    .filter((x) => score(x) || votes.has(x.id))
+    .filter((x) => score(x) || favorites.has(x.id))
     .sort((a, b) => score(b) - score(a));
   const groups = {};
   for (const x of ranked)
     groups[x.topic] =
       (groups[x.topic] || 0) + (counts.get(contentId(x))?.hits || 0);
   const lines = ranked.slice(0, 10).map((x) => {
-    const v = votes.get(x.id),
-      a = counts.get(contentId(x));
+    const a = counts.get(contentId(x));
     return (
       x.title +
       "\n" +
       fa(score(x)) +
       " نفر · " +
       fa(a?.hits || 0) +
-      " درخواست · 👍 " +
-      fa(v?.likes || 0) +
-      " 👎 " +
-      fa(v?.dislikes || 0) +
-      " ❤️ " +
-      fa(v?.saves || 0)
+      " درخواست · ❤️ " +
+      fa(favorites.get(x.id) || 0)
     );
   });
   const topicsLine = Object.entries(groups)
@@ -398,7 +376,7 @@ async function report(ctx) {
         " فعال · " +
         fa((await catalog(ctx.env, true)).length) +
         " منتظر بررسی",
-      "درخواست‌های ۷ روز اخیر · رأی و ذخیره از ابتدا",
+      "درخواست‌های ۷ روز اخیر · تعداد علاقه‌مندی‌های فعلی",
       topicsLine,
       ...lines,
     ]
@@ -413,7 +391,7 @@ async function lookup(ctx, id) {
     if (row) return { ...row, scope };
   }
 }
-async function manage(ctx, action, id, topic) {
+async function manage(ctx, action, id, topic, menuId) {
   if (!admin(ctx)) return ctx.reply(blocked);
   const x = await lookup(ctx, id);
   if (!x) return ctx.reply(blocked);
@@ -457,15 +435,6 @@ async function manage(ctx, action, id, topic) {
       ],
     );
   }
-  if (action === "pin" || action === "unpin") {
-    x.pin = +(action === "pin");
-    await query(
-      ctx.env,
-      `INSERT INTO psy_choice(id,pin) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET pin=excluded.pin`,
-      id,
-      x.pin,
-    ).run();
-  }
   const keyboard = [];
   if (x.post)
     keyboard.push([{ text: "🎧 شنیدن پست اصلی", url: CHANNEL_URL + x.post }]);
@@ -474,13 +443,6 @@ async function manage(ctx, action, id, topic) {
     button("موضوع", "category|" + id),
   ]);
   if (x.scope) keyboard.push([button("✅ انتشار", "publish|" + id)]);
-  else
-    keyboard.push([
-      button(
-        x.pin ? "خروج از منتخب‌ها" : "⭐ انتخاب کن",
-        (x.pin ? "unpin|" : "pin|") + id,
-      ),
-    ]);
   if (x.scope !== "hidden") keyboard.push([button("پنهان کن", "hide|" + id)]);
   keyboard.push(
     back(
@@ -504,6 +466,7 @@ async function manage(ctx, action, id, topic) {
       x.scope === "hidden" ? "پنهان" : x.scope ? "منتظر بررسی" : "فعال",
     ].join("\n"),
     keyboard,
+    menuId,
   );
 }
 const CHANNEL_URL = "https://t.me/sobhanforex/";
@@ -511,7 +474,13 @@ async function ask(ctx, step, id = "") {
   await setUserState(ctx.env, ctx.from.id, {
     current_flow: "voice",
     current_step: step,
-    temp_data: { id, until: Date.now() + 10 * 60000 },
+    temp_data: {
+      id,
+      until: Date.now() + 10 * 60000,
+      menuId: ctx.callbackQuery?.message?.photo
+        ? ctx.callbackQuery.message.message_id
+        : undefined,
+    },
   });
   return screen(
     ctx,
@@ -541,7 +510,7 @@ export async function voiceText(ctx, state, action) {
       id,
       text,
     ).run();
-    await manage(ctx, "manage", id);
+    await manage(ctx, "manage", id, undefined, state.temp_data?.menuId);
   } else {
     const ids = search(await catalog(ctx.env), text).map((x) => x.id);
     await interest(
@@ -552,7 +521,7 @@ export async function voiceText(ctx, state, action) {
     await setUserState(ctx.env, ctx.from.id, {
       temp_data: { psyQuery: { ids, until: Date.now() + 900000 } },
     });
-    await list(ctx, "find", 0, false);
+    await list(ctx, "find", 0, state.temp_data?.menuId);
   }
   return true;
 }
@@ -581,7 +550,13 @@ export async function voiceCallback(ctx) {
     return voiceHome(ctx, true);
   }
   if (action === "topics") return showTopics(ctx);
-  if (action === "explore") return explore(ctx);
+  // Redirect stale keyboards without reactivating retired lists or pins.
+  if (
+    action === "explore" ||
+    (action === "list" && ["picks", "top", "new"].includes(id))
+  )
+    return list(ctx, "all", 0);
+  if (action === "pin" || action === "unpin") return manage(ctx, "manage", id);
   if (action === "admin") return management(ctx);
   if (action === "list") return list(ctx, id, param);
   if (action === "search") return ask(ctx, "search");
@@ -595,21 +570,23 @@ export async function voiceCallback(ctx) {
     const pool =
       action === "related" ? items.filter((r) => r.topic === x.topic) : items;
     if (pool.length < 2)
-      return screen(ctx, "در این موضوع فعلاً ویس دیگری نداریم.", [home], false);
+      return ctx.reply("در این موضوع فعلاً ویس دیگری نداریم.", {
+        reply_markup: markup([home]),
+      });
     return play(ctx, pool[(pool.indexOf(x) + 1) % pool.length]);
   }
   if (!["save", "unsave", "like", "dislike"].includes(action)) return;
-  const saving = action === "save" || action === "unsave",
-    field = saving ? "saved" : "score";
-  const value = saving ? +(action === "save") : action === "like" ? 1 : -1;
-  await query(
-    ctx.env,
-    `INSERT INTO psy_feedback(user,id,${field}) VALUES (?,?,?)
-    ON CONFLICT(user,id) DO UPDATE SET ${field}=excluded.${field}`,
-    String(ctx.from.id),
-    id,
-    value,
-  ).run();
+  // Refresh controls on older voice messages without recording a rating.
+  if (action === "save" || action === "unsave") {
+    await query(
+      ctx.env,
+      `INSERT INTO psy_feedback(user,id,saved) VALUES (?,?,?)
+      ON CONFLICT(user,id) DO UPDATE SET saved=excluded.saved`,
+      String(ctx.from.id),
+      id,
+      +(action === "save"),
+    ).run();
+  }
   await ctx
     .editMessageReplyMarkup({ reply_markup: await controls(ctx, x) })
     .catch(() => {});

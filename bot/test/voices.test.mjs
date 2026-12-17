@@ -83,6 +83,7 @@ async function setup() {
       editMessageText: log("text"),
       api: {
         sendVoice: log("voice"),
+        editMessageCaption: log("result-caption"),
         sendAudio: log("audio"),
         copyMessage: log("copy"),
       },
@@ -170,7 +171,7 @@ test("manager-only review, no direct access to private candidates or group playb
   assert.equal((await m.press("publish|p1252"))[0], "answer");
   assert.equal((await m.press("play|p84"))[0], "answer");
 });
-test("delivery, pagination, isolated favorites, repeatable feedback, reporting and search", async () => {
+test("delivery, pagination, isolated favorites, retired feedback, reporting and search", async () => {
   const { env, user, db } = await setup();
   const u = user(),
     v = user(72);
@@ -183,13 +184,14 @@ test("delivery, pagination, isolated favorites, repeatable feedback, reporting a
   ]);
   await u.press("save|p84");
   await u.press("save|p84");
+  db.exec("UPDATE psy_feedback SET score=1");
   await u.press("like|p84");
   await u.press("dislike|p84");
-  assert.equal(db.prepare("SELECT score FROM psy_feedback").get().score, -1);
+  assert.equal(db.prepare("SELECT score FROM psy_feedback").get().score, 1);
   assert.ok(JSON.stringify(await u.press("list|saved")).includes("play|p84"));
   assert.ok(!JSON.stringify(await v.press("list|saved")).includes("play|p84"));
   assert.ok(JSON.stringify(await u.press("list|all|1")).includes("list|all|2"));
-  assert.ok(JSON.stringify(await u.press("list|top")).includes("play|p84"));
+  assert.deepEqual(await u.press("list|top"), await u.press("list|all"));
   assert.match((await user(+OWNER_ID).press("report"))[1], /گزارش/);
   await u.press("search");
   u.message = { text: "کایزن" };
@@ -244,7 +246,7 @@ test("analysis only sees public audio bytes and fails closed on uncertain outcom
     (await catalog(env)).some((x) => x.post === 3004 && x.topic === "fear"),
   );
 });
-test("simultaneous users: many independent saves, votes and list requests", async () => {
+test("simultaneous users: many independent favorites, stale rating callbacks and lists", async () => {
   const { user, db } = await setup();
   const users = Array.from({ length: 100 }, (_, i) => user(10000 + i));
   await Promise.all(
@@ -257,7 +259,7 @@ test("simultaneous users: many independent saves, votes and list requests", asyn
       assert.equal(saved.includes("play|p912"), !(i % 2));
     }),
   );
-  assert.equal(db.prepare("SELECT SUM(score) s FROM psy_feedback").get().s, 50);
+  assert.equal(db.prepare("SELECT SUM(score) s FROM psy_feedback").get().s, 0);
   assert.equal(
     db.prepare("SELECT SUM(saved) n FROM psy_feedback").get().n,
     100,
@@ -311,18 +313,12 @@ test("compact library: five challenges and an archive row, no public access to m
     ];
     if (u === owner) expected.push("V|admin");
     assert.deepEqual(buttons(u.calls.at(-1)), expected);
-    assert.deepEqual(buttons(await u.press("explore")), [
-      "V|list|picks",
-      "V|list|top",
-      "V|list|new",
-      "V|home",
-    ]);
-    assert.ok(
-      !buttons(await u.press("list|all")).some((k) =>
-        k.startsWith("V|manage|"),
-      ),
-    );
-    assert.ok(buttons(await u.press("list|picks")).includes("V|explore"));
+    const all = buttons(await u.press("list|all"));
+    assert.deepEqual(all.slice(-3), ["V|topics", "V|search", "V|home"]);
+    assert.ok(!all.some((k) => k.startsWith("V|manage|")));
+    for (const legacy of ["explore", "list|picks", "list|top", "list|new"]) {
+      assert.deepEqual(buttons(await u.press(legacy)), all);
+    }
     assert.deepEqual(buttons(await u.press("home")), expected);
   }
   for (const data of [
@@ -461,11 +457,11 @@ test("photo menu stays attached through all challenges and back, excludes hidden
   await voiceHome(visitor);
   const [kind, photo, options] = visitor.calls.at(-1);
   assert.equal(kind, "photo");
-  assert.ok(photo.endsWith("/assets/voices/trader-186.png"));
-  assert.equal(
-    options.caption,
-    "🎧 روانشناسی معامله‌گری\n\nامروز درگیر کدوم چالشی؟",
-  );
+  assert.ok(photo.endsWith("/assets/voices/headphones-187.png"));
+  const intro = options.caption.split("\n\nامروز درگیر")[0];
+  assert.ok(intro.startsWith("🎧 روانشناسی معامله‌گری"));
+  assert.match(intro, /ترس، طمع و فشار بعد از ضرر/);
+  assert.ok(options.caption.endsWith("امروز درگیر کدوم چالشی؟"));
   assert.deepEqual(
     options.reply_markup.inline_keyboard.map((row) => row.map((b) => b.text)),
     [
@@ -481,6 +477,9 @@ test("photo menu stays attached through all challenges and back, excludes hidden
   const checklist = async (action) => {
     const [kind, opts] = await visitor.press(action, msg);
     assert.equal(kind, "caption");
+    assert.ok(opts.caption.startsWith(intro + "\n\n"));
+    assert.equal(opts.caption.split(intro).length, 2);
+    assert.ok(!opts.caption.includes("امروز درگیر"));
     return opts.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
   };
   for (const [view, first] of Object.entries({
@@ -496,8 +495,15 @@ test("photo menu stays attached through all challenges and back, excludes hidden
     assert.ok(buttons.includes("V|home"));
   }
   const all = await checklist("list|all");
-  for (const a of ["V|topics", "V|search", "V|explore"])
-    assert.ok(all.includes(a));
+  assert.deepEqual(all.slice(-3), ["V|topics", "V|search", "V|home"]);
+  for (const action of [
+    "list|all|1",
+    "topics",
+    "list|feelings",
+    "list|saved",
+    "search",
+  ])
+    await checklist(action);
   await visitor.press("home", msg);
   assert.deepEqual(visitor.calls.at(-1)[1], options);
   assert.equal(visitor.calls.filter(([kind]) => kind === "photo").length, 1);
@@ -533,4 +539,56 @@ test("channel captions, short labels, historical search, manager titles and uplo
   await voiceHome(u);
   assert.equal(u.calls.at(-1)[0], "reply");
   assert.equal(u.calls.at(-1)[2].reply_markup.inline_keyboard.length, 6);
+});
+
+test("favorites replace ratings on new audio and legacy keyboards without changing old votes", async () => {
+  const { env, user, db } = await setup();
+  const u = user();
+  const buttons = (x) =>
+    x.reply_markup.inline_keyboard.map((row) => row.map((b) => b.text));
+  for (const post of [84, 1027]) {
+    const sent = await u.press("play|p" + post);
+    assert.deepEqual(buttons(sent.at(-1)), [
+      ["🤍 افزودن به علاقه‌مندی‌ها"],
+      ["🎧 ویس مرتبط", "⏭ ویس بعدی"],
+      ["↩️ فهرست ویس‌ها"],
+    ]);
+  }
+  for (const action of ["like", "dislike"]) {
+    const edit = await u.press(action + "|p84");
+    assert.equal(edit[0], "edit");
+    assert.equal(buttons(edit[1])[0][0], "🤍 افزودن به علاقه‌مندی‌ها");
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM psy_feedback").get().n, 0);
+  assert.equal(
+    buttons((await u.press("save|p84"))[1])[0][0],
+    "❤️ حذف از علاقه‌مندی‌ها",
+  );
+  assert.equal(
+    buttons((await u.press("unsave|p84"))[1])[0][0],
+    "🤍 افزودن به علاقه‌مندی‌ها",
+  );
+  assert.ok(!JSON.stringify(await u.press("list|saved")).includes("ذخیره"));
+  const m = user(+OWNER_ID);
+  await m.press("pin|p84");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM psy_choice").get().n, 0);
+  assert.ok(!JSON.stringify(await m.press("manage|p84")).includes("pin|"));
+});
+test("typing a search edits the same photo and leaves the intro and navigation intact", async () => {
+  const { env, user } = await setup();
+  const u = user();
+  const msg = { message_id: 1234, photo: [{ file_id: "pic" }] };
+  const [, prompt] = await u.press("search", msg);
+  const intro = prompt.caption.split("موضوع یا نام ویس")[0];
+  delete u.callbackQuery;
+  u.message = { text: "کایزن" };
+  await voiceText(u, await getUserState(env, 71), null);
+  const [type, chat, message, opts] = u.calls.at(-1);
+  assert.deepEqual([type, chat, message], ["result-caption", 71, 1234]);
+  assert.ok(opts.caption.startsWith(intro + "نتیجه جست‌وجو"));
+  assert.ok(JSON.stringify(opts).includes("V|play|p1099"));
+  assert.equal(
+    u.calls.filter((c) => c[0] === "photo" || c[0] === "reply").length,
+    0,
+  );
 });

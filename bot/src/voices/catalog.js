@@ -102,7 +102,6 @@ export function combine(library, incoming, changes, review = false) {
       title: choice?.title || x.title,
       buttonTitle: choice?.title ? undefined : x.buttonTitle,
       topic: choice?.topic || x.topic,
-      pin: choice?.pin ?? +[1664, 912, 1027, 486, 540, 1099].includes(x.post),
     });
   }
   for (const entry of archive) {
