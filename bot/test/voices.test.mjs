@@ -203,10 +203,9 @@ test("delivery, pagination, isolated favorites, retired feedback, reporting and 
 });
 test("AI uses reviewed landmarks only and leaves account support alone", async () => {
   const { env } = await setup();
-  assert.equal(
-    (await voiceAdvice(env, "برای جبران ضرر دوباره معامله می‌کنم")).mark,
-    "00:27",
-  );
+  const suggestion = await voiceAdvice(env, "برای جبران ضرر دوباره معامله می‌کنم");
+  assert.equal(suggestion.mark, "00:27");
+  assert.match(suggestion.row[0].text, /^🎙️ .+ · 00:27$/u);
   assert.equal(
     await voiceAdvice(env, "برای لایسنس دوره معامله گری ضرر کردم"),
     null,
@@ -404,8 +403,8 @@ test("every distinct tagged recording is reachable from a short single-column bu
       assert.equal(b.style, undefined);
       const x = items[seen.length];
       assert.equal(b.callback_data, "V|play|" + x.id);
-      assert.equal(b.text, x.buttonTitle || x.title);
-      assert.ok(Array.from(b.text).length <= 22 && !b.text.includes("…"));
+      assert.equal(b.text, "🎙️ " + (x.buttonTitle || x.title));
+      assert.ok(Array.from(b.text.slice("🎙️ ".length)).length <= 22 && !b.text.includes("…"));
       seen.push(b.text);
       const sent = await visitor.press(b.callback_data.slice(2));
       if (x.legacy) {
@@ -589,6 +588,7 @@ test("typing a search edits the same photo and leaves the intro and navigation i
   assert.deepEqual([type, chat, message], ["result-caption", 71, 1234]);
   assert.ok(opts.caption.startsWith(intro + "نتیجه جست‌وجو"));
   assert.ok(JSON.stringify(opts).includes("V|play|p1099"));
+  assert.ok(JSON.stringify(opts).includes("🎙️ قانون کایزن"));
   assert.equal(
     u.calls.filter((c) => c[0] === "photo" || c[0] === "reply").length,
     0,
@@ -661,9 +661,18 @@ test("no mirror for a hidden, restricted or ambiguously failed voice", async () 
 
 function checkRecordingLinks({ caption, caption_entities }) {
   assert.ok(caption.length <= 1024);
-  assert.equal(caption.split("\n").at(-1), "اینستاگرام | کانال تلگرام | وب‌سایت");
+  assert.equal(caption.split("\n").at(-1), "📸 اینستاگرام | ✈️ کانال تلگرام | 🌐 وب‌سایت");
   assert.deepEqual(
-    caption_entities.map(({ type, offset, length, url }) => {
+    caption_entities.filter(e => e.type === "custom_emoji").map(e =>
+      [caption.slice(e.offset, e.offset + e.length), e.custom_emoji_id]),
+    [
+      ["📸", "5231051793210810793"],
+      ["✈️", "5895665559558689321"],
+      ["🌐", "5364078230426890290"],
+    ],
+  );
+  assert.deepEqual(
+    caption_entities.filter(e => e.type === "text_link").map(({ type, offset, length, url }) => {
       assert.equal(type, "text_link");
       return [caption.slice(offset, offset + length), url];
     }),
@@ -688,9 +697,9 @@ test("recording links stay clickable after emoji, raw title text and account cha
     await setLink(env, "INSTAGRAM", "https://www.instagram.com/test.academy/");
     await setLink(env, "TG_CHANNEL", "https://t.me/test_academy");
     const updated = (await u.press("play|p1730")).at(-1);
-    assert.equal(updated.caption.split("\n").at(-1), "اینستاگرام | کانال تلگرام | وب‌سایت");
-    assert.equal(updated.caption_entities[0].url, "https://www.instagram.com/test.academy/");
-    assert.equal(updated.caption_entities[1].url, "https://t.me/test_academy");
+    assert.equal(updated.caption.split("\n").at(-1), "📸 اینستاگرام | ✈️ کانال تلگرام | 🌐 وب‌سایت");
+    assert.equal(updated.caption_entities[1].url, "https://www.instagram.com/test.academy/");
+    assert.equal(updated.caption_entities[3].url, "https://t.me/test_academy");
   } finally {
     await resetLink(env, "INSTAGRAM");
     await resetLink(env, "TG_CHANNEL");
@@ -793,4 +802,35 @@ test("forward and copy refusals show recipient steps, never suggest changing set
   assert.match(failed[1], /اجازه کپی یا فوروارد/);
   assert.doesNotMatch(JSON.stringify(failed), /Always Allow|https:/);
   assert.equal(lookups, 2);
+});
+
+test("emoji rejection keeps the three caption links without retrying a successful send", async () => {
+  const { user, db } = await setup();
+  const u = user();
+  for (const [method, post] of [["sendVoice", 1730], ["copyMessage", 1679]]) {
+    const attempts = [];
+    u.api[method] = async (...args) => {
+      const opts = args.at(-1);
+      attempts.push(opts);
+      if (opts.caption_entities.some(e => e.type === "custom_emoji"))
+        throw { error_code: 400, description: "CUSTOM_EMOJI_NOT_ALLOWED" };
+    };
+    await u.press("play|p" + post);
+    assert.equal(attempts.length, 2);
+    checkRecordingLinks(attempts[0]);
+    assert.deepEqual(attempts[1], {
+      ...attempts[0],
+      caption_entities: attempts[0].caption_entities.filter(e => e.type === "text_link"),
+    });
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM content_requests").get().n, 2);
+});
+
+test("saved titles have one microphone even after a manual rename", async () => {
+  const { user, db } = await setup();
+  const u = user();
+  await u.press("save|p1755");
+  db.exec("INSERT INTO psy_choice(id,title) VALUES ('p1755','🎙 خودت گول نزن')");
+  const saved = await u.press("list|saved");
+  assert.ok(JSON.stringify(saved).includes('"text":"🎙️ خودت گول نزن"'));
 });
