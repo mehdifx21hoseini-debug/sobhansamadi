@@ -9,7 +9,7 @@ const plain = s => s.replace(/<!--[\s\S]*?-->/g,"").replace(/<(script|style)\b[^
   .replace(/\n{3,}/g,"\n\n").trim();
 
 export function article(html,link) {
-  const part = html.split("<x-main>")[1]?.split("</x-main>")[0];
+  const part = html.split("<x-main>").at(-1)?.split("</x-main>")[0];
   if (!part) throw Error("article");
   const links = [...part.matchAll(/<(?:img|video|a)\b[^>]*?\b(?:src|href)="([^"]+)"/g)]
     .map(m=>new URL(m[1],link)).filter(u=>u.protocol==="https:" && ["spotplayer.ir","app.spotplayer.ir","panel.spotplayer.ir"].includes(u.hostname));
