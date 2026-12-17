@@ -92,3 +92,40 @@ test("video timestamps only come from matched, retrieved rows and skip escalatio
   assert.equal(videoSources({...result,isOffTopic:true},selected),"");
   assert.equal(videoSources({matchedKbIds:[8]},selected),"🎬 آموزش واریز و برداشت · 47:04");
 });
+
+import { importTechnical, technicalStatus } from '../src/admin/ssproxImport.js';
+test('technical references survive sync, keep private metadata out of prompts and respect platform-specific codes',async()=>{
+  const env={DB:d1()};
+  const sample=platform=>({
+    id:'SX3-TEST-00'+platform.at(-1),category:'تشخیص خطا',question:'نمونه '+platform,
+    answer:'راهنما',version:'SSProX v3.00',platforms:[platform],retrieval_enabled:true,
+    technical_reason:'علت',diagnosis:'بررسی',steps:['گام اول'],keywords:['alias-only'],
+    alternative_phrases:['مثال'],source_refs:[{file:'internal.mq4'}],
+    codes:[{platform,code:'10010',origin:'sample',constant:'CODE',meaning_fa:'معنی'}],
+    message_patterns:[{platform,en:'Sample warning',fa:'اخطار'}]
+  });
+  const a=sample("MT4"), b=sample("MT5");
+  await assert.rejects(importTechnical(env,[a,a]));
+  await assert.rejects(importTechnical(env,[a,{...b,retrieval_enabled:false}]));
+  await assert.rejects(importTechnical(env,[{...a,codes:b.codes}]));
+  await importTechnical(env,[a,b]);
+  await importTechnical(env,[a,b]);
+  await syncAndRebuild(env);
+  const stats=await technicalStatus(env);
+  assert.equal(stats.active,2);
+  assert.equal(stats.mirrored,2);
+  assert.deepEqual(stats.checks,[true,true]);
+  const kb=await loadKb(env);
+  for (const [q,p] of [['خطای ۱۰۰۱۰ متاتریدر چهار','MT4'],['MT 5 code 10010','MT5']]) {
+    const hits=rank(kb,null,q);
+    assert.ok(hits[0].answer.includes('['+p+' #10010]'));
+    assert.equal(hits.filter(h=>h.category.startsWith('SSProX V3 · ')).length,1);
+    const {systemPrompt}=buildSystemPrompt({upd:{},rows:hits,labels:{}});
+    assert.match(systemPrompt,/Sample warning/);
+    assert.doesNotMatch(systemPrompt,/alias-only|internal\.mq4/);
+  }
+  assert.equal(rank(kb,null,"10010").filter(h=>h.answer.includes('#10010]')).length,2);
+  env.DB.raw.exec("UPDATE kb_source SET pinned=1,answer='custom' WHERE origin='ssprox-v3:SX3-TEST-004'");
+  await importTechnical(env,[a]);
+  assert.equal(env.DB.raw.prepare("SELECT answer FROM kb_source WHERE origin='ssprox-v3:SX3-TEST-004'").get().answer,'custom');
+});
