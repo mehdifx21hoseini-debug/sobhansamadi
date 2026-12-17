@@ -36,7 +36,7 @@ function telegram(t, overrides={}) {
   const sent=[];
   t.mock.method(globalThis,"fetch",async (url,opts)=>{
     if (url.startsWith("https://t.me/") || url.startsWith("https://cdn4.telesco.pe/"))
-      return overrides.embed(url);
+      return overrides.embed(url,opts);
     const method=url.split("/").at(-1), body=opts.body instanceof FormData ? Object.fromEntries(opts.body) : JSON.parse(opts.body);
     let result;
     if(method==="getMe") result={id:99};
@@ -180,7 +180,8 @@ test("upload fails closed on a changed audience, wrong source, or changed conten
   assert.equal((await spotStatus(env,"copy")).reason,"text_changed");
   assert.deepEqual(sent,[]);
 });
-const embed=url=>{
+const embed=(url,opts)=>{
+  assert.equal(opts.redirect,"manual");
   if (url.includes("cdn4.telesco.pe")) return new Response(new Uint8Array(url.endsWith("jpg")?14995:5025185));
   const id=Number(url.split("?")[0].split("/").at(-1));
   return new Response(`<div data-post="spotplayeruserguide/${id}" data-peer="c1685729859_x">
