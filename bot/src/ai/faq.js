@@ -86,6 +86,17 @@ export function videoSources(result, selected) {
 export async function askFaq(env, { question, user, history, currentFlow, currentStep, voiceNote }) {
   const reviewed = expertHelp(question);
   if (reviewed) return reviewed;
+  // Resolve simple menu requests against the current labels, even if the model is down.
+  const q = String(question || "").replace(/[\s‌]+/g," ").trim();
+  if (q.length < 105 && !/نرسید|پیگیری|مشکل|شکایت|خطا|ارور|نشد|نمی|دیدم|مبلغ|تراکنش|لایسنس|پشتیبانی|ندارم|ناراضی/.test(q)) {
+    const route = {needsHuman:false, reason:"navigation", matchedKbIds:[], isOffTopic:false};
+    if (/تقویم اقتصادی/.test(q) && /کجا|کدوم قسمت|کدام بخش|دسترسی|پیدا کنم/.test(q)) {
+      const labels = await getLabels(env);
+      return {...route, intent:"calendar", answer:"از منوی اصلی ربات روی «" + labels.ECON_CALENDAR + "» بزنید."};
+    }
+    if (/(?:وید[یئ]و|فیلم|آموزش)/.test(q) && /واریز و برداشت/.test(q) && /کجا|کدوم قسمت|کدام بخش|بفرست|پیدا کنم/.test(q))
+      return {...route, intent:"deposit", answer:"برای دیدن ویدیو روی دکمهٔ «🎬 آموزش واریز و برداشت» زیر همین پیام بزنید."};
+  }
   if (!env.GEMINI_API_KEY) return null;
 
   const kb = await loadKb(env);
