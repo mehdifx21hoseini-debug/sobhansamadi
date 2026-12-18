@@ -1,3 +1,4 @@
+import { offerPhoto, photoCallback, photoText } from "./support/tradingPhoto.js";
 import { collectSpot } from "./spot/archive.js";
 import { dailyQuestions } from './support/daily.js';
 import {businessStudentMiddleware} from './businessStudent/middleware.js';
@@ -254,6 +255,7 @@ export function createBot(token, env, botInfo, build = "?") {
   bot.use(membershipGate());
   bot.use(supportShortcut);
   bot.use(supportConversationMiddleware());
+  bot.use(photoText);
 
   // میانبرهای مدیر در منوی «/» تلگرام. پیش از دروازه‌ی عضویت است چون
   // مدیر از آن معاف است و نباید منتظر بماند.
@@ -354,6 +356,8 @@ export function createBot(token, env, botInfo, build = "?") {
         return handleSectionPhoto(ctx, state);
       }
       if (ctx.chat?.type === "private" && !ctx.message.sticker) {
+        if (ctx.message.photo && (!state?.current_flow || state.current_flow === "faq"))
+          return offerPhoto(ctx);
         const audio = ctx.message.voice || ctx.message.audio;
         return ctx.reply(audio
           ? "برای اینکه دقیق راهنمایی‌تون کنم، لطفاً سؤال صوتی رو کوتاه همین‌جا تایپ کنید."
@@ -508,6 +512,7 @@ export function createBot(token, env, botInfo, build = "?") {
   bot.callbackQuery(/^SUPACK:/, acknowledgeFollowup);
   bot.callbackQuery(/^(SUPREPLY|SUPANSWERED|SUPUSER|SUPDONE|SUPMORE):/,supportConversationCallback);
 
+  bot.callbackQuery(/^MTIMG:[0-9]+$/, photoCallback);
   bot.callbackQuery(/^QGUIDE:[a-f0-9-]+:(watched|yes|no)$/, guideCallback);
   bot.on("callback_query:data", async (ctx) => {
     const data = ctx.callbackQuery.data;
