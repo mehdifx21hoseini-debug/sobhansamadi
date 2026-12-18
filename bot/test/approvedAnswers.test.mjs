@@ -1,3 +1,4 @@
+import {permission,reinstall} from '../src/ai/tradingHelp.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { answers, generalAnswers } from '../src/ai/approvedAnswers.js';
@@ -21,7 +22,9 @@ test('approved copy is preserved through FAQ and guidance, including human-only 
     const result=await askFaq({},{question,history});
     assert.equal(result?.approvedId,item.id);
     const out=await guidance({},result,question);
-    assert.equal(out.answer,item.answer,item.id);
+    if (item.id==='017') {
+      assert.equal(out.answer,[item.answer,permission,reinstall].join('\n\n'));
+    } else assert.equal(out.answer,item.answer,item.id);
     assert.equal(out.needsHuman,item.route==='human_followup');
     if(out.needsHuman) assert.deepEqual(guideRows(out),[]);
     if(item.id==='051') assert.equal(guideRows(out)[0][0].callback_data,'BROKER_VID|DEPOSIT');
