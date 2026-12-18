@@ -65,6 +65,18 @@ export function guideReply(guide, input) {
 export async function guidance(env, result, question, previous) {
   const q = normalize(question);
   const answer = formatExpertAnswer(question,String(result?.answer || '').trim());
+  // Only local reviewed text can bypass the legacy referral rewrite.
+  // Never take an approvedId or the routing decision from model output.
+  if (result?.approvedId && answer) {
+    if (result.needsHuman) return result;
+    const topic = result.intent === 'اکسپرت SSProX' ? 'expert'
+      : result.intent === 'واریز و برداشت' ? 'deposit'
+      : result.intent === 'ثبت‌نام بروکر' ? 'signup' : null;
+    if (!topic) return result;
+    if (watched(q) && /نفهمیدم|متوجه نشدم|حل نشد|هنوز مشکل/.test(q))
+      return {...result, ...stage(topic,'student',studentQuestion),needsHuman:true,reason:'after_video'};
+    return {...result, ...stage(topic,'video',answer)};
+  }
   const stale = oldReferral.test(answer);
   const needsHuman = !result || !!result.needsHuman || !answer || stale;
   const base = {...result, answer, needsHuman, reason: result?.reason || (!result ? 'unavailable' : stale ? 'legacy_referral' : needsHuman ? 'no_answer' : '')};

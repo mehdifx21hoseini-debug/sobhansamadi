@@ -18,6 +18,7 @@ const redact = text => String(text || '')
 const reasons = {
   after_video: 'سؤال پس از تماشای ویدیو', personal_case:'بررسی شخصی', unavailable:'اختلال پاسخ‌گویی',
   ai_flagged_sensitive:'نیاز به بررسی', legacy_referral:'راهنمای قدیمی', no_answer:'بدون پاسخ',
+  approved:'پاسخ تأییدشده', reviewed_context:'راهنمای ادامهٔ گفت‌وگو',
   off_topic:'خارج از موضوع', clarify:'نیاز به توضیح بیشتر',
 };
 

@@ -137,7 +137,7 @@ function parseVectors(rows) {
  */
 // Official release knowledge remains authoritative while D1 mirrors and embeddings update.
 export function currentKnowledgeRows(rows) {
-  const expert = r => !/^(?:ویدیو|SSProX V3) · /.test(r.category || "") && /sspro|اکسپرت/i.test((r.category||'')+' '+(r.question||''));
+  const expert = r => !/^(?:ویدیو|SSProX V3|تأیید آکادمی) · /.test(r.category || "") && /sspro|اکسپرت/i.test((r.category||'')+' '+(r.question||''));
   const current = SSPROX.map((entry,index) => {
     const row = rows.find(r => r.category===entry.category && r.question===entry.question && r.answer===entry.answer);
     return row || {id:-30000-index,category:entry.category,question:entry.question,answer:entry.answer};

@@ -1,3 +1,4 @@
+import { generalAnswers } from "./approvedAnswers.js";
 // پایگاه دانش، بدون n8n.
 //
 // تا امروز جدول ai_kb از CRM پر می‌شد و ورکر فقط آینه‌اش را نگه می‌داشت.
@@ -80,7 +81,10 @@ function seedEntries() {
     question: e.question,
     answer: e.answer,
   }));
-  return [...old, ...ssprox];
+  const approved = generalAnswers.map(({id,category,question,answer}) => ({
+    origin: "seed:academy-review:" + id, category: "تأیید آکادمی · " + category, question, answer,
+  }));
+  return [...old, ...ssprox, ...approved];
 }
 
 // متن بخش‌ها → پرسش و پاسخ.
@@ -578,7 +582,7 @@ export async function syncAndRebuild(env) {
 const KB_SEED_VERSION_KEY = "kb_seed_version";
 
 export function currentSeedVersion() {
-  return "ssprox-" + SSPROX_VERSION + "-" + SSPROX.length + "-" + hash(RETIRED_SEED_CATEGORIES.join(","));
+  return "ssprox-" + SSPROX_VERSION + "-" + SSPROX.length + "-" + hash(RETIRED_SEED_CATEGORIES.join(",")) + "-" + hash(JSON.stringify(generalAnswers));
 }
 
 export async function autoSyncIfSeedChanged(env) {

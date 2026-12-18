@@ -1,3 +1,4 @@
+import { approvedReply } from "./ai/approvedMatch.js";
 import { checkChannelMembership, sendMembershipPrompt } from './channelMembership.js';
 import { spotAnswer } from './spot/guide.js';
 import { sendSpotVisual } from './spot/archive.js';
@@ -116,9 +117,14 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if (empty || /^\/[a-z0-9_]+(?:@\w+)?$/i.test(question)) return ctx.reply(SUPPORT_INTRO_TEXT);
   if (await advance(ctx, state, question)) return;
   await ctx.replyWithChatAction('typing').catch(() => {});
-  const spot = ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id
+  const historyData = {ai_history:state?.temp_data?.ai_history || []};
+  const spotMatch = ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id
     ? spotAnswer(question, state?.temp_data?.spotContext) : null;
-  if (spot) question = question.replace(/[a-f0-9]{20,}/gi, '[کلید حذف شد]');
+  // A failed attempt to reach license support must not loop back to the same contact.
+  const access = spotMatch && approvedReply(question,historyData);
+  const spot = access && ['044','050'].includes(access.approvedId) &&
+    !/آیفون|آیپد|وب|مرورگر|ios|web|iphone|ipad/i.test(question) ? null : spotMatch;
+  if (spotMatch) question = question.replace(/[a-f0-9]{20,}/gi, '[کلید حذف شد]');
   const voice = !spot && ctx.chat?.type === 'private' ? await voiceAdvice(ctx.env,question).catch(()=>null) : null;
   let result = spot;
   if (!spot) {
@@ -136,6 +142,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
     result = await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide)
       .catch(()=>({answer:RETRY,needsHuman:true,reason:'unavailable'}));
   }
+  if (result.approvedId==='009' && /[0-9۰-۹٠-٩@]/.test(question)) question='[شناسه یا شماره حذف شد]';
   const logId = await logAnswer(ctx.env, { ...result, userId: ctx.from.id, question });
   const messageId = ctx.message.message_id;
   if (result.needsHuman) await notify(ctx, messageId, question);
@@ -146,7 +153,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if(suggest && !direct) rows.push(voice.row);
   if (inSupport) rows.push(MAIN_MENU_ROW);
   const {lesson,step,expires,token} = result;
-  const history = [...(state?.temp_data?.ai_history || []), {q:question,a:result.answer}].slice(-2);
+  const history = [...(state?.temp_data?.ai_history || []), {q:question,a:result.answer,at:Date.now()}].slice(-2);
   await setUserState(ctx.env, ctx.from.id, {
     ...(inSupport ? {current_flow:'faq',current_step:'ask_question'} : {}),
     temp_data: { ...(inSupport ? {} : state?.temp_data), ai_history: history, spotContext: spot?.context || undefined,

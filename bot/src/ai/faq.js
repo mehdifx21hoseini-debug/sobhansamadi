@@ -1,3 +1,4 @@
+import { approvedReply } from "./approvedMatch.js";
 // دستیار پشتیبانی: از سوال کاربر تا پاسخ.
 //
 // این همان زنجیره‌ی WF-07 است، فقط بدون n8n در مسیر:
@@ -84,7 +85,7 @@ export function videoSources(result, selected) {
  *   باید در آن حالت تیکت بسازد.
  */
 export async function askFaq(env, { question, user, history, currentFlow, currentStep, voiceNote }) {
-  const reviewed = expertHelp(question);
+  const reviewed = approvedReply(question,history) || expertHelp(question);
   if (reviewed) return reviewed;
   // Resolve simple menu requests against the current labels, even if the model is down.
   const q = String(question || "").replace(/[\s‌]+/g," ").trim();
