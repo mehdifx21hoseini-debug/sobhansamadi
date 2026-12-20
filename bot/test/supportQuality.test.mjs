@@ -75,3 +75,28 @@ test('retry a rejected report, never resend an ambiguous Telegram response',asyn
   await sendQualityReport(env,firstReport+day+600000);
   assert.equal(sends.length,3);
 });
+
+import {previewQuality,qualityText} from '../src/support/quality.js';
+test('rolling owner preview shows direct percentage once, protected metrics, independent schedule',async t=>{
+  const {env,raw,sends}=fixture(t);
+  const now=firstReport-5000;
+  await ensureLogSchema(env);
+  const add=raw.prepare("INSERT INTO ai_log(telegram_user_id,question,answer,needs_human,created_at) VALUES('987654321','private','secret',?,?)");
+  for(const [delta,needs] of [[-day-1,0],[-day,1],[-60000,0],[-1,0],[0,1]])add.run(needs,new Date(now+delta).toISOString());
+  await assert.rejects(previewQuality(env,new URLSearchParams(),now));
+  assert.equal(sends.length,0);
+  const keys=await crypto.subtle.generateKey({name:'RSA-OAEP',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['encrypt','decrypt']);
+  const pub=Buffer.from(await crypto.subtle.exportKey('spki',keys.publicKey)).toString('base64url');
+  const params=new URLSearchParams({public_key:pub,chat_id:'12345'});
+  const results=await Promise.all([previewQuality(env,params,now),previewQuality(env,params,now+1)]);
+  assert.equal(results.filter(r=>r.ok).length,1);
+  assert.equal(sends.length,1);
+  assert.equal(sends[0].chat_id,OWNER_ID);
+  assert.equal(sends[0].protect_content,true);
+  assert.match(sends[0].text,/۶۶٫۷٪/);
+  assert.match(sends[0].text,/14:59/);
+  assert.doesNotMatch(JSON.stringify(results),/direct|total|secret|987654321/);
+  assert.doesNotMatch(qualityText({start:now-day,end:now,preview:true},{total:0,direct:0,users:0,approved:0,human:0,tickets:0,up:0,down:0,context:0,uncertain:0,outside:0}),/NaN|٪/);
+  assert.equal(await sendQualityReport(env,firstReport),'sent');
+  assert.equal(sends.length,2);
+});

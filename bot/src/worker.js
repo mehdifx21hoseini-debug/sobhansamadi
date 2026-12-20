@@ -1,4 +1,4 @@
-import {qualitySchedule,qualityCounts,sendQualityReport} from './support/quality.js';
+import {qualitySchedule,qualityCounts,sendQualityReport,previewQuality} from './support/quality.js';
 import { spotStatus } from "./spot/archive.js";
 import { sendQuestionReport } from './support/daily.js';
 import { dowNotice } from "./broadcast/dowNotice.js";
@@ -161,7 +161,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-210-support-quality";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-211-quality-preview";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -924,6 +924,7 @@ async function handleAdmin(request, url, env) {
     if (request.method === 'GET') return json({build:BUILD,...await followupStatus(env)});
     if (request.method !== 'POST') return json({ok:false,error:'Method not allowed'},405);
     const action=url.searchParams.get('action');
+    if (action==='quality-preview') return json({build:BUILD,...await previewQuality(env,url.searchParams)});
     if (action==='enable') return json({build:BUILD,...await activateFollowup(env)});
     if (action==='sweep') return json({build:BUILD,...await sweepFollowup(env)});
     if (action==='register-managers') return json({build:BUILD,...await registerFollowupManagers(env)});
