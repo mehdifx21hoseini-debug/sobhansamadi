@@ -16,10 +16,10 @@ export async function contactGuidance(env) {
   const phones = lines.flatMap(line => line.match(/(?:[۰٠0]|\+[۹٩9][۸٨8])(?:[ ()-]*[\d۰-۹٠-٩]){10}/g) || []);
   const hours = lines.find(s => /شنبه|جمعه|هر روز|همه روز/.test(s) && /[\d۰-۹٠-٩]/.test(s));
   return [
-    'این موضوع به بررسی بیشتری نیاز داره.',
-    phones.length ? '☎️ لطفاً با پشتیبانی آکادمی تماس بگیرید.\n' + [...new Set(phones)].join('\n')
-      : '☎️ لطفاً شماره پشتیبانی رو از بخش «درباره ما» و «تماس با ما» بگیرید.',
-    hours && '🕐 ' + hours,
+    'سلام بزرگوار، وقتتون بخیر 🌹',
+    'برای این موضوع لطفاً به پشتیبانی آکادمی پیام بدید تا همکارانم راهنمایی‌تون کنن.\n@sobhansforex',
+    phones.length && '☎️ ' + [...new Set(phones)].join('\n'),
+    phones.length && hours && '🕐 ' + hours,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -31,7 +31,7 @@ function lessonFor(q) {
 
 const watched = q => /(?:وید[یئ]و|فیلم|آموزش).{0,45} (?:دیدم|نگاه کردم|تماشا کردم|مشاهده کردم|دیدمش)|^(?:دیدم|دیدمش|نگاه کردم|تماشا کردم|مشاهده کردم)(?: |$|[،.])/.test(q);
 const personal = q => /شکایت|بازگشت وجه|برگشت پول|تراکنش ناموفق|کسر شد|واریز نشد|بلوکه|مسدود|لایسنس.*(?:خراب|باطل|فعال نشد)|هک شد|(?:تراکنش|واریز|برداشت|پول|مبلغ|تتر|وجه).*(?:نرسید|نیومد|انجام نشد|گیر کرده|پیگیری|ننشست|نتونستم پس بگیرم)/.test(q);
-const oldReferral = /از منتور|منتورتون|با منتور|به منتور|منتور خود|منتور اختصاصی|من دستیار هوش مصنوعی|\/support\b|@(?:sobhansforex|samadiforex)\b|(?:۲۴|24) ساعت کاری|(?:پشتیبانی|تیم آکادمی).{0,32}(?:ارسال شد|ارجاع|منتقل شد)|(?:تیکت|درخواست شما).{0,16}ثبت شد|(?:۰۹۱۲۱۵۷۵۵۶۹|09121575569)|(?:با |به )?(?:منتور(?:تون| خود|تان)|پشتیبانی آکادمی).{0,45}(?:بپرس|تماس|مطرح|در میان|ارتباط|اشتراک|مراجعه)/i;
+const oldReferral = /نیاز به بررسی بیشتر|به بررسی بیشتر(?:ی)? نیاز|از منتور|منتورتون|با منتور|به منتور|منتور خود|منتور اختصاصی|من دستیار هوش مصنوعی|\/support\b|@(?:sobhansforex|samadiforex)\b|(?:۲۴|24) ساعت کاری|(?:پشتیبانی|تیم آکادمی).{0,32}(?:ارسال شد|ارجاع|منتقل شد)|(?:تیکت|درخواست شما).{0,16}ثبت شد|(?:۰۹۱۲۱۵۷۵۵۶۹|09121575569)|(?:با |به )?(?:منتور(?:تون| خود|تان)|پشتیبانی آکادمی).{0,45}(?:بپرس|تماس|مطرح|در میان|ارتباط|اشتراک|مراجعه)/i;
 
 function stage(lesson, step, answer) {
   return { lesson, step, answer, token: crypto.randomUUID().slice(0, 12), expires: Date.now() + 86400000 };
@@ -64,6 +64,9 @@ export function guideReply(guide, input) {
 
 export async function guidance(env, result, question, previous) {
   const q = normalize(question);
+  if (/^(?:سلام )?(?:می ?خوام |می ?خواهم )?مستقیم (?:صحبت|تماس) (?:کنم|بگیرم)[ ؟.!]*$/.test(q)) {
+    return {answer:await contactGuidance(env),needsHuman:true,reason:'personal_case'};
+  }
   const answer = formatExpertAnswer(question,String(result?.answer || '').trim());
   // Only local reviewed text can bypass the legacy referral rewrite.
   // Never take an approvedId or the routing decision from model output.

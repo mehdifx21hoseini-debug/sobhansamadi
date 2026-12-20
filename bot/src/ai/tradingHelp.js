@@ -60,12 +60,33 @@ function classify(question, history) {
   return {hasDow,rr,sessions,blocked,explicit,manual,installed,enabled:autoOn.test(q)&&!/غیر ?فعال|فعال نیست|خاموش/.test(q)};
 }
 
+// A terminal that cannot load the EA is different from an order being rejected.
+function startupHelp(q,history){
+  const ea=/اکسپرت|ایکسپرت|اس اس پرو|ss\s*pro\s*x|expert advisor/;
+  const previous=previousTurn(history);
+  const followup=q.length<65 && /^(?:هنوز |بازم |باز هم |ولی |اصلا )*(?:اجرا|بالا|باز |لود|نصب|کار |فعال|نمایش)/.test(q);
+  const subject=!ea.test(q) && followup ? previous+' '+q : q;
+  if(!ea.test(subject) || safety.test(subject) || /گوشی|موبایل|اندروید|آیفون|ایفون|(?:^| )وب(?: |$)|تحت ?وب|مرورگر|android|iphone|ios|webtrader|سفارش|معامل|پوزیشن|اُ?ردر|ریسک|ژورنال|سشن|سیشن|لایسنس|لاینسس|\b100\d\d\b|disabled by server|مارجین|بازار بسته|استراتژی تستر/.test(subject)
+      || auto.test(subject) || symbol.test(subject) || dow.test(subject))return;
+  if(!/(?:اجرا|بارگذاری|لود|فعال|باز|نصب|راه اندازی|کار|نمایش|اضافه|وصل|شناسایی|اعمال) ?(?:اصلا )?(?:نمی|نشد|نیست)|بالا ?نم|نمی ?تونم.{0,30}(?:اجرا|نصب|فعال)|نمی ?(?:اد|یاد) (?:روی|رو) ?چارت|(?:روی|رو) ?چارت.{0,10}(?:نمیاد|نمی اید|نمی یاد)|cannot load|failed to load|old build|نسخه.*متا ?تریدر.*قدیمی/.test(q))return;
+  const updated=/(?:آپدیت|اپدیت|به ?روز) ?(?:کردم|هست|شده|کرده)|آخرین نسخه.{0,15}متا ?تریدر.{0,15}(?:دارم|گرفتم|نصب کردم)/.test(q);
+  const steps=[
+    !updated && 'ممکنه نسخهٔ متاتریدرتون قدیمی باشه. اول از داخل برنامه به‌روزش کنید یا آخرین نسخهٔ همون MT4 یا MT5 رو از سایت رسمی بروکرتون بگیرید.',
+    'وقتی معامله‌ای به اکسپرت وابسته نیست، متاتریدر رو ببندید و دوباره باز کنید. برای MT4 از فایل ex4 و برای MT5 از ex5 استفاده کنید.',
+    'اگه باز هم اجرا نشد، تنظیمات رو ذخیره کنید و فقط نسخهٔ قبلی SSProX رو از چارت و پوشهٔ Experts بردارید. فایل جدید رو از بخش «اکسپرت SSProX» ربات بگیرید و روی دمو امتحان کنید.',
+    'اگر حل نشد، نسخهٔ متاتریدر و متن خطای تب Experts یا Journal رو بفرستید.',
+  ];
+  return {answer:steps.filter(Boolean).join('\n\n'),intent:'اکسپرت SSProX',reason:'troubleshooting',needsHuman:false,isOffTopic:false,matchedKbIds:[]};
+}
+
 export function tradingHelp(question,history,known) {
   const q=str(question);
   if (!known && /(?:عکس|تصویر|اسکرین)/.test(q) && /بفرستم|ارسال کنم|بفرستیم|میتونی.*بررسی/.test(q)
       && !safety.test(q) && (mt.test(q)||mt.test(previousTurn(history))||dow.test(q)||symbol.test(q))) {
     return {answer:'می‌تونید یک عکس تکی و برش‌خورده از خطای متاتریدر بفرستید. اول اطلاعات حساب، موجودی و رمزها رو بپوشونید. بعد روی «بررسی همین عکس» بزنید. تحلیل با Gemini و برای هر کاربر فقط یک‌باره. اگر قبلاً عکس رو بررسی کردید، متن خطا رو بنویسید.',intent:'اکسپرت SSProX',reason:'troubleshooting',needsHuman:false,isOffTopic:false,matchedKbIds:[]};
   }
+  const startup=!known && startupHelp(q,history);
+  if(startup)return startup;
   const f=classify(question,history);
   if (known?.approvedId && !['017','027','076'].includes(known.approvedId)) return known;
   if (!f || known?.needsHuman || known?.isOffTopic) return known;
