@@ -192,20 +192,25 @@ test('only the actual student can mark the problem solved or request further sup
  assert.equal(f.raw.prepare('SELECT status FROM crm_support_tickets WHERE ticket_id=?').get(id).status,'حل شده');
 });
 
-test('overdue cards show the question; only a delivered bot response stops reminders for that case',async t=>{
- const f=await fixture(t);await registerFollowupManagers(f.env);const id=await f.add();
- f.raw.prepare('UPDATE support_tickets SET created_at=? WHERE ticket_id=?').run(new Date(Date.now()-20*60000).toISOString(),id);
- f.raw.prepare('UPDATE crm_support_tickets SET created_at=? WHERE ticket_id=?').run(new Date(Date.now()-20*60000).toISOString(),id);
+test('historical open tickets, old queued jobs and failed initial deliveries past the retry window never resurface',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const id=await f.add(), now=Date.now();
+ backdate(f,id,now-5300*60000);
+ assert.equal(await enqueueSupportNotice(f.env,id),false);
  f.calls.length=0;
- const q=f.queries();assert.equal((await sweepFollowup(f.env)).sent,4);assert.ok(f.queries()-q<50);
- const notices=f.calls.filter(c=>c.body.text?.startsWith('🔔'));
- assert.ok(notices.every(c=>c.body.text.includes('Synthetic problem')&&!c.body.text.includes(USERS[0])));
- const row=f.raw.prepare('SELECT * FROM support_followup_deliveries WHERE recipient_id=?').get(MENTOR);
- const shared=f.context(MENTOR,{replyTo:row.message_id,callback:'SUPACK:'+USERS[0]+':'+row.nonce});
- await acknowledgeFollowup(shared);
- assert.equal(f.raw.prepare('SELECT acknowledged_through FROM support_followup_users WHERE telegram_user_id=?').get(USERS[0]).acknowledged_through,null);
- await f.run(f.context(MENTOR,{replyTo:row.message_id}));
- assert.equal((await sweepFollowup(f.env,Date.now()+3*3600000)).sent,0);
+ const legacy=await f.add();
+ f.raw.prepare("INSERT INTO support_notice_jobs(ticket_id,recipient_id,created_at) VALUES(?,?,?)").run(legacy,MENTOR,new Date(now).toISOString());
+ const fresh=await f.add();
+ await enqueueSupportNotice(f.env,fresh);
+ assert.equal((await drainSupportNotices(f.env,now+31*60000)).sent,0);
+ assert.equal((await sweepFollowup(f.env,now+5300*60000)).sent,0);
+ assert.equal(f.calls.length,0);
+ const next=await f.add();
+ await enqueueSupportNotice(f.env,next);
+ f.raw.prepare("UPDATE support_notice_jobs SET created_at=? WHERE ticket_id=?").run(new Date(now-32*60000).toISOString(),fresh);
+ assert.equal((await drainSupportNotices(f.env)).sent,5);
+ assert.equal((await drainSupportNotices(f.env,now+3*3600000)).sent,0);
+ assert.deepEqual(f.calls.filter(c=>c.method==='sendMessage').map(c=>c.body.chat_id).sort(),[...MANAGERS].sort());
 });
 
 test('all five get reply controls; the two new accounts gain no broad admin access and the existing certificate grant remains',async t=>{
@@ -515,13 +520,13 @@ test('one delivered reply retires earlier conversation reminders for all five, k
  const f=await fixture(t);await registerFollowupManagers(f.env);
  const now=Date.now();
  const first=await f.add(USERS[0],'First question');
- backdate(f,first,now-60*60000);
+ backdate(f,first,now-25*60000);
  await enqueueSupportNotice(f.env,first);await drainSupportNotices(f.env);
  const staff=f.raw.prepare("SELECT message_id FROM support_message_routes WHERE recipient_id=? AND ticket_id=?").get(MENTOR,first);
  const others=[];
  for(let n=0;n<7;n++){
   const another=await f.add(USERS[0],'Older message '+n);
-  backdate(f,another,now-(45-n)*60000);
+  backdate(f,another,now-(20-n)*60000);
   others.push(another);
  }
  await enqueueSupportNotice(f.env,others[0]); // pending when the reply lands
@@ -536,8 +541,8 @@ test('one delivered reply retires earlier conversation reminders for all five, k
  await enqueueSupportNotice(f.env,fresh);
  assert.equal((await drainSupportNotices(f.env)).sent,5);
  const later=Date.now()+4*3600000;
- assert.equal((await sweepFollowup(f.env,later)).sent,4);
- assert.equal((await sweepFollowup(f.env,later+1)).sent,1);
+ assert.equal((await sweepFollowup(f.env,later)).sent,0);
+ assert.equal((await sweepFollowup(f.env,later+1)).sent,0);
  assert.ok(f.calls.filter(c=>c.method==='sendMessage').every(c=>c.body.text.includes('New after answer')));
 });
 
@@ -566,5 +571,5 @@ test('unconfirmed reply only pauses queued notices briefly, failed delivery rest
  assert.equal((await sweepFollowup(f.env,now)).sent,0);
  f.raw.exec("UPDATE support_reply_delivery SET status='failed'");
  assert.equal((await drainSupportNotices(f.env,now+180000)).sent,1);
- assert.equal((await sweepFollowup(f.env,now+180000)).sent,1);
+ assert.equal((await sweepFollowup(f.env,now+180000)).sent,0);
 });

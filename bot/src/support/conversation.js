@@ -1,12 +1,11 @@
 import { OWNER_ID } from '../owner.js';
 import { bareSupport } from './entry.js';
-import {followupManagers,followupResponders,FOLLOWUP_KEY} from './followup.js';
+import {followupManagers,followupResponders,policy} from './followup.js';
 import {supportCardParts,supportReplyKeyboard} from './cards.js';
 import {ensureSupportRoutes,rememberSupportRoute,waitSupportSlot} from './routes.js';
 import {ensureFollowupSchema,noticeBlock} from './followup.js';
 import {createSupportTicket} from '../db.js';
 import {ensureCrmSchema} from '../crm/schema.js';
-import {readConfig} from '../content/channel.js';
 import {memberFetch} from '../channelMembership.js';
 import {EXECUTION} from '../broadcast/adapter.js';
 import {completeSupportCase,supportCaseAnswered,answeredSupportKeyboard} from './completion.js';
@@ -29,14 +28,23 @@ async function ticket(env,id){
     || await env.DB.prepare('SELECT * FROM support_tickets WHERE ticket_id=?').bind(id).first();
 }
 
+// Only new event-driven notices are eligible. Old 'pending' jobs and historic
+// open tickets are intentionally never replayed, even after a worker restart.
+const retryWindow=30*60000;
+const closed=/^(closed|resolved|answered|done|completed|بسته|حل شده|حل‌شده|پاسخ داده شد|بسته شده)$/i;
+function eligible(t,p,now){
+  return !!t && !bareSupport(t.message) && !closed.test(String(t.status||'').trim()) &&
+    Date.parse(t.created_at)>=Math.max(Date.parse(p.since),now-retryWindow);
+}
+
 export async function enqueueSupportNotice(env,ticketId,source={}){
-  let p;try{p=JSON.parse(await readConfig(env,FOLLOWUP_KEY)||'null');}catch{}
+  const p=await policy(env);
   if(!p?.enabled)return false;
   await ensureSupportRoutes(env);
   const t=await ticket(env,ticketId);
-  if(!t || bareSupport(t.message) || Date.parse(t.created_at)<Date.parse(p.since))return false;
+  if(!eligible(t,p,Date.now()))return false;
   for(const m of await followupManagers(env))await env.DB.prepare(`INSERT OR IGNORE INTO support_notice_jobs
-    (ticket_id,recipient_id,created_at,source_chat_id,source_message_id,media) VALUES(?,?,?,?,?,?)`)
+    (ticket_id,recipient_id,created_at,source_chat_id,source_message_id,media,state) VALUES(?,?,?,?,?,?,'fresh')`)
     .bind(ticketId,m.id,t.created_at,source.chat_id?String(source.chat_id):null,source.message_id||null,source.media?1:0).run();
   return true;
 }
@@ -54,23 +62,25 @@ export async function notifySupportTicket(ctx,ticketId){
 
 export async function drainSupportNotices(env,now=Date.now()){
   // Reading policy first keeps disabled installations inert.
-  let p;try{p=JSON.parse(await readConfig(env,FOLLOWUP_KEY)||'null');}catch{}
+  const p=await policy(env);
   if(!p?.enabled)return{attempted:0,sent:0};
   await ensureSupportRoutes(env);await ensureCrmSchema(env);await ensureFollowupSchema(env);
   const managers=await followupManagers(env),allowed=new Set(managers.map(m=>m.id));
   const responders=new Set((await followupResponders(env)).map(m=>m.id));
-  const {results}=await env.DB.prepare(`SELECT * FROM support_notice_jobs WHERE state='pending'
-    AND lease_until<=? ORDER BY created_at,ticket_id,(recipient_id=?) DESC,recipient_id LIMIT 5`).bind(now,OWNER_ID).all();
+  const {results}=await env.DB.prepare(`SELECT * FROM support_notice_jobs WHERE state='fresh'
+    AND created_at>=? AND recipient_id IN (SELECT value FROM json_each(?))
+    AND lease_until<=? ORDER BY created_at,ticket_id,(recipient_id=?) DESC,recipient_id LIMIT 5`)
+    .bind(new Date(Math.max(Date.parse(p.since),now-retryWindow)).toISOString(),JSON.stringify([...allowed]),now,OWNER_ID).all();
   let attempted=0,sent=0;
   for(const job of results||[]){
     if(!allowed.has(job.recipient_id))continue;
     const lease=await env.DB.prepare(`UPDATE support_notice_jobs SET state='sending',lease_until=?
-      WHERE ticket_id=? AND recipient_id=? AND state='pending' AND lease_until<=? RETURNING ticket_id`)
+      WHERE ticket_id=? AND recipient_id=? AND state='fresh' AND lease_until<=? RETURNING ticket_id`)
       .bind(now+120000,job.ticket_id,job.recipient_id,now).first();
     if(!lease)continue;
     attempted++;
     const t=await ticket(env,job.ticket_id);
-    if(!t || bareSupport(t.message)){await env.DB.prepare("UPDATE support_notice_jobs SET state='missing' WHERE ticket_id=? AND recipient_id=?")
+    if(!eligible(t,p,now)){await env.DB.prepare("UPDATE support_notice_jobs SET state='missing' WHERE ticket_id=? AND recipient_id=?")
       .bind(job.ticket_id,job.recipient_id).run();continue;}
     const key=nonce();let out;
     const canReply=responders.has(job.recipient_id);
@@ -98,11 +108,11 @@ export async function drainSupportNotices(env,now=Date.now()){
       // retires only this notification, not the underlying ticket.
       const wait=out.blocked==='sending';
       await env.DB.prepare("UPDATE support_notice_jobs SET state=?,lease_until=? WHERE ticket_id=? AND recipient_id=? AND state='sending'")
-        .bind(wait?'pending':'superseded',wait?now+15000:0,job.ticket_id,job.recipient_id).run();
+        .bind(wait?'fresh':'superseded',wait?now+15000:0,job.ticket_id,job.recipient_id).run();
       continue;
     }
     if(!out.ok || !out.result?.message_id){
-      await env.DB.prepare("UPDATE support_notice_jobs SET state='pending',lease_until=? WHERE ticket_id=? AND recipient_id=?")
+      await env.DB.prepare("UPDATE support_notice_jobs SET state='fresh',lease_until=? WHERE ticket_id=? AND recipient_id=?")
         .bind(now+Math.max(5,Number(out.parameters?.retry_after)||5)*1000,job.ticket_id,job.recipient_id).run();continue;
     }
     await env.DB.prepare("UPDATE support_notice_jobs SET state='delivered',message_id=?,nonce=? WHERE ticket_id=? AND recipient_id=?")

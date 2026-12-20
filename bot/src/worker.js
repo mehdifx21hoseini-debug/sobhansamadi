@@ -160,7 +160,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-208-trading-help";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-209-new-support-only";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -2291,14 +2291,13 @@ export default {
     // برمی‌انگیزد) اشتباه نمی‌شود.
     const cron = event && event.cron ? event.cron : "";
 
-    // Separate execution keeps private support reminders out of the news send budget.
+    // Separate execution keeps private support notices out of the news send budget.
     if (cron===FOLLOWUP_CRON) {
       ctx.waitUntil(sendQuestionReport(env).catch(()=>console.error('Question report delivery failed')));
       ctx.waitUntil((async()=>{
         const completed=await drainAnsweredSupportCards(env);
         if(completed.attempted)return;
-        const notices=await drainSupportNotices(env);
-        if(!notices.attempted)await sweepFollowup(env);
+        await drainSupportNotices(env);
       })().catch(()=>console.error('Support follow-up sweep failed')));
       return;
     }

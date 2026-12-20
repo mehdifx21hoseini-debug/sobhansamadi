@@ -96,8 +96,8 @@ export async function preparePrivateReplyTest(env){
   await ensureSupportRoutes(env);
   const t=await env.DB.prepare('SELECT created_at FROM support_tickets WHERE ticket_id=?').bind(ticketId).first();
   for(const id of responders.map(m=>m.id)){
-    await env.DB.prepare(`INSERT OR IGNORE INTO support_notice_jobs(ticket_id,recipient_id,created_at)
-      VALUES(?,?,?)`).bind(ticketId,id,t.created_at).run();
+    await env.DB.prepare(`INSERT OR IGNORE INTO support_notice_jobs(ticket_id,recipient_id,created_at,state)
+      VALUES(?,?,?,'fresh')`).bind(ticketId,id,t.created_at).run();
   }
   const result=await drainSupportNotices(env);
   const counts=await env.DB.prepare(`SELECT state,COUNT(*) n FROM support_notice_jobs WHERE ticket_id=? GROUP BY state`).bind(ticketId).all();
