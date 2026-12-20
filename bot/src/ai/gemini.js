@@ -34,7 +34,7 @@ const RESPONSE_SCHEMA = {
   type: "object",
   properties: {
     intent: { type: "string" },
-    confidence: { type: "number" },
+    confidence: { type: "number", description: "Confidence in the answer, between 0 and 1 inclusive." },
     is_off_topic: { type: "boolean" },
     needs_human: { type: "boolean" },
     answer: { type: "string" },
