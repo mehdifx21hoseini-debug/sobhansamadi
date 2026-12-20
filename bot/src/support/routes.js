@@ -53,7 +53,7 @@ export async function queueAnsweredSupportCards(env,ticketId=null){
     WHERE r.kind='manager'${where} AND EXISTS
       (SELECT 1 FROM support_reply_delivery d WHERE d.ticket_id=r.ticket_id AND d.status='delivered')`);
   const result=await(ticketId?statement.bind(ticketId):statement).run();
-  const pending=env.DB.prepare(`UPDATE support_notice_jobs SET state='answered' WHERE state='pending'
+  const pending=env.DB.prepare(`UPDATE support_notice_jobs SET state='answered' WHERE state IN ('pending','fresh')
     ${ticketId?' AND ticket_id=?':''} AND EXISTS
     (SELECT 1 FROM support_reply_delivery d WHERE d.ticket_id=support_notice_jobs.ticket_id AND d.status='delivered')`);
   await(ticketId?pending.bind(ticketId):pending).run();
