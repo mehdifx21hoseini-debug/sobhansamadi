@@ -14,7 +14,7 @@
 // می‌اندازد.
 
 const RLM = "\u200f";
-const URL_RE = /(https?:\/\/\S+)/g;
+const LINK_RE = /(https?:\/\/\S+|@[A-Za-z0-9_]+)/g;
 // یک تکه‌ی لاتین: حرف با رقم، و بینشان فاصله / نقطه / خط‌تیره / اسلش (مثل
 // «Risk Free»، «Trail TP»، «MT5»، «InpRiskReward»، «2.1»).
 const LATIN_RE = /[A-Za-z][A-Za-z0-9]*(?:[ .\-_/+]+[A-Za-z0-9]+)*/g;
@@ -23,7 +23,7 @@ export function fixBidi(text) {
   const s = String(text == null ? "" : text);
   if (!/[A-Za-z]/.test(s)) return s;
   return s
-    .split(URL_RE)
+    .split(LINK_RE)
     .map((part, i) => {
       if (i % 2 === 1) return part; // آدرس
       return part.replace(LATIN_RE, (m, offset, whole) => {

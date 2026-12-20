@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {fixBidi} from '../src/ai/bidi.js';
 import {guidance} from '../src/support/guidance.js';
 import {askFaq} from '../src/ai/faq.js';
 import {tradingHelp} from '../src/ai/tradingHelp.js';
@@ -56,4 +57,13 @@ test('desktop startup issues get a terminal update before any EA replacement',as
   for(const q of ['اکسپرت روی موبایل اجرا نمیشه','اکسپرت روی متاتریدر وب کار نمیکنه','اکسپرت اجرا نمیشه خطای 10026','سشن ها در اکسپرت کار نمیکنه','اسپات پلیر اجرا نمیشه','حین معامله اکسپرت سفارش باز نمیکنه']){
     assert.doesNotMatch(tradingHelp(q)?.answer||'',/سایت رسمی بروکر/);
   }
+});
+
+test('Telegram handles stay clickable after Persian text formatting',async()=>{
+  const general=await guidance({},null,'میخوام مستقیم صحبت کنم');
+  const license=spotAnswer('لایسنس به دستم نرسیده');
+  assert.match(fixBidi(general.answer),/@sobhansforex/);
+  assert.match(fixBidi(license.answer),/@samadiforex/);
+  const links='به @support_team1 یا https://t.me/support_team1 پیام بدید.';
+  assert.equal(fixBidi(links),links);
 });
