@@ -1,3 +1,4 @@
+import {sealAdminResult} from '../admin/aiAudit.js';
 import {OWNER_ID} from '../owner.js';
 import {ensureLogSchema} from '../ai/log.js';
 import {memberFetch} from '../channelMembership.js';
@@ -53,16 +54,20 @@ export async function qualityCounts(env,{start,end}){
 }
 
 const fa=n=>Number(n).toLocaleString('fa-IR');
+const tehran=ms=>iso(ms+210*60000).slice(0,16).replace('T',' ');
 export function qualityText(slot,r){
+  const rate=r.total ? (100*r.direct/r.total).toLocaleString('fa-IR',{maximumFractionDigits:1})+'٪' : null;
+
   return [
-    '📊 گزارش پشتیبانی و پاسخ‌گویی ربات · روز '+fa(slot.index)+' از '+fa(days),
-    label(slot.start)+' تا '+label(slot.end)+' · ساعت ۱۵ تا ۱۵ تهران',
+    '📊 گزارش پشتیبانی و پاسخ‌گویی ربات · '+(slot.preview?'۲۴ ساعت گذشته':'روز '+fa(slot.index)+' از '+fa(days)),
+    slot.preview ? tehran(slot.start)+' تا '+tehran(slot.end)+' به وقت تهران' :
+      label(slot.start)+' تا '+label(slot.end)+' · ساعت ۱۵ تا ۱۵ تهران',
     '',
     '📩 پیام‌های جدید ثبت‌شده برای پشتیبانی · '+fa(r.tickets),
     'پیگیری‌های جدید هم حساب شده‌اند. ارسال به پنج مدیر فقط یک پیام محسوب می‌شود.',
     '',
     '💬 '+fa(r.total)+' پرسش متنی از '+fa(r.users)+' نفر',
-    '✅ پاسخ مستقیم ربات · '+fa(r.direct),
+    '✅ پاسخ مستقیم ربات · '+fa(r.direct)+(slot.preview && rate?' از '+fa(r.total)+' پرسش ('+rate+')':''),
     'از این تعداد، پاسخ آمادهٔ تأییدشدهٔ آکادمی · '+fa(r.approved),
     '🟡 پاسخ نامطمئن یا ناقص · '+fa(r.uncertain),
     '💬 راهنمای ادامهٔ گفتگو یا درخواست توضیح · '+fa(r.context),
@@ -78,6 +83,20 @@ export function qualityText(slot,r){
 export async function sendQualityReport(env,now=Date.now()){
   const slot=qualitySlot(now);
   if(!slot)return;
+  return deliverQuality(env,slot,now);
+}
+
+// Independent from the 10 scheduled days. Only the server chooses the window
+// and private recipient. Encrypt the exact aggregate before any Telegram send.
+export async function previewQuality(env,params,now=Date.now()){
+  const slot={start:now-day,end:now,key:'support-preview:'+tehran(now).slice(0,10),preview:true};
+  const counts=await qualityCounts(env,slot);
+  const sealed=await sealAdminResult(params,{start:iso(slot.start),end:iso(now),counts});
+  const status=await deliverQuality(env,slot,now,counts);
+  return {...sealed,ok:status==='sent',status:status||'not_sent'};
+}
+
+async function deliverQuality(env,slot,now,counts){
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS support_daily_report
     (day TEXT PRIMARY KEY, status TEXT NOT NULL, retry_at INTEGER NOT NULL)`).run();
   const lease=now+120000;
@@ -85,7 +104,7 @@ export async function sendQualityReport(env,now=Date.now()){
     ON CONFLICT(day) DO UPDATE SET status='building',retry_at=excluded.retry_at
     WHERE status IN ('building','retry') AND retry_at<=? RETURNING day`).bind(slot.key,lease,now).first();
   if(!claim)return;
-  const text=qualityText(slot,await qualityCounts(env,slot));
+  const text=qualityText(slot,counts??await qualityCounts(env,slot));
   if(!await waitSupportSlot(env,OWNER_ID))return;
   const sending=await env.DB.prepare(`UPDATE support_daily_report SET status='sending'
     WHERE day=? AND status='building' AND retry_at=? RETURNING day`).bind(slot.key,lease).first();

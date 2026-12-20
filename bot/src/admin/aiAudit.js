@@ -1,8 +1,6 @@
 // Authenticated by the existing /admin/ai gate. Raw conversations never leave
 // this handler in plaintext, including when operations run through public logs.
 export async function encryptedAiAudit(env, params, now=Date.now()) {
-  const keyBytes=Uint8Array.from(atob((params.get('public_key')||'').replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-  const publicKey=await crypto.subtle.importKey('spki',keyBytes,{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
   const hours=Math.min(168,Math.max(1,Number(params.get('hours'))||100));
   const since=new Date(now-hours*3600000).toISOString(),until=new Date(now).toISOString();
   const {results}=await env.DB.prepare(`SELECT id,telegram_user_id,question,answer,needs_human,reason,intent,confidence,vote,created_at
@@ -35,6 +33,12 @@ export async function encryptedAiAudit(env, params, now=Date.now()) {
       row.user_ref=refs.get(id);delete row.telegram_user_id;
     }
   }
+  return sealAdminResult(params,payload);
+}
+
+export async function sealAdminResult(params,payload) {
+  const keyBytes=Uint8Array.from(atob((params.get('public_key')||'').replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+  const publicKey=await crypto.subtle.importKey('spki',keyBytes,{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
   const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},true,['encrypt']);
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(payload)));
