@@ -1,3 +1,4 @@
+import {qualitySchedule,qualityCounts,sendQualityReport} from './support/quality.js';
 import { spotStatus } from "./spot/archive.js";
 import { sendQuestionReport } from './support/daily.js';
 import { dowNotice } from "./broadcast/dowNotice.js";
@@ -160,7 +161,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-209-new-support-only";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-210-support-quality";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -909,6 +910,15 @@ async function handleAdmin(request, url, env) {
   }
 
   if (url.pathname === '/admin/support-followup') {
+    if (request.method==='GET' && url.searchParams.get('action')==='quality-status') {
+      const current=await followupStatus(env);
+      const end=Date.now();
+      // Validate the live aggregate without exporting private statistics to ops logs.
+      const counts=await qualityCounts(env,{start:end-86400000,end});
+      return json({build:BUILD,enabled:current.enabled,mode:current.mode,reminders:current.reminders,
+        recipients_count:current.recipients_count,report:qualitySchedule,
+        totals_consistent:counts.direct+counts.uncertain+counts.context+counts.human+counts.outside===counts.total});
+    }
     if (request.method === 'GET' && url.searchParams.get('action')==='resolve')
       return json({ok:true,build:BUILD,requested:await resolveFollowupManagers(env)});
     if (request.method === 'GET') return json({build:BUILD,...await followupStatus(env)});
@@ -2290,6 +2300,13 @@ export default {
     // همپوشانیِ زمانی (مثلاً دقیقه‌ی صفر که هم `*/5` و هم `*/10` را
     // برمی‌انگیزد) اشتباه نمی‌شود.
     const cron = event && event.cron ? event.cron : "";
+
+    // The existing ten-minute tick covers 11:30 UTC. The separate support
+    // tick is a fallback and shares the same per-day claim, away from news.
+    if(cron==='*/10 * * * *'||cron===FOLLOWUP_CRON){
+      ctx.waitUntil(sendQualityReport(env,event.scheduledTime||Date.now())
+        .catch(()=>console.error('Support quality report failed')));
+    }
 
     // Separate execution keeps private support notices out of the news send budget.
     if (cron===FOLLOWUP_CRON) {
