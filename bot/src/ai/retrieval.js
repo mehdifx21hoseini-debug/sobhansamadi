@@ -54,15 +54,32 @@ export function normalize(text) {
 // حتی idf هم مهارشان نمی‌کند.
 const STOP = new Set(
   ("و در به از که این را با است برای می ها های تر ترین یک هم آن یا اگر تا بر" +
-    " چه چی چیست چیه شود شده می‌شود کنید کنم کند دارد داره باشد بود نیست هست" +
+    " چه چی چیست چیه شود شده میشود میشه رو سلام لطفا ممنون مرسی میاد شد کنید کنم کند دارد داره باشد بود نیست هست" +
     " شما ما من او آیا کدام چطور چگونه کجا چرا وقتی مورد")
     .split(/\s+/)
     .filter(Boolean)
 );
 
 export function tokenize(text) {
+  // Retrieval aliases only. Keep normalize() stable for routing and policy.
   return normalize(text)
+    // Separate pasted UI labels from surrounding Persian, even without spaces.
+    .replace(/(?<=[\u0600-\u06ff])(?=[a-z])|(?<=[a-z])(?=[\u0600-\u06ff])/g, " ")
+    .replace(/(?:ایکسپایر|اکسپایر|منقضی|انقضاء|\bexpired?\b)/g, " انقضا ")
+    .replace(/پیش\s+نیاز/g, "پیشنیاز")
+    .replace(/روان\s+شناسی/g, "روانشناسی")
+    .replace(/ثبت\s+نام/g, "ثبتنام")
+    .replace(/اطلاع\s+رسانی/g, "اطلاعرسانی")
+    .replace(/اسپات\s*پلیر|\bspotplayer\b/g, " spot player ")
+    .replace(/ریسک\s*فری/g, " risk free ")
+    .replace(/تریل\s*تی\s*پی/g, " trail tp ")
+    .replace(/کلوز\s*آل/g, " close all ")
+    .replace(/(?<!\p{L})هاف(?!\p{L})/gu, " half ")
+    .replace(/(?:متا\s*تریدر|\bmeta\s*trader|\bmt)\s*([45]|چهار|پنج)(?!\d)/g,
+      (_, v) => /4|چهار/.test(v) ? " mt4 " : " mt5 ")
     .split(/[^\p{L}\p{N}]+/u)
+    // Match spaced and joined plurals (ویس های / ویس‌های).
+    .map(t => t.length >= 5 ? t.replace(/های?$/, "") : t)
     .filter((t) => t.length > 1 && !STOP.has(t));
 }
 
@@ -79,9 +96,13 @@ const B = 0.72;
  */
 export function buildIndex(rows) {
   const docs = rows.map((r) => {
-    const tokens = tokenize((r.question || "") + " " + (r.answer || ""));
+    const title = tokenize(r.question);
+    const tokens = title.concat(tokenize(r.answer));
     const tf = new Map();
     for (const t of tokens) tf.set(t, (tf.get(t) || 0) + 1);
+    // One extra occurrence per distinct question term. Keep document
+    // length based on the actual text and the hybrid weights unchanged.
+    for (const t of new Set(title)) tf.set(t, tf.get(t) + 1);
     return { id: r.id, tf, len: tokens.length };
   });
 
@@ -209,7 +230,8 @@ export function rank(kb, queryVec, question) {
   // می‌روند: تصمیمِ «این سوال جواب ندارد» با مدل است نه با یک عدد.
   const MIN = 0.08;
   let selected = scored.filter((s) => s.score >= MIN).slice(0, TOP_K);
-  if (selected.length === 0) selected = scored.slice(0, TOP_K);
+  // Preserve weak positive matches, never pad an empty result in DB order.
+  if (selected.length === 0) selected = scored.filter((s) => s.score > 0).slice(0, TOP_K);
 
   return selected.map((s) => s.row);
 }

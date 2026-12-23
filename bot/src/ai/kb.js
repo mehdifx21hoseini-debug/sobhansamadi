@@ -1,14 +1,7 @@
+import { generalAnswers } from "./approvedAnswers.js";
+import { SEED } from "./seed.js";
 import { SSPROX } from "./ssproxKb.js";
-// آینه‌ی پایگاه دانش در D1.
-//
-// چرا آینه و نه خواندن مستقیم: پایگاه دانش را آکادمی از داخل CRM ویرایش
-// می‌کند و جدولش در n8n است. اگر ورکر موقع هر سوال کاربر از n8n می‌خواند،
-// پشتیبانی هوشمند دقیقاً به همان چیزی وابسته می‌ماند که مدام قطع می‌شود -
-// همان اشتباهی که یک‌بار در تقویم تکرار شد. به‌جای آن، همان زمان‌بندی که
-// تقویم را همگام می‌کند این را هم می‌کشد و پاسخ به کاربر از D1 خوانده
-// می‌شود.
-
-import { buildIndex } from "./retrieval.js";
+import { buildIndex, normalize } from "./retrieval.js";
 import { defineSchema } from "../schemaGate.js";
 
 const DDL = [
@@ -25,9 +18,7 @@ export const ensureKbSchema = defineSchema("ai_kb", DDL, async (env) => {
   await env.DB.batch(DDL.map((sql) => env.DB.prepare(sql)));
 });
 
-// پیش از اولین همگام‌سازی، جدول وجود ندارد. این خطا نیست - یعنی «هنوز
-// پایگاه دانشی نداریم» - و باید همان‌طور خوانده شود تا پشتیبانی به مسیر
-// انسانی برگردد، نه اینکه کاربر خطای داخلی بگیرد.
+// Before the first sync only the bundled manual is available.
 export async function readKb(env) {
   try {
     const { results } = await env.DB.prepare(
@@ -110,11 +101,11 @@ export async function recordKbUsage(env, kbIds) {
 // شده، پس فقط گذر زمان است که همه را هم‌تراز می‌کند.
 const CACHE_TTL_MS = 120_000;
 
-let cache = null;
+let cache = new WeakMap();
 
 /** کش را دور می‌ریزد. بعد از هر تغییر در پایگاه دانش صدا زده می‌شود. */
 export function invalidateKbCache() {
-  cache = null;
+  cache = new WeakMap();
 }
 
 function parseVectors(rows) {
@@ -123,7 +114,7 @@ function parseVectors(rows) {
     if (!r.embedding) continue;
     try {
       const vec = JSON.parse(r.embedding);
-      if (Array.isArray(vec) && vec.length > 0) vectors.set(r.id, vec);
+      if (Array.isArray(vec) && vec.length > 0 && vec.every(Number.isFinite)) vectors.set(r.id, vec);
     } catch {
       // بردار خراب یعنی این مدخل فقط با کلیدواژه پیدا می‌شود، نه اینکه
       // کل پایگاه دانش از کار بیفتد.
@@ -132,22 +123,53 @@ function parseVectors(rows) {
   return vectors;
 }
 
-/**
- * @returns {Promise<{rows:Array, vectors:Map<number,number[]>, index:Object}>}
- */
-// Official release knowledge remains authoritative while D1 mirrors and embeddings update.
+// ai_kb lacks source origins and pinned flags. Only exact copies can inherit
+// a bundled source's approval, usage ID and embedding.
+const keyOf = r => JSON.stringify([r.category, r.question, r.answer]);
+const approvedKeys = new Set(generalAnswers.map(r =>
+  keyOf({ ...r, category: "تأیید آکادمی · " + r.category })
+));
+// A general policy can mention an expert without describing the old product.
+const policyKeys = new Set(SEED.filter(r =>
+  r.category !== "اکسپرت" && r.category !== "SSProX" && r.question.includes("اکسپرت")
+).map(keyOf));
+
 export function currentKnowledgeRows(rows) {
-  const expert = r => !/^(?:ویدیو|SSProX V3|تأیید آکادمی) · /.test(r.category || "") && /sspro|اکسپرت/i.test((r.category||'')+' '+(r.question||''));
-  const current = SSPROX.map((entry,index) => {
-    const row = rows.find(r => r.category===entry.category && r.question===entry.question && r.answer===entry.answer);
-    return row || {id:-30000-index,category:entry.category,question:entry.question,answer:entry.answer};
-  });
-  return [...rows.filter(r=>!expert(r)),...current];
+  const unique = new Map();
+  for (const r of rows) {
+    if (typeof r.answer !== "string" || !r.answer.trim() || r.answer.includes("[نیازمند تکمیل توسط مدیر]")) continue;
+    const key = keyOf(r);
+    if (!unique.has(key) || (!unique.get(key).embedding && r.embedding)) unique.set(key, r);
+  }
+
+  const general = [];
+  for (const [key, r] of unique) {
+    const category = r.category || "";
+    if (/^ت[أا]یید آکادمی/.test(normalize(category.trim()))) {
+      // Don't reintroduce deleted entries or promote follow-up scripts.
+      if (approvedKeys.has(key)) general.push(r);
+      continue;
+    }
+    const supplement = /^(?:ویدیو|SSProX V3) · /.test(category);
+    const expert = /\bss\s*pro|اس\s*اس\s*پرو\s*ایکس|اکسپرت/.test(normalize(category + " " + r.question));
+    if (supplement || !expert || policyKeys.has(key)) general.push(r);
+  }
+
+  // The official manual remains available even before the first sync.
+  const current = SSPROX.map((entry, index) => unique.get(keyOf(entry)) ||
+    { ...entry, id: -30000 - index });
+  return [...general, ...current];
 }
 
+/** @returns {Promise<{rows:Array, vectors:Map<number,number[]>, index:Object}>} */
 export async function loadKb(env) {
   const now = Date.now();
-  if (cache && now - cache.at < CACHE_TTL_MS) return cache.kb;
+  // Capture this generation before awaiting D1. A sync swaps out the map,
+  // so an old in-flight read cannot refill the newly invalidated cache.
+  const generation = cache;
+  const db = env.DB;
+  const cached = generation.get(db);
+  if (cached && now - cached.at < CACHE_TTL_MS) return cached.kb;
 
   const rows = currentKnowledgeRows(await readKb(env));
   // ستون embedding بعد از تبدیل به بردار لازم نیست و فقط حافظه‌ی کش را
@@ -161,6 +183,6 @@ export async function loadKb(env) {
   }));
 
   const kb = { rows: light, vectors, index: buildIndex(light) };
-  cache = { at: now, kb };
+  generation.set(db, { at: now, kb });
   return kb;
 }

@@ -1,6 +1,7 @@
+import { errorCode, permissionError, platform, sensitive, ea } from "./ssproxFacts.js";
 import { normalize } from "./retrieval.js";
 
-const expert = /ss\s*pro\s*x|اس\s*اس\s*پرو|اکسپرت|ژورنال|ریسک لاین|کندل تایم/;
+const expert = /ژورنال|ریسک لاین|کندل تایم/;
 const manual = /(?:معامل|ترید|پوزیشن|ورود|اردِ?ر|سفارش)\S*\s*(?:های?\s*)?دستی|دستی.*(?:معامل|ترید|پوزیشن|وارد)|manual trade/;
 const journal = /ژورنال|زورنال|ژرنال|journal/;
 const display = /(?:عدد|اعداد|رقم|ارقام|فونت|نوشته|حروف).*(?:شکل|اشکال|علامت|ناخوانا|عجیب|مربع|خراب|نامفهوم|درست.*نم|به هم|بهم ریخته|کار نم)|(?:اشکال|مربع|ناخوانا).*اعداد/;
@@ -9,18 +10,18 @@ const digits = s => s.replace(/[۰-۹٠-٩]/g,d=>String(d.charCodeAt(0)%16));
 
 export function expertTopic(question) {
   const q = normalize(question);
-  return expert.test(q) || /\b1002[67]\b|auto\s*trading disabled by (?:server|client)/.test(q);
+  return expert.test(q) || ea.test(q) || permissionError(q);
 }
 
 // Reviewed answers for known ambiguities. No trading state is inferred from a message.
 export function expertHelp(question) {
   const q = normalize(question).replace(/\s+/g," ").trim();
-  if (/شکایت|ناراضی|کلاهبردار|واریز|برداشت|اسپات پلیر|لایسنس|هک شد|بازگشت وجه/.test(q)) return null;
-  if (!expertTopic(question) && !/متا\s*تریدر|\bmt\s*[45]\b|^10010$|(?:کد|ارور|خطا|error|retcode)\s*10010|ارزش ?تیک|tick value|کادر ریسک|candle timer|زورنال|ژرنال|journal/.test(q)) return null;
+  if (q.length > 650 || sensitive.test(q)) return null;
+  if (!expertTopic(q) && errorCode(q) !== "10010" && !/متا\s*تریدر|\bmt\s*[45]\b|ارزش ?تیک|tick value|کادر ریسک|candle timer|زورنال|ژرنال|journal/.test(q)) return null;
   let answer;
   const server = /\b10026\b|auto\s*trading disabled by server/.test(q);
   const terminal = /\b10027\b|auto\s*trading disabled by client/.test(q);
-  if (server || terminal) {
+  if ((server || terminal) && permissionError(q)) {
     answer = [
       server && "خطای 10026 در MT5 یعنی سرور اجازهٔ معاملهٔ خودکار نمی‌ده. روشن کردن «Algo Trading» به‌تنهایی این محدودیت رو برطرف نمی‌کنه. از پشتیبانی بروکر بخواید مجوز حساب رو برای همون نماد بررسی کنه.",
       terminal && "خطای 10027 در MT5 یعنی معاملهٔ خودکار در ترمینال غیرفعاله. وضعیت «Algo Trading» و مجوز اجرای اکسپرت در تنظیمات همون چارت رو بررسی کنید.",
@@ -31,10 +32,10 @@ export function expertHelp(question) {
     answer = "برای بررسی نمایش نادرست اعداد، لطفاً نسخهٔ متاتریدر، نسخهٔ ویندوز و یک نمونه از علامت‌هایی که به‌جای عدد می‌بینید رو تایپ کنید. فعلاً تنظیمات زبان سیستم رو تغییر ندید.";
   } else if (/ارزش ?تیک|tick value/.test(q) && /همخوان|ناهماهنگ|مغایرت|زیان|اختلاف|مطابقت/.test(q)) {
     answer = "وقتی ارزش تیک با زیان محاسبه‌شده هم‌خوان نیست، فعلاً به حجم پیشنهادی برای معاملهٔ واقعی تکیه نکنید. مشخصات قرارداد نماد و نرخ تبدیل ارز سود به ارز حساب رو در «Market Watch» بررسی کنید.\nبرای بررسی دقیق‌تر، نام نماد، نسخهٔ متاتریدر و متن کامل خطا رو بدون اطلاعات حساب بفرستید.";
-  } else if (/\b10010\b/.test(q) && !/متا\s*تریدر\s*(?:[45]|چهار|پنج)|\bmt\s*[45]\b|metatrader\s*[45]/.test(q)) {
-    answer = "کد 10010 در MT4 و MT5 معنی یکسانی نداره. کدوم نسخه رو دارید و متن کامل پیام چیه؟ قبل از بررسی وضعیت واقعی سفارش دوباره اون رو ارسال نکنید.";
+  } else if (errorCode(q) === "10010" && !platform(q)) {
+    answer = "کد 10010 در MT4 و MT5 معنی یکسانی نداره. کدوم نسخه رو دارید و متن پیام بدون اطلاعات حساب چیه؟ قبل از بررسی وضعیت واقعی سفارش دوباره اون رو ارسال نکنید.";
   }
-  if (!answer && /اکسپرت|ss\s*pro\s*x|اس\s*اس\s*پرو/.test(q) && !/\b100\d\d\b/.test(q)) {
+  if (!answer && ea.test(q) && !errorCode(q) && !/\b100\d\d\b/.test(q)) {
     if (/(?:نسخه|تحت|تریدر|روی)\s*(?:ی |‌)?وب(?: |$)|موبایل|گوشی|اندروید|آیفون/.test(q)
         && /اجرا|استفاده|نصب|کار میکن|فعال میش/.test(q) && !/اعلان|نوتیف|هشدار|کنترل از راه دور|ریموت/.test(q)) {
       answer = "SSProX روی متاتریدر وب یا موبایل اجرا نمی‌شه. برای نصب روی کامپیوتر، از بخش اکسپرت ربات فایل متناسب با نسخهٔ دسکتاپ متاتریدر خودتون (MT4 یا MT5) رو بگیرید.";
