@@ -1,7 +1,7 @@
 import {qualitySchedule,qualityCounts,sendQualityReport,previewQuality} from './support/quality.js';
 import { spotStatus } from "./spot/archive.js";
 import { sendQuestionReport } from './support/daily.js';
-import { dowNotice } from "./broadcast/dowNotice.js";
+import { dowNotice, goalsNotice } from "./broadcast/dowNotice.js";
 import { unpack as unpackNotice } from "./admin/videoKb.js";
 import { approvedRelease, releasePreviewStatus, sendReleaseOwnerPreview } from "./content/ssproxReleasePreview.js";
 import {FOLLOWUP_CRON,activateFollowup,followupStatus,sweepFollowup,resolveFollowupManagers,registerFollowupManagers} from './support/followup.js';
@@ -161,7 +161,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-213-support-links";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-214-goals-notice";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -1154,11 +1154,12 @@ async function handleAdmin(request, url, env) {
     return json({ ok: true, build: BUILD, policy: "strict-no-exemptions", checked_user: id, membership: member, bot_channel: bot });
   }
 
-  if (url.pathname === "/admin/dow-notice-20261216") {
+  if (url.pathname === "/admin/dow-notice-20261216" || url.pathname === "/admin/goals-notice-20261223") {
     if (!["GET","POST"].includes(request.method)) return json({ok:false},405);
     const q=url.searchParams;
     const message=request.method==="POST" ? await unpackNotice(env,q.get("id"),q.get("chunk")) : undefined;
-    const {started,job}=await dowNotice(env,message);
+    const sendNotice = url.pathname === "/admin/goals-notice-20261223" ? goalsNotice : dowNotice;
+    const {started,job}=await sendNotice(env,message);
     if (!job) return json({ok:true,build:BUILD,status:"absent",started:false});
     if (started) await dispatchWorkflow(env,"telegram-broadcast-fast.yml");
     const {status,total,sent,skipped,blocked,failed,uncertain,messages_sent,started_at,cooldown_until}=job;
@@ -2127,6 +2128,7 @@ export default {
       url.pathname === "/admin/membership" ||
       url.pathname === "/admin/notice-preview" ||
       url.pathname === "/admin/dow-notice-20261216" ||
+      url.pathname === "/admin/goals-notice-20261223" ||
       url.pathname === "/admin/ssprox-release-start" ||
       url.pathname === "/admin/ssprox-release-preview" ||
       url.pathname === "/admin/usage" ||
