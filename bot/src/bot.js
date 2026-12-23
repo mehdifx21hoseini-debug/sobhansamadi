@@ -897,7 +897,7 @@ export function createBot(token, env, botInfo, build = "?") {
   // آخرین تور ایمنی. بدون این، هر خطای پیش‌بینی‌نشده فقط در لاگ می‌نشیند
   // و کاربر سکوت می‌بیند - که از دید او یعنی «ربات خراب است».
   bot.catch(async (err) => {
-    console.error("خطای بات:", err);
+    console.error("Bot update failed", Number(err.error?.error_code) || 0);
     await err.ctx
       ?.reply("⚠️ مشکلی پیش آمد. لطفاً دوباره امتحان کنید یا /start بزنید.")
       .catch(() => {});

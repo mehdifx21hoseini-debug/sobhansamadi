@@ -1,3 +1,7 @@
+import { appendTurn, historyForSupport } from './ai/context.js';
+import { maskFaqText } from './ai/prompt.js';
+import { needsSpecialist } from './support/triage.js';
+import { beginFaq } from './support/receipts.js';
 import { approvedReply } from "./ai/approvedMatch.js";
 import { checkChannelMembership, sendMembershipPrompt } from './channelMembership.js';
 import { spotAnswer } from './spot/guide.js';
@@ -11,14 +15,19 @@ import { logAnswer, answerKeyboard } from './ai/log.js';
 import { fixBidi } from './ai/bidi.js';
 import { notifySupportTicket } from './support/conversation.js';
 import { supportText } from './support/entry.js';
-import { RETRY, guidance, guideRows, guideReply } from './support/guidance.js';
+import { RETRY, contactGuidance, guidance, guideRows, guideReply } from './support/guidance.js';
 import { SUPPORT_INTRO_TEXT } from './content/defaults.js';
 
 export async function startSupport(ctx) {
-  await setUserState(ctx.env, ctx.from.id, {
-    current_flow: 'faq', current_step: 'ask_question', temp_data: {},
+  return oncePerUpdate(ctx, async()=>{
+    const state=await getUserState(ctx.env,ctx.from.id);
+    const history=historyForSupport(state?.temp_data,Date.now());
+    await setUserState(ctx.env, ctx.from.id, {
+      current_flow:'faq',current_step:'ask_question',temp_data:history.length?{ai_history:history}:{},
+    });
+    const delivery=await deliverReply(ctx,SUPPORT_INTRO_TEXT);
+    if (delivery==='membership') return delivery;
   });
-  return ctx.reply(SUPPORT_INTRO_TEXT);
 }
 
 export async function supportShortcut(ctx, next) {
@@ -58,7 +67,7 @@ async function advance(ctx, state, input) {
   await setUserState(ctx.env, ctx.from.id, {temp_data: {
     ...state.temp_data, lessonGuide: next.step ? {...next, notified:true} : null,
   }});
-  await ctx.reply(next.answer, {reply_markup: answerKeyboard(null, guideRows(next))});
+  await deliverReply(ctx,next.answer, {reply_markup: answerKeyboard(null, guideRows(next))});
   return true;
 }
 
@@ -97,7 +106,7 @@ export async function deliverReply(ctx, text, options) {
   } catch (e) {
     if (e?.name==='ChannelMembershipError') {
       const current = await checkChannelMembership(ctx.env,ctx.from.id);
-      if (!current.member) return sendMembershipPrompt(ctx,current);
+      if (!current.member) { await sendMembershipPrompt(ctx,current); return 'membership'; }
       return ctx.reply(text,options);
     }
     const retry=Number(e?.parameters?.retry_after);
@@ -113,12 +122,36 @@ export async function deliverReply(ctx, text, options) {
 }
 
 export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq) {
+  return oncePerUpdate(ctx,()=>processQuestion(ctx,state,inSupport,ask));
+}
+
+async function oncePerUpdate(ctx,run) {
+  if (ctx.chat?.type !== 'private' || !ctx.from?.id || ctx.chat.id !== ctx.from.id) return;
+  const finish = await beginFaq(ctx);
+  if (finish===false) return;
+  try {
+    const result = await run();
+    await finish?.(result || 'accepted');
+  } catch (error) {
+    await finish?.(error?.error_code ? 'rejected' : 'unknown');
+    throw error;
+  }
+}
+
+async function processQuestion(ctx,state,inSupport,ask) {
   let {question, empty} = supportText(ctx.message.text);
-  if (empty || /^\/[a-z0-9_]+(?:@\w+)?$/i.test(question)) return ctx.reply(SUPPORT_INTRO_TEXT);
+  if (state?.telegram_user_id!=null && String(state.telegram_user_id)!==String(ctx.from.id)) state=null;
+  if (empty || /^\/[a-z0-9_]+(?:@\w+)?$/i.test(question)) {
+    await deliverReply(ctx,SUPPORT_INTRO_TEXT);
+    return;
+  }
+  // Preserve the public licence destination as a topic without passing a handle.
+  const contactOnly=/^(?:\+?[0-9۰-۹٠-٩ ()-]{7,20}|@[a-z0-9_]{5,32})$/i.test(question);
+  question=maskFaqText(contactOnly ? question : question.replace(/@samadiforex(?![a-z0-9_])/gi,'پشتیبانی لایسنس')).trim();
   if (await advance(ctx, state, question)) return;
   await ctx.replyWithChatAction('typing').catch(() => {});
-  const historyData = {ai_history:state?.temp_data?.ai_history || []};
-  const spotMatch = ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id
+  const historyData = {ai_history:historyForSupport(state?.temp_data,Date.now())};
+  const spotMatch = !needsSpecialist(question)
     ? spotAnswer(question, state?.temp_data?.spotContext) : null;
   // A failed attempt to reach license support must not loop back to the same contact.
   const access = spotMatch && approvedReply(question,historyData);
@@ -129,11 +162,10 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   let result = spot;
   if (!spot) {
     try {
-      result = await boundedAnswer(ask(ctx.env, {
+      result = contactOnly || question==='[خصوصی]' ? approvedReply('مشکل دارم') : await boundedAnswer(ask(ctx.env, {
         voiceNote: voice?.note,
-        question, user: ctx.from,
-        history: state?.temp_data?.ai_history
-          ? JSON.stringify({ai_history: state.temp_data.ai_history}) : '',
+        question,
+        history: historyData.ai_history.length ? JSON.stringify(historyData) : '',
         currentFlow: state?.current_flow, currentStep: state?.current_step,
       }));
     } catch {
@@ -142,10 +174,22 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
     result = await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide)
       .catch(()=>({answer:RETRY,needsHuman:true,reason:'unavailable'}));
   }
-  if (result.approvedId==='009' && /[0-9۰-۹٠-٩@]/.test(question)) question='[شناسه یا شماره حذف شد]';
+  // Ask for missing information once. If the student is still stuck, avoid
+  // sending the same clarification indefinitely or losing their new detail.
+  const last = historyData.ai_history.at(-1);
+  if (['clarify','policy_guard'].includes(result.reason) && last?.at<=Date.now() &&
+      Date.now()-last.at<1800000 && last.a===result.answer) {
+    result = {needsHuman:true, reason:'clarification_exhausted',
+      answer:await contactGuidance(ctx.env).catch(()=>RETRY)};
+  }
+  if (result.approvedId==='009' && (contactOnly || /[0-9۰-۹٠-٩@]/.test(question))) question='[شناسه یا شماره حذف شد]';
   const logId = await logAnswer(ctx.env, { ...result, userId: ctx.from.id, question });
   const messageId = ctx.message.message_id;
-  if (result.needsHuman) await notify(ctx, messageId, question);
+  if (result.needsHuman) {
+    const detail=result.reason==='clarification_exhausted' && last.q!==question
+      ? maskFaqText(last.q).slice(0,384)+'\n'+question : question;
+    await notify(ctx,messageId,detail);
+  }
   const rows = guideRows(result);
   if (spot?.needsHuman || spot?.licenseContact) rows.push([{text:'پشتیبانی لایسنس',url:'https://t.me/samadiforex'}]);
   const suggest = voice && !result.step && !result.isOffTopic && !result.needsHuman;
@@ -153,18 +197,19 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if(suggest && !direct) rows.push(voice.row);
   if (inSupport) rows.push(MAIN_MENU_ROW);
   const {lesson,step,expires,token} = result;
-  const history = [...(state?.temp_data?.ai_history || []), {q:question,a:result.answer,at:Date.now()}].slice(-2);
+  const history = appendTurn(historyData,{q:question,a:result.answer,at:Date.now()});
   await setUserState(ctx.env, ctx.from.id, {
     ...(inSupport ? {current_flow:'faq',current_step:'ask_question'} : {}),
     temp_data: { ...(inSupport ? {} : state?.temp_data), ai_history: history, spotContext: spot?.context || undefined,
       lessonGuide: step ? {lesson,step,expires,token,messageId,question,logId,notified:result.needsHuman} : null },
   }).catch(() => console.error('Could not store FAQ history'));
   const text = spot ? result.answer : fixBidi(result.answer);
-  await deliverReply(ctx, text.length<=4096 ? text : text.slice(0,4000).trimEnd()+'…\nلطفاً بخش موردنظرتون رو بگید تا دقیق‌تر توضیح بدم.', {
+  const delivery = await deliverReply(ctx, text.length<=4096 ? text : text.slice(0,4000).trimEnd()+'…\nلطفاً بخش موردنظرتون رو بگید تا دقیق‌تر توضیح بدم.', {
     ...(spot ? {link_preview_options:{is_disabled:true}} : {}),
     reply_markup: answerKeyboard(result.needsHuman ? null : logId, rows),
   });
-  if (spot?.media) await sendSpotVisual(ctx, spot.media);
+  if (delivery==='membership') return delivery;
+  if (spot?.media) await sendSpotVisual(ctx, spot.media).catch(()=>console.warn('FAQ visual unavailable'));
   if(direct) await play(ctx,voice.x).catch(()=>{});
   await recordKbUsage(ctx.env, result.matchedKbIds || []).catch(() => {});
 }

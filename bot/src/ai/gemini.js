@@ -1,3 +1,5 @@
+import { maskFaqText, splitFaqPrompt } from "./prompt.js";
+
 // تماس مستقیم با Gemini، بدون واسطه.
 //
 // در n8n این کار با نودهای langchain انجام می‌شد. آن نودها فقط یک لایه‌ی
@@ -28,8 +30,7 @@ const CHAT_MODEL = "gemini-3.1-flash-lite";
 const FALLBACK_CHAT_MODEL = "gemini-2.5-flash";
 const TEMPERATURE = 1.1;
 
-// همان شکلی که Output Parser در n8n تحمیل می‌کرد. حالا خود Gemini آن را
-// تضمین می‌کند، پس دیگر لازم نیست از دل متن آزاد JSON بیرون کشیده شود.
+// Also validate the returned JSON locally before FAQ routing.
 const RESPONSE_SCHEMA = {
   type: "object",
   properties: {
@@ -43,45 +44,71 @@ const RESPONSE_SCHEMA = {
   required: ["intent", "confidence", "is_off_topic", "needs_human", "answer", "matched_kb_ids"],
 };
 
-async function callGemini(env, path, body, timeoutMs) {
-  if (!env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY تنظیم نشده است");
-
-  // بدون مهلت، یک سرویس کند به‌جای خطا دادن فقط جواب نمی‌دهد؛ ورکر کشته
-  // می‌شود و کاربر «در حال تایپ» می‌بیند و بعد هیچ. همان درسی که تقویم داد.
-  const res = await fetch(BASE + path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": env.GEMINI_API_KEY,
-    },
-    signal: AbortSignal.timeout(timeoutMs),
-    body: JSON.stringify(body),
-  });
-
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    const err = new Error("پاسخ ناموفق از Gemini: " + res.status + " " + detail.slice(0, 200));
-    err.status = res.status;
-    throw err;
-  }
-  return res.json();
+function timeoutError() {
+  return new DOMException("Gemini request timed out", "TimeoutError");
 }
 
-// بردار سوال کاربر. شکست اینجا کشنده نیست: بدون بردار، همه‌ی پایگاه دانش
-// به مدل داده می‌شود و پاسخ کمی عمومی‌تر می‌شود - ولی پشتیبانی می‌ماند.
-export async function embedQuestion(env, question) {
+function remaining(deadline, limit) {
+  const ms = Math.min(limit, deadline - Date.now());
+  if (!Number.isFinite(ms) || ms < 1) throw timeoutError();
+  return Math.floor(ms);
+}
+
+async function callGemini(env, path, body, timeoutMs) {
+  if (!env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY تنظیم نشده است");
+  const signal = AbortSignal.timeout(timeoutMs);
+  // Never include upstream messages, URLs, request data or response bodies
+  // in errors. Several callers log error.message directly.
+  let res;
+  try {
+    res = await fetch(BASE + path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": env.GEMINI_API_KEY,
+      },
+      redirect: "error",
+      signal,
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    if (signal.aborted || err?.name === "TimeoutError" || err?.name === "AbortError") throw timeoutError();
+    throw new TypeError("Gemini network failure");
+  }
+  if (!res.ok) {
+    res.body?.cancel().catch(() => {});
+    const err = new Error("Gemini HTTP " + res.status);
+    err.status = res.status;
+    const retry = res.headers?.get("retry-after");
+    if (retry) err.retryMs = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+    throw err;
+  }
+  try {
+    const data = await res.json();
+    if (signal.aborted) throw timeoutError();
+    return data;
+  } catch (err) {
+    if (signal.aborted || err?.name === "AbortError" || err?.name === "TimeoutError") throw timeoutError();
+    if (err?.name === "TypeError") throw new TypeError("Gemini response interrupted");
+    throw new Error("Invalid Gemini response");
+  }
+}
+
+// Embeddings are optional. Reserve most of the webhook budget for generation.
+export async function embedQuestion(env, question, { deadline = Date.now() + 14500 } = {}) {
   const data = await callGemini(
     env,
     `/${EMBED_MODEL}:embedContent`,
     {
       model: "models/" + EMBED_MODEL,
-      content: { parts: [{ text: String(question) }] },
+      content: { parts: [{ text: maskFaqText(question) }] },
       outputDimensionality: EMBED_DIMS,
     },
-    8000
+    remaining(deadline, 2400)
   );
   const values = data && data.embedding && data.embedding.values;
-  return Array.isArray(values) ? values : null;
+  return Array.isArray(values) && values.length === EMBED_DIMS &&
+    values.every(Number.isFinite) && values.some(n => n !== 0) ? values : null;
 }
 
 // چند متن در یک درخواست.
@@ -122,28 +149,52 @@ export async function embedBatch(env, texts) {
   return out.map((e) => (e && Array.isArray(e.values) ? e.values : null));
 }
 
-/**
- * پاسخ ساختاریافته با یک شمای دلخواه.
- *
- * جدا از generateAnswer است چون کارهای دیگری هم به همین مسیر نیاز
- * دارند (مثل پیشنهاد مدخل پایگاه دانش) و تنها فرقشان شماست - کپی کردن
- * این تابع یعنی دو جا که باید هم‌زمان درست بمانند.
- */
-// خطاهای گذرا: ارزش دارد دوباره امتحان شوند. خطای ۴۰۰ و ۴۰۳ (کلید یا
-// درخواست غلط) نه - تکرارشان فقط وقت می‌سوزاند.
-function isTransient(err) {
-  const st = err && err.status;
-  if (st) return st === 429 || (st >= 500 && st <= 599);
-  const name = err && err.name;
-  return name === "TimeoutError" || name === "AbortError" || name === "TypeError";
+// A blocked or incomplete candidate may still contain parseable JSON.
+// Never retry a policy stop or consume the model's internal thoughts.
+function parseCandidate(data) {
+  const candidate = data?.candidates?.[0];
+  if (data?.promptFeedback?.blockReason || data?.promptFeedback?.safetyRatings?.some(r => r?.blocked) ||
+      candidate?.safetyRatings?.some(r => r?.blocked) ||
+      (candidate?.finishReason != null && candidate.finishReason !== "STOP")) {
+    throw new Error("Gemini generation stopped");
+  }
+  const parts = candidate?.content?.parts;
+  if (!Array.isArray(parts)) throw new Error("Missing Gemini candidate");
+  const text = parts.filter(p => !p?.thought && typeof p?.text === "string")
+    .map(p => p.text).join("");
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("Invalid Gemini JSON");
+  }
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function faqAnswer(value) {
+  const { intent, answer, confidence, needs_human, is_off_topic, matched_kb_ids } = value ?? {};
+  if (typeof intent !== "string" || typeof answer !== "string" ||
+      !Number.isFinite(confidence) || confidence < 0 || confidence > 1 ||
+      typeof needs_human !== "boolean" || typeof is_off_topic !== "boolean" ||
+      (!/[^\s\p{Cf}\p{Cc}]/u.test(answer) && !needs_human && !is_off_topic) ||
+      !Array.isArray(matched_kb_ids) || !matched_kb_ids.every(Number.isSafeInteger)) {
+    throw new Error("Invalid Gemini FAQ fields");
+  }
+  return { intent, answer: answer.trim(), confidence, needs_human, is_off_topic, matched_kb_ids };
+}
 
-export async function generateStructured(env, systemPrompt, userText, schema, temperature) {
+function isTransient(err) {
+  if (err.status) return [408, 429].includes(err.status) || (err.status >= 500 && err.status <= 599);
+  return err.name === "TimeoutError" || err.name === "TypeError";
+}
+
+// Keep the longer generation budget for non-webhook callers (calendar and CRM).
+export async function generateStructured(env, systemPrompt, userText, schema, temperature, options = {}) {
+  const faq = schema === RESPONSE_SCHEMA;
+  const deadline = Math.min(options.deadline ?? Infinity, Date.now() + (faq ? 12000 : 25000));
+  const parts = [{ text: String(userText) }];
+  if (options.history) parts.unshift({ text: options.history });
   const body = {
     systemInstruction: { parts: [{ text: systemPrompt }] },
-    contents: [{ role: "user", parts: [{ text: String(userText) }] }],
+    contents: [{ role: "user", parts }],
     generationConfig: {
       temperature: typeof temperature === "number" ? temperature : TEMPERATURE,
       responseMimeType: "application/json",
@@ -151,53 +202,33 @@ export async function generateStructured(env, systemPrompt, userText, schema, te
     },
   };
 
-  // دو بار مدل اصلی (با مکث کوتاه)، بعد مدل جایگزین. کلِ مهلت از سقفِ
-  // مسیرِ قبلی (۲۵ ثانیه) بیشتر نمی‌شود، تا ورکر وسطِ کار کشته نشود.
-  const attempts = [
-    [CHAT_MODEL, 9000, 0],
-    [CHAT_MODEL, 7000, 700],
-    [FALLBACK_CHAT_MODEL, 9000, 0],
-  ];
-  let data;
-  let lastErr;
-  for (const [model, timeout, wait] of attempts) {
-    if (wait) await sleep(wait);
+  const timeouts = faq ? [6000, 3000, 6000] : [9000, 7000, 9000];
+  for (let i = 0; i < timeouts.length; i++) {
+    const alternate = i === 2;
+    const model = alternate ? FALLBACK_CHAT_MODEL : CHAT_MODEL;
+    const timeout = remaining(deadline, timeouts[i]);
+    let data;
     try {
       data = await callGemini(env, `/${model}:generateContent`, body, timeout);
-      break;
     } catch (err) {
-      lastErr = err;
-      if (!isTransient(err)) throw err;
-      console.error("Gemini خطای گذرا داد (" + model + "):", err && err.message ? String(err.message).slice(0, 80) : err);
+      // Retired/unavailable primary models do not benefit from a second try.
+      if (alternate || (err.status !== 404 && !isTransient(err))) throw err;
+      if (err.status === 404 || (faq && err.name === "TimeoutError")) i = 1;
+      const wait = Math.max(i === 0 ? 350 : 0, err.retryMs || 0);
+      if (Date.now() + wait >= deadline) throw err;
+      console.error("Gemini request failed", model, err.status || err.name);
+      if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+      continue;
     }
-  }
-  if (!data) throw lastErr;
-
-  const text =
-    data &&
-    data.candidates &&
-    data.candidates[0] &&
-    data.candidates[0].content &&
-    data.candidates[0].content.parts &&
-    data.candidates[0].content.parts[0] &&
-    data.candidates[0].content.parts[0].text;
-
-  if (!text) {
-    // مدل می‌تواند به‌جای متن، دلیل توقف برگرداند - مثلاً فیلتر ایمنی.
-    // آن حالت باید مثل «جواب ندارم» رفتار کند، نه مثل خطای ناشناخته.
-    const reason = data && data.candidates && data.candidates[0] && data.candidates[0].finishReason;
-    throw new Error("پاسخ خالی از Gemini" + (reason ? " (" + reason + ")" : ""));
-  }
-
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error("پاسخ Gemini JSON معتبر نبود");
+    if (Date.now() >= deadline) throw timeoutError();
+    const value = parseCandidate(data);
+    return faq ? faqAnswer(value) : value;
   }
 }
 
-export function generateAnswer(env, systemPrompt, question) {
-  return generateStructured(env, systemPrompt, question, RESPONSE_SCHEMA);
+export function generateAnswer(env, systemPrompt, question, { deadline } = {}) {
+  const { instructions, history } = splitFaqPrompt(systemPrompt);
+  return generateStructured(env, instructions, maskFaqText(question), RESPONSE_SCHEMA, TEMPERATURE, { history, deadline });
 }
 
 // One bounded request for an academy public channel recording. Do not retry
@@ -215,7 +246,10 @@ export async function describePublicVoice(env, mimeType, bytes) {
       required:["relevant","title","note","second"],
     }},
   },17000);
-  return JSON.parse(data.candidates[0].content.parts[0].text);
+  const { relevant, title, note, second } = parseCandidate(data) ?? {};
+  if (typeof relevant !== "boolean" || typeof title !== "string" || typeof note !== "string" ||
+      !Number.isSafeInteger(second) || second < 0) throw new Error("Invalid Gemini voice fields");
+  return { relevant, title, note, second };
 }
 
 // No retry or fallback model. The caller must atomically reserve the single image first.
@@ -241,8 +275,7 @@ export async function inspectTradingScreen(env, bytes) {
       type:'object',properties:{issue:{type:'string',enum:issues},dow:{type:'boolean'}},required:['issue','dow'],
     }},
   },13000);
-  const part=response?.candidates?.[0]?.content?.parts?.find(x=>x.text&&!x.thought);
-  const result=JSON.parse(part?.text || '{}');
+  const result = parseCandidate(response);
   if(!issues.includes(result?.issue)||typeof result.dow!=='boolean') return {issue:'unknown',dow:false};
   return {issue:result.issue,dow:result.dow};
 }

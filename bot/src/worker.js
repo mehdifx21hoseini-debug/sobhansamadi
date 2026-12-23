@@ -264,7 +264,7 @@ async function handleTelegramUpdate(request, env, execution) {
     cachedHandlerToken = env.BOT_TOKEN;
     return await handler(request, execution);
   } catch (err) {
-    console.error("پردازش آپدیت شکست خورد:", err && (err.stack || err.message));
+    console.error("Telegram update failed", Number(err?.error?.error_code) || 0);
     return new Response("ok", { status: 200 });
   }
 }

@@ -1,5 +1,5 @@
 import { tradingHelp } from "./tradingHelp.js";
-import { approvedReply } from "./approvedMatch.js";
+import { approvedReply, isReviewedQuestion } from "./approvedMatch.js";
 // دستیار پشتیبانی: از سوال کاربر تا پاسخ.
 //
 // این همان زنجیره‌ی WF-07 است، فقط بدون n8n در مسیر:
@@ -17,9 +17,9 @@ import { embedQuestion, generateAnswer } from "./gemini.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { getLabels } from "../content/buttonLabels.js";
 
-// همان عددی که WF-07 داشت: دو نوبت آخر گفتگو به‌عنوان زمینه می‌رود، نه
-// بیشتر - وگرنه پرامپت باد می‌کند و مدل روی سوال قدیمی قفل می‌شود.
-const MAX_HISTORY_TURNS = 2;
+import { appendTurn, buildTurnContext } from "./context.js";
+import { validateAnswer } from "./validate.js";
+import { selfService, needsSpecialist, safetyReply, clarification } from "../support/triage.js";
 
 const OFF_TOPIC_ANSWER =
   "من فقط می‌تونم درباره دوره‌ها، خدمات و اطلاعات مرتبط با آکادمی راهنمایی‌تون کنم. 😊";
@@ -55,7 +55,7 @@ function decide(parsed) {
     reason,
     answer,
     matchedKbIds: Array.isArray(parsed.matched_kb_ids)
-      ? [...new Set(parsed.matched_kb_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+      ? [...new Set(parsed.matched_kb_ids.map(Number).filter((n) => Number.isSafeInteger(n) && n !== 0))]
       : [],
   };
 }
@@ -85,12 +85,24 @@ export function videoSources(result, selected) {
  *   null یعنی «دستیار در دسترس نیست» - نه اینکه سوال بی‌جواب است. صداکننده
  *   باید در آن حالت تیکت بسازد.
  */
-export async function askFaq(env, { question, user, history, currentFlow, currentStep, voiceNote }) {
-  const reviewed = tradingHelp(question,history,approvedReply(question,history) || expertHelp(question));
-  if (reviewed) return reviewed;
+export async function askFaq(env, { question, history, currentFlow, currentStep, voiceNote }) {
+  const now = Date.now(), deadline = now + 14500;
+  const turn = buildTurnContext(question,history,now);
+  const approved = approvedReply(question,history);
+  if (needsSpecialist(question) && !approved?.needsHuman)
+    return null; // guidance handles personal cases without sending the question to the model
+  const policy = safetyReply(question);
+  if (policy) return policy;
+  // A greeting or a pasted MT error on its own line is still one request.
+  const many = question.split(/[?؟؛]+/).filter(s=>s.trim().length>4).length>1 ||
+    /(?:\n| و )(?:[ \t]*(?:ضمنا|در ضمن|راستی|سوال دوم|یه سوال دیگه|همچنین|قیمت دوره|هزینه دوره|تقویم اقتصادی|ثبت ?نام دوره|لایسنس دوره|ویس های روانشناسی))/i.test(question);
+  const reviewed = tradingHelp(question,history,approved || expertHelp(question));
+  if (reviewed && (!many || reviewed.needsHuman || isReviewedQuestion(question))) return reviewed;
+  const local = await selfService(env,question);
+  if (local) return local;
   // Resolve simple menu requests against the current labels, even if the model is down.
   const q = String(question || "").replace(/[\s‌]+/g," ").trim();
-  if (q.length < 105 && !/نرسید|پیگیری|مشکل|شکایت|خطا|ارور|نشد|نمی|دیدم|مبلغ|تراکنش|لایسنس|پشتیبانی|ندارم|ناراضی/.test(q)) {
+  if (!many && q.length < 105 && !/نرسید|پیگیری|مشکل|شکایت|خطا|ارور|نشد|نمی|دیدم|مبلغ|تراکنش|لایسنس|پشتیبانی|ندارم|ناراضی/.test(q)) {
     const route = {needsHuman:false, reason:"navigation", matchedKbIds:[], isOffTopic:false};
     if (/تقویم اقتصادی/.test(q) && /کجا|کدوم قسمت|کدام بخش|دسترسی|پیدا کنم/.test(q)) {
       const labels = await getLabels(env);
@@ -99,6 +111,8 @@ export async function askFaq(env, { question, user, history, currentFlow, curren
     if (/(?:وید[یئ]و|فیلم|آموزش)/.test(q) && /واریز و برداشت/.test(q) && /کجا|کدوم قسمت|کدام بخش|بفرست|پیدا کنم/.test(q))
       return {...route, intent:"deposit", answer:"برای دیدن ویدیو روی دکمهٔ «🎬 آموزش واریز و برداشت» زیر همین پیام بزنید."};
   }
+  if (!turn.followUp && /^(?:چرا باز نشد|پس الان چی ?کار کنم|کدوم قسمت|دوباره همون خطا رو داد|پس برای من کدوم مناسبه|انجام دادم)[ ؟?!.]*$/.test(q))
+    return clarification(q);
   if (!env.GEMINI_API_KEY) return null;
 
   const kb = await loadKb(env);
@@ -111,21 +125,17 @@ export async function askFaq(env, { question, user, history, currentFlow, curren
   // نسخه‌ی قبلی، دیگر کل پایگاه دانش به پرامپت ریخته نمی‌شود.
   let queryVec = null;
   try {
-    queryVec = await embedQuestion(env, question);
+    queryVec = await embedQuestion(env, turn.retrievalQuery, {deadline});
   } catch (err) {
-    console.error("بردار سوال ساخته نشد، رتبه‌بندی فقط کلیدواژه‌ای است:", err && err.message);
+    console.error("بردار سوال ساخته نشد، رتبه‌بندی فقط کلیدواژه‌ای است.");
   }
 
-  const selected = rank(kb, queryVec, question);
+  const selected = rank(kb, queryVec, turn.retrievalQuery);
 
-  const { systemPrompt, recentHistory } = buildSystemPrompt({
+  const { systemPrompt } = buildSystemPrompt({
     upd: {
       question,
-      telegram_user_id: user.id,
-      username: user.username,
-      first_name: user.first_name,
-      last_name: user.last_name,
-      history,
+      history:turn.history,
       current_flow: currentFlow,
       current_step: currentStep,
     },
@@ -136,17 +146,14 @@ export async function askFaq(env, { question, user, history, currentFlow, curren
   });
 
   const guidance = voiceNote ? "\nنکته تأییدشده از ویس آکادمی برای این سؤال، در صورت ارتباط استفاده کن و زمان یا لینک نساز.\n"+voiceNote : "";
-  const parsed = await generateAnswer(env, systemPrompt + guidance, question);
-  const result = decide(parsed);
+  const parsed = await generateAnswer(env, systemPrompt + guidance, question, {deadline});
+  const result = validateAnswer(decide(parsed),selected,turn.retrievalQuery);
   result.answer = formatExpertAnswer(question, result.answer);
-
-  const updatedHistory = recentHistory
-    .concat([{ q: question, a: result.answer }])
-    .slice(-MAX_HISTORY_TURNS);
 
   const sources = videoSources(result, selected);
   if (sources && result.answer.length + sources.length + 2 <= 4096) {
     result.answer += "\n\n" + sources;
   }
+  const updatedHistory = appendTurn(history, { q:question, a:result.answer, at:Date.now() });
   return { ...result, history: { ai_history: updatedHistory } };
 }

@@ -31,7 +31,7 @@ export async function qualityCounts(env,{start,end}){
     SELECT telegram_user_id, vote, reason, CASE
       WHEN needs_human=1 THEN 'human'
       WHEN reason='off_topic' THEN 'outside'
-      WHEN reason IN ('clarify','reviewed_context') THEN 'context'
+      WHEN reason IN ('clarify','reviewed_context','policy_guard','social') THEN 'context'
       WHEN reason IN ('no_answer','unavailable','legacy_referral','ai_flagged_sensitive')
         OR trim(coalesce(answer,''))='' OR confidence<0.7 OR confidence>1 THEN 'uncertain'
       ELSE 'direct' END AS kind

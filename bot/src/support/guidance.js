@@ -1,3 +1,4 @@
+import {needsSpecialist,clarification} from './triage.js';
 import { expertTopic, formatExpertAnswer } from '../ai/expertHelp.js';
 import { resolveSection } from '../content/sectionText.js';
 
@@ -30,7 +31,7 @@ function lessonFor(q) {
 }
 
 const watched = q => /(?:وید[یئ]و|فیلم|آموزش).{0,45} (?:دیدم|نگاه کردم|تماشا کردم|مشاهده کردم|دیدمش)|^(?:دیدم|دیدمش|نگاه کردم|تماشا کردم|مشاهده کردم)(?: |$|[،.])/.test(q);
-const personal = q => /شکایت|بازگشت وجه|برگشت پول|تراکنش ناموفق|کسر شد|واریز نشد|بلوکه|مسدود|لایسنس.*(?:خراب|باطل|فعال نشد)|هک شد|(?:تراکنش|واریز|برداشت|پول|مبلغ|تتر|وجه).*(?:نرسید|نیومد|انجام نشد|گیر کرده|پیگیری|ننشست|نتونستم پس بگیرم)/.test(q);
+const personal = q => needsSpecialist(q) || /شکایت|بازگشت وجه|برگشت پول|تراکنش ناموفق|کسر شد|واریز نشد|بلوکه|مسدود|لایسنس.*(?:خراب|باطل|فعال نشد)|هک شد|(?:تراکنش|واریز|برداشت|پول|مبلغ|تتر|وجه).*(?:نرسید|نیومد|انجام نشد|گیر کرده|پیگیری|ننشست|نتونستم پس بگیرم)/.test(q);
 const oldReferral = /نیاز به بررسی بیشتر|به بررسی بیشتر(?:ی)? نیاز|از منتور|منتورتون|با منتور|به منتور|منتور خود|منتور اختصاصی|من دستیار هوش مصنوعی|\/support\b|@(?:sobhansforex|samadiforex)\b|(?:۲۴|24) ساعت کاری|(?:پشتیبانی|تیم آکادمی).{0,32}(?:ارسال شد|ارجاع|منتقل شد)|(?:تیکت|درخواست شما).{0,16}ثبت شد|(?:۰۹۱۲۱۵۷۵۵۶۹|09121575569)|(?:با |به )?(?:منتور(?:تون| خود|تان)|پشتیبانی آکادمی).{0,45}(?:بپرس|تماس|مطرح|در میان|ارتباط|اشتراک|مراجعه)/i;
 
 function stage(lesson, step, answer) {
@@ -67,6 +68,9 @@ export async function guidance(env, result, question, previous) {
   if (/^(?:سلام )?(?:می ?خوام |می ?خواهم )?مستقیم (?:صحبت|تماس) (?:کنم|بگیرم)[ ؟.!]*$/.test(q)) {
     return {answer:await contactGuidance(env),needsHuman:true,reason:'personal_case'};
   }
+  if (personal(q) && !(result?.approvedId && result.needsHuman))
+    return {answer:await contactGuidance(env),needsHuman:true,reason:'personal_case'};
+  if (result?.reason==='policy' || result?.reason==='social' || result?.intent==='menu') return result;
   const answer = formatExpertAnswer(question,String(result?.answer || '').trim());
   // Only local reviewed text can bypass the legacy referral rewrite.
   // Never take an approvedId or the routing decision from model output.
@@ -85,10 +89,11 @@ export async function guidance(env, result, question, previous) {
   const base = {...result, answer, needsHuman, reason: result?.reason || (!result ? 'unavailable' : stale ? 'legacy_referral' : needsHuman ? 'no_answer' : '')};
   if (result?.isOffTopic && !needsHuman) return base;
   // Account-specific cases must not be bounced back to a tutorial.
-  if (personal(q)) return {...base,needsHuman:true,reason:'personal_case',answer:await contactGuidance(env)};
+
   const active = previous?.expires > Date.now() ? previous : null;
   const continuation = /نفهمیدم|متوجه نشدم|هنوز|دوباره|همون|حل نشد|مشکل دارم|نشد|نشده|کدوم مرحله|درست نشد/.test(q);
-  const lesson = lessonFor(q) || ((watched(q) || continuation || (active?.step==='review' && needsHuman)) ? active?.lesson : null);
+  const explicitSwitch = /دوره|قیمت|لایسنس|لاینسس|پشتیبانی|تقویم|منتور|کتاب|پادکست/.test(q);
+  const lesson = lessonFor(q) || (!explicitSwitch && (watched(q) || continuation || (active?.step==='review' && needsHuman && q.length<28 && /ببینم|کجا|مرحله|چطور/.test(q))) ? active?.lesson : null);
   if (!lesson && watched(q) && continuation) {
     return {...stage(null, 'topic', 'بزرگوار، کدوم ویدیو رو دیدید و کدوم مرحله براتون مبهم بود؟'),needsHuman:false,reason:'clarify'};
   }
@@ -109,10 +114,12 @@ export async function guidance(env, result, question, previous) {
     const body = needsHuman ? intro : active?.lesson === lesson || watched(q) || base.reason === 'navigation' ? answer : intro + '\n\n' + answer;
     return {...base, ...stage(lesson, 'video', body.length <= 4096 ? body : answer)};
   }
-  if (!result) return {...base, answer:RETRY};
+  if (needsHuman && /^(?:چرا باز نشد|پس الان چی ?کار کنم|کدوم قسمت|دوباره همون خطا رو داد|پس برای من کدوم مناسبه|انجام دادم)[ ؟?!.]*$/.test(q))
+    return clarification(q);
   if (needsHuman && /وید[یئ]و|فیلم آموزشی/.test(q))
     return {answer:'بزرگوار، لطفاً موضوع ویدیو و مرحله‌ای که سؤالتون مربوط به اونه رو بفرمایید.',needsHuman:false,reason:'clarify'};
   if (needsHuman && /^(?:کمک|راهنمایی|مشکل دارم|کار نمی ?کنه|جواب نمیده|پشتیبانی می ?خوام|به پشتیبانی وصل کن|ویدیو رو دیدم نفهمیدم)[.؟! ]*$/.test(q))
     return {answer:'بزرگوار، موضوع سؤالتون چیه و دقیقاً کجا به مشکل خوردید؟',needsHuman:false,reason:'clarify'};
+  if (!result) return {...base, answer:RETRY};
   return needsHuman ? {...base, answer:await contactGuidance(env)} : base;
 }

@@ -24,8 +24,10 @@ function context(history) {
   }
   const last=obj?.ai_history?.at?.(-1);
   // Only the same private conversation's latest user turn may supply a missing subject.
-  return last?.at && Date.now()-last.at<historyTTL ? clean(last.q) : '';
+  return last?.at && Date.now()>=last.at && Date.now()-last.at<historyTTL ? clean(last.q) : '';
 }
+
+export const isReviewedQuestion = question => exact.has(clean(question));
 
 function classify(q,prev) {
   if (exact.has(q)) return exact.get(q);
@@ -81,7 +83,7 @@ function classify(q,prev) {
     if (/دانلود/.test(q) && /ناقص|نیمه|ناتمام/.test(q)) return '074';
     if (/آخرین (?:پیام|پیغام)|اخرین (?:پیام|پیغام)/.test(q) && /نصب/.test(q)) return '067';
     if (/تحت وب|متا ?تریدر وب|نسخه وب/.test(q) && /ویندوز ?7|32 ?بیت/.test(q)) return '087';
-    if (/دانلود|دریافت فایل|از کجا بگیر/.test(q) && !/خطا|ارور|مجوز|استفاده|پنل|کندل|میانبر|ژورنال|چارت|قدیمی|اشتباه|موبایل|گوشی|نصب|انقضا|اجرا|نسخه 2|ورژن 2/.test(q)
+    if (/دانلود|دریافت فایل|از کجا بگیر/.test(q) && !/دانلود (?:کرد|شد)|مشکل|خطا|ارور|مجوز|استفاده|پنل|کندل|میانبر|ژورنال|چارت|قدیمی|اشتباه|موبایل|گوشی|نصب|انقضا|اجرا|نسخه 2|ورژن 2/.test(q)
         || /^(?:(?:سلام )?(?:ورژن|نسخه) (?:جدید|3|سوم) (?:اکسپرت|ssprox)|(?:اکسپرت|ssprox) (?:ورژن|نسخه) (?:جدید|3|سوم))$/.test(q)) return '007';
   }
   if (q.length<72 && /^(?:این )?(?:نسخه|ورژن)/.test(q) && expert.test(prev) && /منقضی|اکسپایر|ایکسپایر/.test(q)) return '011';

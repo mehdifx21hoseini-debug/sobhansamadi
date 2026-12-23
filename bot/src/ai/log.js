@@ -65,7 +65,7 @@ export async function logAnswer(env, entry) {
       .run();
     return res.meta ? res.meta.last_row_id : null;
   } catch (err) {
-    console.error("ثبت پاسخ دستیار شکست خورد:", err && err.message);
+    console.error("ثبت پاسخ دستیار شکست خورد.");
     return null;
   }
 }
@@ -88,7 +88,7 @@ export async function recordVote(env, logId, userId, vote) {
       .run();
     return !!(res.meta && res.meta.changes > 0);
   } catch (err) {
-    console.error("ثبت رأی شکست خورد:", err && err.message);
+    console.error("ثبت رأی شکست خورد.");
     return false;
   }
 }
