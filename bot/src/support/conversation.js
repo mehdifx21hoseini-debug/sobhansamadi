@@ -8,7 +8,7 @@ import {createSupportTicket} from '../db.js';
 import {ensureCrmSchema} from '../crm/schema.js';
 import {memberFetch} from '../channelMembership.js';
 import {EXECUTION} from '../broadcast/adapter.js';
-import {completeSupportCase,supportCaseAnswered,answeredSupportKeyboard} from './completion.js';
+import {completeSupportCase,deliveredSupportReply,answeredSupportKeyboard,answeredText,responderLabel} from './completion.js';
 
 const esc=s=>String(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const stamp=()=>new Date().toISOString();
@@ -138,9 +138,10 @@ export async function supportConversationCallback(ctx){
     (kind==='student' && route.user_id!==manager))
     return ctx.answerCallbackQuery({text:'این دکمه برای این حساب معتبر نیست.',show_alert:true});
   if(kind==='manager'){
-    if(await supportCaseAnswered(ctx.env,route.ticket_id)){
-      await ctx.answerCallbackQuery({text:'پاسخ این پرونده قبلاً ارسال شده است؛ پاسخ دوباره لازم نیست.',show_alert:true});
-      await ctx.editMessageReplyMarkup({reply_markup:answeredSupportKeyboard(route.nonce)}).catch(()=>{});
+    const delivered=await deliveredSupportReply(ctx.env,route.ticket_id);
+    if(delivered){
+      await ctx.answerCallbackQuery({text:answeredText(delivered.manager_label)+'\nپاسخ این پرونده قبلاً ارسال شده است.',show_alert:true});
+      await ctx.editMessageReplyMarkup({reply_markup:answeredSupportKeyboard(route.nonce,delivered.manager_label)}).catch(()=>{});
       return;
     }
     if(data.startsWith('SUPANSWERED:'))return ctx.answerCallbackQuery({text:'هنوز ارسال موفق پاسخ برای این پرونده ثبت نشده است.',show_alert:true});
@@ -185,11 +186,11 @@ async function relayManager(ctx,route){
   const claim=await env.DB.prepare(`INSERT INTO support_case_claims(user_id,manager_id,until_ms) VALUES(?,?,?)
     ON CONFLICT(user_id) DO UPDATE SET manager_id=excluded.manager_id,until_ms=excluded.until_ms
     WHERE support_case_claims.until_ms<=? RETURNING manager_id`).bind(route.user_id,manager,Date.now()+120000,Date.now()).first();
-  const answered=await env.DB.prepare("SELECT message_id FROM support_reply_delivery WHERE ticket_id=? AND status='delivered' LIMIT 1")
-    .bind(route.ticket_id).first();
+  const answered=await deliveredSupportReply(env,route.ticket_id);
   if(!claim || answered){
     await env.DB.prepare("UPDATE support_relay_jobs SET state='handled' WHERE source_key=?").bind(key).run();
     if(claim)await env.DB.prepare('DELETE FROM support_case_claims WHERE user_id=? AND manager_id=?').bind(route.user_id,manager).run();
+    if(answered)return ctx.reply(answeredText(answered.manager_label)+'\nپاسخ دوباره لازم نیست.');
     return ctx.reply('این درخواست در حال پاسخ‌گویی است یا قبلاً پاسخ داده شده؛ برای پیام جدید دانشجو، از اعلان جدید استفاده کنید.');
   }
   const text=ctx.message.text||ctx.message.caption||'[پاسخ شامل فایل یا رسانه]';
@@ -207,10 +208,14 @@ async function relayManager(ctx,route){
     return ctx.reply('نتیجهٔ ارسال مشخص نیست؛ قبل از ارسال دوباره، تحویل پیام را بررسی کنید.');
   }
   const delivered=out.ok && Number.isSafeInteger(out.result?.message_id);
-  await env.DB.prepare('UPDATE support_reply_delivery SET status=?,delivered_at=? WHERE message_id=?')
-    .bind(delivered?'delivered':'failed',delivered?stamp():null,messageId).run();
-  await env.DB.prepare('UPDATE support_relay_jobs SET state=?,crm_message_id=?,telegram_message_id=? WHERE source_key=?')
-    .bind(delivered?'delivered':'failed',messageId,delivered?out.result.message_id:null,key).run();
+  // Persist the sender snapshot and confirmed delivery in the same transaction.
+  const status=delivered?'delivered':'failed';
+  await env.DB.batch([
+    env.DB.prepare('UPDATE support_reply_delivery SET status=?,delivered_at=? WHERE message_id=?')
+      .bind(status,delivered?stamp():null,messageId),
+    env.DB.prepare('UPDATE support_relay_jobs SET state=?,crm_message_id=?,telegram_message_id=?,manager_label=? WHERE source_key=?')
+      .bind(status,messageId,delivered?out.result.message_id:null,delivered?responderLabel(ctx.from):null,key),
+  ]);
   if(!delivered){
     await env.DB.prepare('DELETE FROM support_case_claims WHERE user_id=? AND manager_id=?').bind(route.user_id,manager).run();
     return ctx.reply('پاسخ ارسال نشد؛ ممکن است کاربر ربات را مسدود کرده یا عضویت کانال تأیید نشده باشد. پس از رفع مشکل، پاسخ را دوباره بفرستید.');
