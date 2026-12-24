@@ -3,7 +3,7 @@ import {waitSupportSlot} from './routes.js';
 
 // A lease may be recovered while building. Once Telegram could have accepted
 // a message, only an explicit rejection permits a retry for this report key.
-export async function deliverPrivateReport(env,{key,now,recipient,buildText,beforeDelivery}){
+export async function deliverPrivateReport(env,{key,now,recipient,buildText,beforeDelivery,entities}){
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS support_daily_report
     (day TEXT PRIMARY KEY, status TEXT NOT NULL, retry_at INTEGER NOT NULL)`).run();
   const lease=now+120000;
@@ -20,7 +20,7 @@ export async function deliverPrivateReport(env,{key,now,recipient,buildText,befo
   try{
     const response=await memberFetch(env,'https://api.telegram.org/bot'+env.BOT_TOKEN+'/sendMessage',{
       method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(12000),
-      body:JSON.stringify({chat_id:recipient,protect_content:true,text}),
+      body:JSON.stringify({chat_id:recipient,protect_content:true,text,entities}),
     },beforeDelivery);
     const data=await response.json();
     if(data.ok && data.result?.message_id) status='sent';
