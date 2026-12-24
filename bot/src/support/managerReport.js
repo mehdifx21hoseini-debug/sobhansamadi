@@ -46,8 +46,12 @@ export async function managerCounts(env,{start,end},managers){
   return new Map(results.map(row=>[row.id,row]));
 }
 
+const border='🔴 🔴 🔴 🔴 🔴';
+const title='توجه، توجه | گزارش روزانهٔ پشتیبانی';
+
 export function managerReportText(label,{total,answered,earlier}){
   const lines=[
+    border,title,'',
     'سلام '+label+' عزیز، امیدوارم روز خوبی داشته باشید 🌷',
     '',
     total ? '📬 از ساعت ۱۴ دیروز تا ۱۴ امروز، '+fa(total)+' پیام جدید به تیم پشتیبانی رسید.' :
@@ -58,6 +62,7 @@ export function managerReportText(label,{total,answered,earlier}){
   if(earlier)lines.push('پاسخ شما به پیام‌های روزهای قبل · '+fa(earlier));
   lines.push('','🌱 ممنون می‌شم سؤال و جواب‌های مناسب برای آموزش هوش مصنوعی رو بدون مشخصات کاربر برای آقای حسینی بفرستید تا پیام‌های تکراری کمتری به شما برسه.');
   lines.push('','ممنونم از همکاریت. سپاسگزارتم. 💚');
+  lines.push('',border);
   return lines.join('\n');
 }
 
@@ -97,6 +102,8 @@ export async function sendManagerReports(env,now=Date.now()){
   let snapshot;
   const results=await Promise.allSettled(managers.map(manager=>deliverPrivateReport(env,{
     key:slot.key+':'+manager.id,now,recipient:manager.id,
+    // Telegram entity offsets use UTF-16 code units, just like JS string.length.
+    entities:[{type:'bold',offset:border.length+1,length:title.length}],
     buildText:async()=>{
       snapshot??=Promise.all([managerCounts(env,slot,managers),reportNames(env)]);
       const [counts,names]=await snapshot;

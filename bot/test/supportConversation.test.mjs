@@ -669,6 +669,15 @@ test('upgrading the previous relay schema preserves legacy rows and tolerates an
 
 const reportEnd=Date.parse('2026-12-24T14:00:00+03:30');
 const aliases={owner:'آرش',samadiforex1:'آرش',sbhnsmdd:'سینا',samadiforex5:'پارسا',samadiforex3:'علی رضا'};
+function checkManagerFrame(r,greeting){
+ const border='🔴 🔴 🔴 🔴 🔴', title='توجه، توجه | گزارش روزانهٔ پشتیبانی';
+ assert.ok(r.text.startsWith(border+'\n'+title+'\n\n'+greeting));
+ assert.ok(r.text.endsWith('ممنونم از همکاریت. سپاسگزارتم. 💚\n\n'+border));
+ assert.equal(r.entities.length,1);
+ const [{type,offset,length}]=r.entities;
+ assert.equal(type,'bold');
+ assert.equal(r.text.slice(offset,offset+length),title);
+}
 const reports=f=>f.calls.filter(c=>c.method==='sendMessage').map(c=>c.body);
 async function reportFixture(t){
  const f=await fixture(t);
@@ -722,9 +731,8 @@ test('one confirmed support ticket to five admins gives credit only to its sende
  for(const r of sends){
    assert.ok(r.protect_content && !r.reply_markup);
    const ownName=aliases[r.chat_id===OWNER_ID?'owner':f.control.identities.get(r.chat_id)];
-   assert.ok(r.text.startsWith('سلام '+ownName+' عزیز'));
+   checkManagerFrame(r,'سلام '+ownName+' عزیز');
    for(const other of Object.values(aliases))if(other!==ownName)assert.ok(!r.text.includes(other));
-   assert.ok(r.text.endsWith('ممنونم از همکاریت. سپاسگزارتم. 💚'));
    assert.match(r.text,/۱ پیام جدید/);
    assert.match(r.text,r.chat_id===MENTOR?/شما به ۱ مورد/:/پیام‌های جدید · ۰/);
    assert.match(r.text,/آقای حسینی/);
@@ -803,8 +811,7 @@ test('report names follow numeric accounts independently of list order and never
  assert.equal(reports(f).length,5);
  for(const r of reports(f)){
    const name=aliases[r.chat_id===OWNER_ID?'owner':f.control.identities.get(r.chat_id)];
-   assert.ok(r.text.startsWith('سلام '+name+' عزیز'));
-   assert.ok(r.text.endsWith('سپاسگزارتم. 💚'));
+   checkManagerFrame(r,'سلام '+name+' عزیز');
  }
  assert.equal(f.calls.filter(c=>c.method==='getChat').length,0);
 });
@@ -835,5 +842,5 @@ test('missing private names and unauthorized updates fall back safely without Te
  assert.equal(f.calls.length,0);
  await sendManagerReports(f.env,reportEnd);
  assert.equal(reports(f).length,5);
- assert.ok(reports(f).every(r=>r.text.startsWith('سلام همکار عزیز') && !r.text.includes('@')));
+ for(const r of reports(f)){checkManagerFrame(r,'سلام همکار عزیز');assert.ok(!r.text.includes('@'));}
 });
