@@ -115,8 +115,8 @@ export async function drainSupportNotices(env,now=Date.now()){
       await env.DB.prepare("UPDATE support_notice_jobs SET state='fresh',lease_until=? WHERE ticket_id=? AND recipient_id=?")
         .bind(now+Math.max(5,Number(out.parameters?.retry_after)||5)*1000,job.ticket_id,job.recipient_id).run();continue;
     }
-    await env.DB.prepare("UPDATE support_notice_jobs SET state='delivered',message_id=?,nonce=? WHERE ticket_id=? AND recipient_id=?")
-      .bind(out.result.message_id,key,job.ticket_id,job.recipient_id).run();sent++;
+    await env.DB.prepare("UPDATE support_notice_jobs SET state='delivered',message_id=?,nonce=?,delivered_at=? WHERE ticket_id=? AND recipient_id=?")
+      .bind(out.result.message_id,key,stamp(),job.ticket_id,job.recipient_id).run();sent++;
   }
   return{attempted,sent};
 }

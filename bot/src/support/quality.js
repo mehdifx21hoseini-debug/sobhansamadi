@@ -1,8 +1,7 @@
 import {sealAdminResult} from '../admin/aiAudit.js';
 import {OWNER_ID} from '../owner.js';
 import {ensureLogSchema} from '../ai/log.js';
-import {memberFetch} from '../channelMembership.js';
-import {waitSupportSlot} from './routes.js';
+import {deliverPrivateReport} from './privateReport.js';
 
 // Fixed dates keep this ten-day trial from restarting on redeploy or cold starts.
 const day=86400000;
@@ -96,33 +95,9 @@ export async function previewQuality(env,params,now=Date.now()){
   return {...sealed,ok:status==='sent',status:status||'not_sent'};
 }
 
-async function deliverQuality(env,slot,now,counts){
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS support_daily_report
-    (day TEXT PRIMARY KEY, status TEXT NOT NULL, retry_at INTEGER NOT NULL)`).run();
-  const lease=now+120000;
-  const claim=await env.DB.prepare(`INSERT INTO support_daily_report VALUES(?,'building',?)
-    ON CONFLICT(day) DO UPDATE SET status='building',retry_at=excluded.retry_at
-    WHERE status IN ('building','retry') AND retry_at<=? RETURNING day`).bind(slot.key,lease,now).first();
-  if(!claim)return;
-  const text=qualityText(slot,counts??await qualityCounts(env,slot));
-  if(!await waitSupportSlot(env,OWNER_ID))return;
-  const sending=await env.DB.prepare(`UPDATE support_daily_report SET status='sending'
-    WHERE day=? AND status='building' AND retry_at=? RETURNING day`).bind(slot.key,lease).first();
-  if(!sending)return;
-  let status='unknown',retry=0;
-  try{
-    const response=await memberFetch(env,'https://api.telegram.org/bot'+env.BOT_TOKEN+'/sendMessage',{
-      method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(12000),
-      body:JSON.stringify({chat_id:OWNER_ID,protect_content:true,text}),
-    });
-    const data=await response.json();
-    if(data.ok && data.result?.message_id) status='sent';
-    else if(data.ok===false){
-      status='retry';
-      retry=now+1000*Math.max(60,Number(data.parameters?.retry_after)||0);
-    }
-  }catch{ /* Telegram may already have accepted the message. Do not send twice. */ }
-  await env.DB.prepare("UPDATE support_daily_report SET status=?,retry_at=? WHERE day=? AND status='sending'")
-    .bind(status,retry,slot.key).run();
-  return status;
+function deliverQuality(env,slot,now,counts){
+  return deliverPrivateReport(env,{
+    key:slot.key,now,recipient:OWNER_ID,
+    buildText:async()=>qualityText(slot,counts??await qualityCounts(env,slot)),
+  });
 }

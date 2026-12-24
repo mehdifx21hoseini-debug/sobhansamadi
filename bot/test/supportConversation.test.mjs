@@ -11,6 +11,7 @@ import {FOLLOWUP_KEY,FOLLOWUP_MANAGERS_KEY,followupManagers,followupResponders,r
 import {ensureSupportRoutes,rememberSupportRoute} from '../src/support/routes.js';
 import {enqueueSupportNotice,drainSupportNotices,supportConversationMiddleware,supportConversationCallback} from '../src/support/conversation.js';
 import {createBot} from '../src/bot.js';
+import {managerReportSlot,managerCounts,managerReportStatus,sendManagerReports,MANAGER_REPORT_CRON} from '../src/support/managerReport.js';
 import {refreshPrivateSupportCards,preparePrivateReplyTest,labelPreviousAnswer} from '../src/support/maintenance.js';
 import {supportCardParts,supportCaseReference} from '../src/support/cards.js';
 import {isCertAdmin} from '../src/owner.js';
@@ -664,4 +665,120 @@ test('upgrading the previous relay schema preserves legacy rows and tolerates an
  for(let i=0;i<2;i++)await ensureSupportRoutes({...f.env,DB:{...f.env.DB}});
  const old=f.raw.prepare('SELECT manager_id,manager_label FROM support_relay_jobs WHERE source_key=?').get('test');
  assert.equal(old.manager_id,'2');assert.equal(old.manager_label,null);
+});
+
+const reportEnd=Date.parse('2026-12-24T14:00:00+03:30');
+const reports=f=>f.calls.filter(c=>c.method==='sendMessage').map(c=>c.body);
+async function reportFixture(t){
+ const f=await fixture(t);
+ await registerFollowupManagers(f.env);f.calls.length=0;
+ return f;
+}
+
+test('dedicated 14:00 Tehran trigger and late recovery use the same 24h slot, every day',async t=>{
+ const f=await reportFixture(t);
+ const config=fs.readFileSync(new URL('../wrangler.toml',import.meta.url),'utf8');
+ assert.ok(JSON.parse(config.match(/^crons = (.*)$/m)[1]).includes(MANAGER_REPORT_CRON));
+ assert.equal(MANAGER_REPORT_CRON,'30 10 * * *');
+ assert.equal(managerReportSlot(reportEnd-1),null);
+ assert.equal(managerReportSlot(reportEnd+3600000),null);
+ assert.deepEqual(managerReportSlot(reportEnd+3599999),managerReportSlot(reportEnd));
+ assert.equal(managerReportSlot(reportEnd).start,reportEnd-86400000);
+ await sendManagerReports(f.env,reportEnd-1);
+ await sendManagerReports(f.env,reportEnd+3600000);
+ assert.equal(f.calls.length,0);
+ const worker=(await import('../src/worker.js')).default, work=[];
+ await worker.scheduled({cron:MANAGER_REPORT_CRON,scheduledTime:reportEnd},f.env,{waitUntil:p=>work.push(p)});
+ await Promise.all(work);
+ assert.equal(reports(f).length,5);
+ assert.ok(reports(f).every(r=>r.text.includes('پیام جدیدی به تیم پشتیبانی نرسید')));
+ for(const n of [1,10,200]){
+   const day=managerReportSlot(reportEnd+n*86400000);
+   assert.equal(day.start,reportEnd+(n-1)*86400000);
+   assert.equal((await sendManagerReports(f.env,day.end)).sent,5);
+ }
+});
+
+test('one confirmed support ticket to five admins gives credit only to its sender, with private greetings',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:reportEnd-120000});
+ const f=await reportFixture(t);
+ const ticket=await f.add(USERS[0],'Private question');
+ await enqueueSupportNotice(f.env,ticket);await drainSupportNotices(f.env);
+ const route=f.raw.prepare("SELECT * FROM support_message_routes WHERE recipient_id=? AND kind='manager'").get(MENTOR);
+ await f.run(f.context(MENTOR,{replyTo:route.message_id,text:'Private response'}));
+ assert.equal(f.raw.prepare('SELECT COUNT(delivered_at) AS n FROM support_notice_jobs').get().n,5);
+ f.calls.length=0;
+ const status=await managerReportStatus(f.env,reportEnd);
+ assert.equal(status.consistent,true);assert.equal(status.recipients,5);
+ assert.equal(f.calls.length,0);
+ await Promise.all(Array.from({length:10},()=>sendManagerReports(f.env,reportEnd)));
+ await sendManagerReports({...f.env,DB:{...f.env.DB}},reportEnd+120000);
+ const sends=reports(f);
+ assert.equal(sends.length,5);assert.deepEqual(new Set(sends.map(r=>r.chat_id)),new Set(MANAGERS));
+ for(const r of sends){
+   assert.ok(r.protect_content && !r.reply_markup);
+   assert.ok(r.text.startsWith('سلام @'+f.control.identities.get(r.chat_id)+' عزیز'));
+   assert.match(r.text,/۱ پیام جدید/);
+   assert.match(r.text,r.chat_id===MENTOR?/شما به ۱ مورد/:/پیام‌های جدید · ۰/);
+   assert.match(r.text,/آقای حسینی/);
+   assert.doesNotMatch(r.text,/Private|TCK|9000000|Synthetic/);
+   assert.equal(r.text.match(/@/g).length,1);
+ }
+});
+
+test('first successful card and first successful reply determine credit at the boundary, including older messages',async t=>{
+ const f=await reportFixture(t), {start,end}=managerReportSlot(reportEnd), iso=ms=>new Date(ms).toISOString();
+ const card=f.raw.prepare("INSERT INTO support_notice_jobs(ticket_id,recipient_id,state,message_id,created_at,delivered_at) VALUES(?,?,?,?,?,?)");
+ const notice=(key,at,id=MENTOR,delivered=at)=>card.run(key,id,'delivered',10,iso(at),delivered===null?null:iso(delivered));
+ notice('old',start-1);notice('old',start,OTHER);notice('rollover',start-100,MENTOR,start);
+ notice('on-time',end-1);notice('future',end);notice('legacy',start,MENTOR,null);
+ notice('test',start);
+ await writeConfig(f.env,'support_reply_preview_171','test');
+ card.run('missing',OTHER,'failed',null,iso(start),null);
+ const delivery=f.raw.prepare("INSERT INTO support_reply_delivery VALUES(?,?,?,'delivered',?,?)");
+ const relay=f.raw.prepare("INSERT INTO support_relay_jobs(source_key,ticket_id,user_id,manager_id,state,crm_message_id,created_at) VALUES(?,?,?,?,?,?,?)");
+ function answer(n,key,who,at,state='delivered'){
+   delivery.run(n,key,'100',iso(at),iso(at));relay.run('src'+n,key,'100',who,state,n,iso(at));
+ }
+ answer(1,'old',OTHER,start);
+ answer(2,'rollover',MENTOR,start+1);answer(3,'rollover',OTHER,start+2);
+ answer(4,'legacy',MENTOR,end);
+ answer(5,'on-time',MENTOR,end-1,'failed');
+ answer(6,'test',MENTOR,end-1);answer(7,'missing',OTHER,start);
+ const stats=await managerCounts(f.env,{start,end},await followupResponders(f.env));
+ assert.deepEqual({...stats.get(MENTOR)},{id:MENTOR,total:3,answered:1,earlier:0});
+ assert.deepEqual({...stats.get(OTHER)},{id:OTHER,total:3,answered:0,earlier:1});
+ await sendManagerReports(f.env,reportEnd+120000);
+ assert.match(reports(f).find(r=>r.chat_id===OTHER).text,/روزهای قبل · ۱/);
+ const next=await managerCounts(f.env,{start:end,end:end+86400000},await followupResponders(f.env));
+ assert.deepEqual({...next.get(MENTOR)},{id:MENTOR,total:1,answered:0,earlier:1});
+});
+
+test('report retries only explicit failures and skips ambiguous delivery on recovery',async t=>{
+ const f=await reportFixture(t);
+ f.control.failed.add(MENTOR);f.control.uncertain.add(OTHER);
+ assert.equal((await sendManagerReports(f.env,reportEnd)).sent,3);
+ f.control.failed.clear();f.control.uncertain.clear();f.calls.length=0;
+ await sendManagerReports(f.env,reportEnd+30000);assert.equal(reports(f).length,0);
+ await sendManagerReports(f.env,reportEnd+120000);
+ assert.deepEqual(reports(f).map(r=>r.chat_id),[MENTOR]);
+});
+
+test('disabled, unverified, foreign or revoked recipients cannot receive a manager report',async t=>{
+ const f=await reportFixture(t);
+ const allowed=await followupResponders(f.env);
+ await writeConfig(f.env,FOLLOWUP_MANAGERS_KEY,JSON.stringify([
+   {...allowed[1],verified_at:null},{...allowed[2],username:'foreign'},allowed[3],allowed[3],{...allowed[4],id:'-100123'}
+ ]));
+ const original=globalThis.fetch;
+ globalThis.fetch=async(url,init)=>{
+   if(url.endsWith('/getChatMember') && String(JSON.parse(init.body).user_id)===MENTOR)
+     await writeConfig(f.env,FOLLOWUP_MANAGERS_KEY,'[]');
+   return original(url,init);
+ };
+ await sendManagerReports(f.env,reportEnd);
+ assert.deepEqual(reports(f).map(r=>r.chat_id),[OWNER_ID]);
+ await writeConfig(f.env,FOLLOWUP_KEY,JSON.stringify({enabled:false}));
+ await sendManagerReports(f.env,reportEnd+86400000);
+ assert.equal(reports(f).length,1);
 });
