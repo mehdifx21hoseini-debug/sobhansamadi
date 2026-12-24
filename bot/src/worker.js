@@ -1,5 +1,5 @@
 import {qualitySchedule,qualityCounts,sendQualityReport,previewQuality} from './support/quality.js';
-import {MANAGER_REPORT_CRON,sendManagerReports,managerReportStatus} from './support/managerReport.js';
+import {MANAGER_REPORT_CRON,sendManagerReports,managerReportStatus,setManagerReportNames} from './support/managerReport.js';
 import { spotStatus } from "./spot/archive.js";
 import { sendQuestionReport } from './support/daily.js';
 import { dowNotice, goalsNotice } from "./broadcast/dowNotice.js";
@@ -162,7 +162,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-216-manager-report";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-217-private-report-names";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -926,6 +926,15 @@ async function handleAdmin(request, url, env) {
     if (request.method === 'GET') return json({build:BUILD,...await followupStatus(env)});
     if (request.method !== 'POST') return json({ok:false,error:'Method not allowed'},405);
     const action=url.searchParams.get('action');
+    if (action==='report-names') {
+      if (!env.ADMIN_KEY || request.headers.get('x-admin-key')!==env.ADMIN_KEY)
+        return json({ok:false,error:'Forbidden'},403);
+      let names;
+      try{names=await unpackNotice(env,url.searchParams.get('id'),url.searchParams.get('chunk'));}
+      catch{return json({ok:false,error:'Invalid private payload'},400);}
+      const result=await setManagerReportNames(env,names);
+      return json({build:BUILD,...result},result.ok?200:400);
+    }
     if (action==='quality-preview') return json({build:BUILD,...await previewQuality(env,url.searchParams)});
     if (action==='enable') return json({build:BUILD,...await activateFollowup(env)});
     if (action==='sweep') return json({build:BUILD,...await sweepFollowup(env)});

@@ -11,7 +11,7 @@ import {FOLLOWUP_KEY,FOLLOWUP_MANAGERS_KEY,followupManagers,followupResponders,r
 import {ensureSupportRoutes,rememberSupportRoute} from '../src/support/routes.js';
 import {enqueueSupportNotice,drainSupportNotices,supportConversationMiddleware,supportConversationCallback} from '../src/support/conversation.js';
 import {createBot} from '../src/bot.js';
-import {managerReportSlot,managerCounts,managerReportStatus,sendManagerReports,MANAGER_REPORT_CRON} from '../src/support/managerReport.js';
+import {managerReportSlot,managerCounts,managerReportStatus,sendManagerReports,setManagerReportNames,MANAGER_REPORT_CRON} from '../src/support/managerReport.js';
 import {refreshPrivateSupportCards,preparePrivateReplyTest,labelPreviousAnswer} from '../src/support/maintenance.js';
 import {supportCardParts,supportCaseReference} from '../src/support/cards.js';
 import {isCertAdmin} from '../src/owner.js';
@@ -668,6 +668,7 @@ test('upgrading the previous relay schema preserves legacy rows and tolerates an
 });
 
 const reportEnd=Date.parse('2026-12-24T14:00:00+03:30');
+const aliases={owner:'آرش',samadiforex1:'آرش',sbhnsmdd:'سینا',samadiforex5:'پارسا',samadiforex3:'علی رضا'};
 const reports=f=>f.calls.filter(c=>c.method==='sendMessage').map(c=>c.body);
 async function reportFixture(t){
  const f=await fixture(t);
@@ -708,7 +709,10 @@ test('one confirmed support ticket to five admins gives credit only to its sende
  await f.run(f.context(MENTOR,{replyTo:route.message_id,text:'Private response'}));
  assert.equal(f.raw.prepare('SELECT COUNT(delivered_at) AS n FROM support_notice_jobs').get().n,5);
  f.calls.length=0;
+ assert.deepEqual(await setManagerReportNames(f.env,aliases),{ok:true,verified:5});
  const status=await managerReportStatus(f.env,reportEnd);
+ assert.equal(status.personalized,5);
+ assert.doesNotMatch(JSON.stringify(status),/آرش|پارسا|سینا|علی رضا|samadiforex/);
  assert.equal(status.consistent,true);assert.equal(status.recipients,5);
  assert.equal(f.calls.length,0);
  await Promise.all(Array.from({length:10},()=>sendManagerReports(f.env,reportEnd)));
@@ -717,12 +721,15 @@ test('one confirmed support ticket to five admins gives credit only to its sende
  assert.equal(sends.length,5);assert.deepEqual(new Set(sends.map(r=>r.chat_id)),new Set(MANAGERS));
  for(const r of sends){
    assert.ok(r.protect_content && !r.reply_markup);
-   assert.ok(r.text.startsWith('سلام @'+f.control.identities.get(r.chat_id)+' عزیز'));
+   const ownName=aliases[r.chat_id===OWNER_ID?'owner':f.control.identities.get(r.chat_id)];
+   assert.ok(r.text.startsWith('سلام '+ownName+' عزیز'));
+   for(const other of Object.values(aliases))if(other!==ownName)assert.ok(!r.text.includes(other));
+   assert.ok(r.text.endsWith('ممنونم از همکاریت. سپاسگزارتم. 💚'));
    assert.match(r.text,/۱ پیام جدید/);
    assert.match(r.text,r.chat_id===MENTOR?/شما به ۱ مورد/:/پیام‌های جدید · ۰/);
    assert.match(r.text,/آقای حسینی/);
    assert.doesNotMatch(r.text,/Private|TCK|9000000|Synthetic/);
-   assert.equal(r.text.match(/@/g).length,1);
+   assert.doesNotMatch(r.text,/@/);
  }
 });
 
@@ -781,4 +788,52 @@ test('disabled, unverified, foreign or revoked recipients cannot receive a manag
  await writeConfig(f.env,FOLLOWUP_KEY,JSON.stringify({enabled:false}));
  await sendManagerReports(f.env,reportEnd+86400000);
  assert.equal(reports(f).length,1);
+});
+
+test('report names follow numeric accounts independently of list order and never add a recipient',async t=>{
+ const f=await reportFixture(t);
+ const team=await followupResponders(f.env);
+ assert.deepEqual(await setManagerReportNames(f.env,aliases),{ok:true,verified:5});
+ for(const bad of [{...aliases,outsider:'مینا'},{...aliases,owner:'@example'},{...aliases,sbhnsmdd:'سمیرا\nمینا'},{}])
+   assert.equal((await setManagerReportNames(f.env,bad)).ok,false);
+ const reordered=team.slice(1).reverse();
+ [reordered[0].username,reordered[1].username]=[reordered[1].username,reordered[0].username];
+ await writeConfig(f.env,FOLLOWUP_MANAGERS_KEY,JSON.stringify(reordered));
+ await sendManagerReports(f.env,reportEnd);
+ assert.equal(reports(f).length,5);
+ for(const r of reports(f)){
+   const name=aliases[r.chat_id===OWNER_ID?'owner':f.control.identities.get(r.chat_id)];
+   assert.ok(r.text.startsWith('سلام '+name+' عزیز'));
+   assert.ok(r.text.endsWith('سپاسگزارتم. 💚'));
+ }
+ assert.equal(f.calls.filter(c=>c.method==='getChat').length,0);
+});
+
+test('stored names cannot restore a revoked account, include students or change reply-only roles',async t=>{
+ const f=await reportFixture(t);
+ const team=await followupResponders(f.env);
+ await setManagerReportNames(f.env,aliases);
+ const allowed=team.slice(1).filter(m=>m.id!==MENTOR);
+ await writeConfig(f.env,FOLLOWUP_MANAGERS_KEY,JSON.stringify([...allowed,
+   {id:USERS[0],username:'student',verified_at:'yes'},
+   {id:USERS[1],username:'samadiforex5'}]));
+ assert.equal((await setManagerReportNames(f.env,aliases)).ok,false);
+ await sendManagerReports(f.env,reportEnd);
+ assert.deepEqual(new Set(reports(f).map(r=>r.chat_id)),new Set([OWNER_ID,...allowed.map(m=>m.id)]));
+ assert.ok(!f.calls.some(c=>[MENTOR,...USERS].includes(c.body.user_id)));
+ assert.ok(!isOwner({from:{id:Number(OTHER)}}));
+});
+
+test('missing private names and unauthorized updates fall back safely without Telegram handles',async t=>{
+ const f=await reportFixture(t);
+ const worker=(await import('../src/worker.js')).default;
+ const url='https://test.example/admin/support-followup?action=report-names';
+ for(const [headers,status] of [[{},[401,403]], [{"x-admin-key":"synthetic"},[400]]]){
+   const res=await worker.fetch(new Request(url,{method:'POST',headers}),{...f.env,ADMIN_KEY:'synthetic'},{});
+   assert.ok(status.includes(res.status),'unexpected HTTP '+res.status);
+ }
+ assert.equal(f.calls.length,0);
+ await sendManagerReports(f.env,reportEnd);
+ assert.equal(reports(f).length,5);
+ assert.ok(reports(f).every(r=>r.text.startsWith('سلام همکار عزیز') && !r.text.includes('@')));
 });
