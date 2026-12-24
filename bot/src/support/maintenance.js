@@ -1,11 +1,12 @@
 import {followupManagers,followupResponders,ensureFollowupSchema} from './followup.js';
 import {ensureSupportRoutes,rememberSupportRoute,waitSupportSlot} from './routes.js';
-import {supportCardParts,supportReplyKeyboard} from './cards.js';
+import {supportCardParts,supportReplyKeyboard,supportCaseReference} from './cards.js';
 import {readConfig,writeConfig} from '../content/channel.js';
 import {memberFetch} from '../channelMembership.js';
 import {createSupportTicket} from '../db.js';
 import {OWNER_ID} from '../owner.js';
 import {drainSupportNotices} from './conversation.js';
+import {answeredSupportKeyboard,deliveredSupportReply,drainAnsweredSupportCards,responderLabel} from './completion.js';
 
 const CURSOR='support_private_cards_v171_cursor';
 async function telegram(env,method,body){
@@ -52,7 +53,9 @@ export async function refreshPrivateSupportCards(env){
       || await env.DB.prepare('SELECT * FROM support_tickets WHERE ticket_id=?').bind(card.ticket_id).first();
     if(!t){failed++;break;}
     const canReply=responders.has(card.recipient_id),parts=await supportCardParts(t,{canReply});
-    const markup=canReply && parts.length===1?supportReplyKeyboard(card.nonce):{inline_keyboard:[]};
+    const delivered=await deliveredSupportReply(env,card.ticket_id);
+    const keyboard=delivered?answeredSupportKeyboard(card.nonce,delivered.manager_label):supportReplyKeyboard(card.nonce);
+    const markup=canReply && parts.length===1?keyboard:{inline_keyboard:[]};
     let response;
     try{
       response=await telegram(env,'editMessageText',{chat_id:card.recipient_id,message_id:card.message_id,
@@ -69,7 +72,7 @@ export async function refreshPrivateSupportCards(env){
     if(!missing){
       for(let i=1;i<parts.length;i++){
         const out=await telegram(env,'sendMessage',{chat_id:card.recipient_id,text:parts[i],protect_content:true,
-          ...(canReply && i===parts.length-1?{reply_markup:supportReplyKeyboard(card.nonce)}:{})});
+          ...(canReply && i===parts.length-1?{reply_markup:keyboard}:{})});
         if(!out.ok || !out.result?.message_id){failed++;break;}
         await rememberSupportRoute(env,card.recipient_id,out.result.message_id,'manager',card.user_id,t.ticket_id,t.created_at,card.nonce);
       }
@@ -102,4 +105,36 @@ export async function preparePrivateReplyTest(env){
   const result=await drainSupportNotices(env);
   const counts=await env.DB.prepare(`SELECT state,COUNT(*) n FROM support_notice_jobs WHERE ticket_id=? GROUP BY state`).bind(ticketId).all();
   return{ok:true,preview:true,...result,states:counts.results};
+}
+
+// Repair one pre-upgrade ticket, identified by the opaque reference printed
+// on staff cards. Never accept a responder, recipient or message ID as input.
+export async function labelPreviousAnswer(env,reference){
+  if(typeof reference!=='string'||!/^SUP-[a-f0-9]{16}$/.test(reference))return {ok:false,reason:'invalid_reference'};
+  await ensureSupportRoutes(env);await ensureFollowupSchema(env);
+  const {results}=await env.DB.prepare(`SELECT ticket_id FROM support_relay_jobs
+    WHERE state='delivered' ORDER BY rowid DESC LIMIT 250`).all();
+  let ticketId;
+  for(const row of results||[]){
+    if(await supportCaseReference(row.ticket_id)===reference){ticketId=row.ticket_id;break;}
+  }
+  if(!ticketId)return {ok:false,reason:'not_found'};
+  const reply=await deliveredSupportReply(env,ticketId);
+  if(!reply?.manager_id || !(await followupManagers(env)).some(m=>m.id===reply.manager_id))
+    return {ok:false,reason:'unverified_responder'};
+  if(!reply.manager_label){
+    const chat=await telegram(env,'getChat',{chat_id:reply.manager_id});
+    const label=chat.ok && chat.result?.type==='private' && String(chat.result.id)===reply.manager_id &&
+      !chat.result.is_bot && responderLabel(chat.result);
+    if(!label)return {ok:false,reason:'profile_unavailable'};
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE support_relay_jobs SET manager_label=? WHERE ticket_id=? AND crm_message_id=?
+        AND state='delivered' AND manager_id=? AND manager_label IS NULL`)
+        .bind(label,ticketId,reply.message_id,reply.manager_id),
+      env.DB.prepare(`UPDATE support_card_updates SET state='pending',next_try_ms=0,attempts=0
+        WHERE ticket_id=? AND nonce IS NOT NULL AND state='done' AND changes()=1`).bind(ticketId),
+    ]);
+  }
+  const counts=await drainAnsweredSupportCards(env,Date.now(),ticketId,{reportsOnly:true});
+  return {ok:true,attempted:counts.attempted,updated:counts.updated,failed:counts.failed,missing:counts.missing};
 }

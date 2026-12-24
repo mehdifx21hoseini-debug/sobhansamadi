@@ -7,7 +7,7 @@ import { approvedRelease, releasePreviewStatus, sendReleaseOwnerPreview } from "
 import {FOLLOWUP_CRON,activateFollowup,followupStatus,sweepFollowup,resolveFollowupManagers,registerFollowupManagers} from './support/followup.js';
 import {drainSupportNotices} from './support/conversation.js';
 import {drainAnsweredSupportCards,reconcileAnsweredSupportCards} from './support/completion.js';
-import {refreshPrivateSupportCards,preparePrivateReplyTest} from './support/maintenance.js';
+import {refreshPrivateSupportCards,preparePrivateReplyTest,labelPreviousAnswer} from './support/maintenance.js';
 import { expertVideoStatus } from "./content/expertVideo.js";
 import {businessStudentStatus} from './businessStudent/operations.js';
 import {archiveInventory,upgradeRegisteredArchives,selfTestArchive,ARCHIVE_REQUIRED_UPDATES} from './studentImport/archiveOperations.js';
@@ -161,7 +161,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-214-goals-notice";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-215-support-responder";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -930,6 +930,10 @@ async function handleAdmin(request, url, env) {
     if (action==='register-managers') return json({build:BUILD,...await registerFollowupManagers(env)});
     if (action==='refresh-cards') return json({build:BUILD,...await refreshPrivateSupportCards(env)});
     if (action==='preview-reply-test') return json({build:BUILD,...await preparePrivateReplyTest(env)});
+    if (action==='label-previous-answer') {
+      const ref=await unpackNotice(env,url.searchParams.get('id'),url.searchParams.get('chunk'));
+      return json({build:BUILD,...await labelPreviousAnswer(env,ref)});
+    }
     if (action==='complete-answered-cards') return json({build:BUILD,...await reconcileAnsweredSupportCards(env)});
     return json({ok:false,error:'Unknown action'},400);
   }

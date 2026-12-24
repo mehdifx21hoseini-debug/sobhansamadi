@@ -1,4 +1,4 @@
-import {defineSchema} from '../schemaGate.js';
+import {addMissingColumns,defineSchema} from '../schemaGate.js';
 const DDL=[
   `CREATE TABLE IF NOT EXISTS support_message_routes (
     recipient_id TEXT NOT NULL,message_id INTEGER NOT NULL,kind TEXT NOT NULL,
@@ -23,9 +23,12 @@ const DDL=[
     next_try_ms INTEGER NOT NULL DEFAULT 0,lease_until INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(recipient_id,message_id))`,
   `CREATE INDEX IF NOT EXISTS idx_support_card_updates_due ON support_card_updates(state,next_try_ms)`,
+  `CREATE INDEX IF NOT EXISTS idx_support_relay_delivery ON support_relay_jobs(crm_message_id)`,
 ];
-export const ensureSupportRoutes=defineSchema('support_conversation',DDL,async env=>{
+const migrations=['ALTER TABLE support_relay_jobs ADD COLUMN manager_label TEXT'];
+export const ensureSupportRoutes=defineSchema('support_conversation',[...DDL,...migrations],async env=>{
   for(const sql of DDL)await env.DB.prepare(sql).run();
+  await addMissingColumns(env,migrations);
 });
 export async function rememberSupportRoute(env,recipient,message,kind,user,ticket,cutoff,nonce=null){
   await ensureSupportRoutes(env);

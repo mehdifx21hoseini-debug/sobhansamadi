@@ -11,11 +11,11 @@ import {FOLLOWUP_KEY,FOLLOWUP_MANAGERS_KEY,followupManagers,followupResponders,r
 import {ensureSupportRoutes,rememberSupportRoute} from '../src/support/routes.js';
 import {enqueueSupportNotice,drainSupportNotices,supportConversationMiddleware,supportConversationCallback} from '../src/support/conversation.js';
 import {createBot} from '../src/bot.js';
-import {refreshPrivateSupportCards,preparePrivateReplyTest} from '../src/support/maintenance.js';
-import {supportCardParts} from '../src/support/cards.js';
+import {refreshPrivateSupportCards,preparePrivateReplyTest,labelPreviousAnswer} from '../src/support/maintenance.js';
+import {supportCardParts,supportCaseReference} from '../src/support/cards.js';
 import {isCertAdmin} from '../src/owner.js';
 import {isInvestorAdmin} from '../src/studentImport/archiveAccess.js';
-import {drainAnsweredSupportCards,reconcileAnsweredSupportCards} from '../src/support/completion.js';
+import {drainAnsweredSupportCards,reconcileAnsweredSupportCards,deliveredSupportReply,responderLabel} from '../src/support/completion.js';
 
 const MENTOR='6436689555',OTHER='6929332443',OBSERVERS=[OWNER_ID,'6741468260',OWNER_IDS[1]],MANAGERS=[...OBSERVERS,MENTOR,OTHER];
 const USERS=Array.from({length:10},(_,i)=>String(900000000+i));
@@ -48,7 +48,7 @@ async function fixture(t){
  };
  t.after(()=>{globalThis.fetch=original;raw.close()});
  const context=(id,{replyTo,text='Synthetic answer',messageId=seq++,callback,chat=id,type='private'}={})=>{
-  const c={env,from:{id:Number(id),username:'synthetic',first_name:'Synthetic'},chat:{id:Number(chat),type},
+  const c={env,from:{id:Number(id),username:control.identities.get(String(id))||'synthetic',first_name:'Synthetic'},chat:{id:Number(chat),type},
    message:{message_id:messageId,text,...(replyTo?{reply_to_message:{message_id:replyTo}}:{})},answers:[],edits:[],
    reply:async(text,extra={})=>{const r=await fetch('https://api.telegram.org/botSynthetic/sendMessage',{body:JSON.stringify({chat_id:id,text,...extra})});return(await r.json()).result},
    answerCallbackQuery:async answer=>c.answers.push(answer),editMessageReplyMarkup:async data=>c.edits.push(data)};
@@ -302,7 +302,7 @@ test('confirmed reply marks all five staff reports answered without changing the
  assert.deepEqual(new Set(edits.map(c=>c.body.chat_id)),new Set(MANAGERS));
  for(const c of edits){
   assert.ok(routes.some(r=>r.recipient_id===c.body.chat_id&&r.message_id===c.body.message_id));
-  assert.ok(c.body.reply_markup.inline_keyboard.flat().every(b=>b.text==='✅ پاسخ داده شد'&&b.callback_data.startsWith('SUPANSWERED:')));
+  assert.ok(c.body.reply_markup.inline_keyboard.flat().every(b=>b.text==='✅ توسط (@samadiforex5) پاسخ داده شد'&&b.callback_data.startsWith('SUPANSWERED:')));
  }
  assert.ok(!f.calls.some(c=>c.method==='editMessageText'||c.method==='deleteMessage'));
  const student=f.raw.prepare("SELECT * FROM support_message_routes WHERE kind='student' AND ticket_id=?").get(id);
@@ -313,6 +313,11 @@ test('confirmed reply marks all five staff reports answered without changing the
  assert.equal(f.calls.length,before,'stale button never opens a new answer draft');
  const badge=f.context(OTHER,{replyTo:other.message_id,callback:'SUPANSWERED:'+other.nonce});
  await supportConversationCallback(badge);assert.match(badge.answers[0].text,/قبلاً ارسال/);
+ for(const c of [click,badge]){
+  assert.match(c.answers[0].text,/توسط \(@samadiforex5\) پاسخ داده شد/);
+  assert.equal(c.edits[0].reply_markup.inline_keyboard[0][0].text,'✅ توسط (@samadiforex5) پاسخ داده شد');
+ }
+ assert.ok(!JSON.stringify(f.calls.filter(c=>c.body.chat_id===USERS[0])).includes('samadiforex5'));
  await f.run(f.context(OTHER,{replyTo:other.message_id,text:'A second answer must not be sent'}));
  assert.equal(f.calls.filter(c=>c.method==='copyMessage').length,1);
 });
@@ -340,9 +345,11 @@ test('answer controls synchronize by exact case, recover after an edit failure, 
  const secondIds=new Set(f.raw.prepare('SELECT message_id FROM support_message_routes WHERE ticket_id=?').all(second).map(r=>r.message_id));
  assert.ok(!f.calls.some(c=>c.method.startsWith('edit')&&secondIds.has(c.body.message_id)));
  assert.equal(f.raw.prepare("SELECT state FROM support_card_updates WHERE recipient_id=? AND ticket_id=?").get(OTHER,first).state,'pending');
- f.control.editFailed.clear();f.calls.length=0;
+ f.control.editFailed.clear();f.calls.length=0;f.control.identities.set(MENTOR,'ChangedAfterAnswer');
  assert.equal((await drainAnsweredSupportCards(f.env,Date.now()+3600000)).updated,1);
  assert.equal(f.calls.filter(c=>c.method==='editMessageReplyMarkup').length,1);
+ assert.equal(f.calls.find(c=>c.method==='editMessageReplyMarkup').body.reply_markup.inline_keyboard[0][0].text,
+   '✅ توسط (@samadiforex5) پاسخ داده شد');
  assert.equal((await drainAnsweredSupportCards(f.env,Date.now()+3600000)).updated,0);
  const old=f.raw.prepare('SELECT * FROM support_message_routes WHERE recipient_id=? AND ticket_id=?').get(OTHER,first);
  await rememberSupportRoute(f.env,OTHER,9876543,'manager',USERS[0],first,old.cutoff_at,'f'.repeat(12));
@@ -361,7 +368,7 @@ test('historical delivered replies and late drafts are reconciled without resend
  assert.ok(!f.calls.some(c=>c.method==='copyMessage'));
  await rememberSupportRoute(f.env,OTHER,9876542,'manager',USERS[0],id,route.cutoff_at);
  f.calls.length=0;assert.equal((await drainAnsweredSupportCards(f.env)).updated,1);
- const draft=f.calls.find(c=>c.method==='editMessageText');assert.ok(draft.body.text.includes('پاسخ این پرونده'));
+ const draft=f.calls.find(c=>c.method==='editMessageText');assert.ok(draft.body.text.includes('توسط (@samadiforex5) پاسخ داده شد'));
  assert.equal(draft.body.message_id,9876542);
 });
 
@@ -572,4 +579,89 @@ test('unconfirmed reply only pauses queued notices briefly, failed delivery rest
  f.raw.exec("UPDATE support_reply_delivery SET status='failed'");
  assert.equal((await drainSupportNotices(f.env,now+180000)).sent,1);
  assert.equal((await sweepFollowup(f.env,now+180000)).sent,0);
+});
+
+test('the successful sender is shown on all five private cards, including the owner and reply-only roles',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ for(const [i,manager] of MANAGERS.entries()){
+  const id=await f.add(USERS[i]);await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+  const route=f.raw.prepare('SELECT * FROM support_message_routes WHERE recipient_id=? AND ticket_id=?').get(manager,id);
+  const c=f.context(manager,{replyTo:route.message_id});
+  if(i===2){delete c.message.text;c.message.document={file_id:'document'};}
+  f.calls.length=0;await f.run(c);
+  const edits=f.calls.filter(c=>c.method==='editMessageReplyMarkup');
+  assert.equal(edits.length,5);
+  assert.deepEqual(new Set(edits.map(c=>c.body.chat_id)),new Set(MANAGERS));
+  const name=f.control.identities.get(manager);
+  for(const e of edits){
+   const b=e.body.reply_markup.inline_keyboard[0][0];
+   assert.equal(b.text,'✅ توسط (@'+name+') پاسخ داده شد');
+   assert.match(b.callback_data,/^SUPANSWERED:[0-9a-f]{12}$/);
+  }
+  const out=f.calls.filter(c=>c.method==='copyMessage');
+  assert.equal(out.length,1);assert.equal(out[0].body.chat_id,USERS[i]);
+  assert.ok(!JSON.stringify(out[0].body.reply_markup).includes(name));
+ }
+});
+
+test('only the confirmed sender gets credit after failure and a simultaneous reply',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const id=await f.add();await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const respond=manager=>f.run(f.context(manager,{replyTo:f.raw.prepare(
+  "SELECT message_id FROM support_message_routes WHERE recipient_id=? AND ticket_id=?").get(manager,id).message_id}));
+ f.control.failed.add(USERS[0]);await respond(MENTOR);f.control.failed.clear();f.calls.length=0;
+ assert.equal(await deliveredSupportReply(f.env,id),null);
+ await Promise.all([respond(OTHER),respond(OWNER_ID)]);
+ const sent=f.calls.filter(c=>c.method==='copyMessage');assert.equal(sent.length,1);
+ const expected='@'+f.control.identities.get(sent[0].body.from_chat_id);
+ const record=await deliveredSupportReply(f.env,id);
+ assert.equal(record.manager_label,expected);assert.equal(record.manager_id,sent[0].body.from_chat_id);
+ assert.equal(f.calls.filter(c=>c.method==='editMessageReplyMarkup' &&
+  c.body.reply_markup.inline_keyboard[0][0].text==='✅ توسط ('+expected+') پاسخ داده شد').length,5);
+});
+
+test('display name fallback is safe, and a stale reply cannot replace the author or re-open a case',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const id=await f.add();await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const route=who=>f.raw.prepare('SELECT * FROM support_message_routes WHERE recipient_id=? AND ticket_id=?').get(who,id);
+ const ctx=f.context(OWNER_ID,{replyTo:route(OWNER_ID).message_id});
+ ctx.from={id:Number(OWNER_ID),first_name:'مهدی',last_name:'حسینی'};
+ await f.run(ctx);assert.equal((await deliveredSupportReply(f.env,id)).manager_label,'مهدی حسینی');
+ f.calls.length=0;
+ await f.run(f.context(OTHER,{replyTo:route(OTHER).message_id}));
+ assert.equal(f.calls.some(c=>c.method==='copyMessage'),false);
+ assert.match(f.calls.at(-1).body.text,/توسط \(مهدی حسینی\) پاسخ داده شد/);
+ assert.equal(responderLabel({id:7777,first_name:'\u202E\n+55555'}),null);
+ assert.equal(responderLabel({username:'invalid@id',first_name:'Samadi\nForex'}),'Samadi Forex');
+ assert.equal(responderLabel({username:'Hello_24',first_name:'Wrong'}),'@Hello_24');
+ const stolen=f.context(USERS[0],{replyTo:route(OTHER).message_id,callback:'SUPANSWERED:'+route(OTHER).nonce});
+ await supportConversationCallback(stolen);
+ assert.ok(!JSON.stringify(stolen.answers).includes('مهدی'));assert.equal(stolen.edits.length,0);
+});
+
+test('one old ticket is labelled by the confirmed sender ID only, with no student delivery or new notifications',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ const id=await f.add();await enqueueSupportNotice(f.env,id);await drainSupportNotices(f.env);
+ const route=f.raw.prepare('SELECT * FROM support_message_routes WHERE recipient_id=? AND ticket_id=?').get(OWNER_ID,id);
+ await f.run(f.context(OWNER_ID,{replyTo:route.message_id}));
+ f.raw.exec('UPDATE support_relay_jobs SET manager_label=NULL');f.calls.length=0;
+ const ref=await supportCaseReference(id);
+ assert.equal((await labelPreviousAnswer(f.env,'not-a-reference')).ok,false);
+ assert.equal((await labelPreviousAnswer(f.env,await supportCaseReference('different'))).ok,false);
+ assert.equal(f.calls.length,0);
+ const result=await labelPreviousAnswer(f.env,ref);
+ assert.deepEqual(result,{ok:true,attempted:5,updated:5,missing:0,failed:0});
+ const edits=f.calls.filter(c=>c.method==='editMessageReplyMarkup');
+ assert.deepEqual(new Set(edits.map(c=>c.body.chat_id)),new Set(MANAGERS));
+ for(const edit of edits)assert.equal(edit.body.reply_markup.inline_keyboard[0][0].text,'✅ توسط (@Mehdi21fx) پاسخ داده شد');
+ assert.ok(!f.calls.some(c=>['sendMessage','copyMessage','deleteMessage'].includes(c.method)));
+ assert.equal((await labelPreviousAnswer(f.env,ref)).attempted,0);
+});
+
+test('upgrading the previous relay schema preserves legacy rows and tolerates another cold start',async t=>{
+ const f=await fixture(t);
+ f.raw.exec("ALTER TABLE support_relay_jobs DROP COLUMN manager_label; INSERT INTO support_relay_jobs(source_key,ticket_id,user_id,manager_id,state,created_at) VALUES('test','legacy','1','2','delivered','2026-01-01')");
+ for(let i=0;i<2;i++)await ensureSupportRoutes({...f.env,DB:{...f.env.DB}});
+ const old=f.raw.prepare('SELECT manager_id,manager_label FROM support_relay_jobs WHERE source_key=?').get('test');
+ assert.equal(old.manager_id,'2');assert.equal(old.manager_label,null);
 });
