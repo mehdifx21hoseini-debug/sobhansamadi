@@ -25,7 +25,10 @@ const DDL=[
   `CREATE INDEX IF NOT EXISTS idx_support_card_updates_due ON support_card_updates(state,next_try_ms)`,
   `CREATE INDEX IF NOT EXISTS idx_support_relay_delivery ON support_relay_jobs(crm_message_id)`,
 ];
-const migrations=['ALTER TABLE support_relay_jobs ADD COLUMN manager_label TEXT'];
+const migrations=[
+  'ALTER TABLE support_relay_jobs ADD COLUMN manager_label TEXT',
+  'ALTER TABLE support_notice_jobs ADD COLUMN delivered_at TEXT',
+];
 export const ensureSupportRoutes=defineSchema('support_conversation',[...DDL,...migrations],async env=>{
   for(const sql of DDL)await env.DB.prepare(sql).run();
   await addMissingColumns(env,migrations);

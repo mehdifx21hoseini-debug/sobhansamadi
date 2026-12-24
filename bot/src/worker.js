@@ -1,4 +1,5 @@
 import {qualitySchedule,qualityCounts,sendQualityReport,previewQuality} from './support/quality.js';
+import {MANAGER_REPORT_CRON,sendManagerReports,managerReportStatus} from './support/managerReport.js';
 import { spotStatus } from "./spot/archive.js";
 import { sendQuestionReport } from './support/daily.js';
 import { dowNotice, goalsNotice } from "./broadcast/dowNotice.js";
@@ -161,7 +162,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-215-support-responder";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-216-manager-report";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -917,6 +918,7 @@ async function handleAdmin(request, url, env) {
       const counts=await qualityCounts(env,{start:end-86400000,end});
       return json({build:BUILD,enabled:current.enabled,mode:current.mode,reminders:current.reminders,
         recipients_count:current.recipients_count,report:qualitySchedule,
+        manager_report:current.enabled?await managerReportStatus(env,end):null,
         totals_consistent:counts.direct+counts.uncertain+counts.context+counts.human+counts.outside===counts.total});
     }
     if (request.method === 'GET' && url.searchParams.get('action')==='resolve')
@@ -2307,6 +2309,14 @@ export default {
     // همپوشانیِ زمانی (مثلاً دقیقه‌ی صفر که هم `*/5` و هم `*/10` را
     // برمی‌انگیزد) اشتباه نمی‌شود.
     const cron = event && event.cron ? event.cron : "";
+
+    // The daily report runs separately from economic deliveries. The support
+    // sweep can recover a missed trigger or rejected send for each recipient.
+    if(cron===MANAGER_REPORT_CRON || cron===FOLLOWUP_CRON){
+      ctx.waitUntil(sendManagerReports(env,event.scheduledTime||Date.now())
+        .catch(()=>console.error('Private support report failed')));
+      if(cron===MANAGER_REPORT_CRON)return;
+    }
 
     // The existing ten-minute tick covers 11:30 UTC. The separate support
     // tick is a fallback and shares the same per-day claim, away from news.

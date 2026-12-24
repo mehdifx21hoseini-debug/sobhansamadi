@@ -16,9 +16,9 @@ export const answeredSupportKeyboard=(key,label)=>({inline_keyboard:[[{text:answ
 
 // Use the first confirmed delivery of this exact ticket. A failed attempt,
 // another case for this student or a later click must not change authorship.
-const firstDelivery=ticket=>`SELECT message_id FROM support_reply_delivery WHERE ticket_id=${ticket} AND status='delivered'
+export const firstDelivery=ticket=>`SELECT message_id FROM support_reply_delivery WHERE ticket_id=${ticket} AND status='delivered'
   ORDER BY delivered_at,message_id LIMIT 1`;
-const joinRelay=`LEFT JOIN support_relay_jobs j ON j.crm_message_id=d.message_id
+export const joinRelay=`LEFT JOIN support_relay_jobs j ON j.crm_message_id=d.message_id
   AND j.ticket_id=d.ticket_id AND j.user_id=d.telegram_user_id AND j.state='delivered'`;
 export async function deliveredSupportReply(env,ticketId){
   await ensureSupportRoutes(env);await ensureFollowupSchema(env);
