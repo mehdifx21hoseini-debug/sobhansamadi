@@ -1,0 +1,76 @@
+name: Release Academy Worker from main
+on:
+  push:
+    branches: [main]
+    paths: ['bot/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+  checks: read
+concurrency:
+  group: academy-production-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish only the latest main bot tree to Workers Builds
+        id: publish
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          target='heads/claude/sleepy-curie-mygu0v'
+          src=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
+          parent=$(gh api "$repo/git/ref/$target" --jq .object.sha)
+          bot_tree() {
+            gh api "$repo/git/trees/$1" --jq '.tree[] | select(.path=="bot" and .type=="tree") | .sha'
+          }
+          bot=$(bot_tree "$src")
+          [[ "$bot" =~ ^[a-f0-9]{40}$ ]]
+          build=$(gh api "$repo/contents/bot/src/worker.js?ref=$src" -H 'Accept: application/vnd.github.raw+json' |
+            sed -n 's/^const BUILD = "\([^"]*\)";.*/\1/p')
+          [[ "$build" =~ ^[a-zA-Z0-9+._-]+$ ]]
+          if [[ "$bot" == "$(bot_tree "$parent")" ]]; then
+            echo "Production branch already contains bot from $src"
+            commit=$parent
+          else
+            base=$(gh api "$repo/git/commits/$parent" --jq .tree.sha)
+            tree=$(jq -n --arg base "$base" --arg bot "$bot" \
+              '{base_tree:$base,tree:[{path:"bot",type:"tree",mode:"040000",sha:$bot}]}' |
+              gh api "$repo/git/trees" --input - --jq .sha)
+            commit=$(gh api "$repo/git/commits" -f message="Release bot from main $src" \
+              -f tree="$tree" -f "parents[]=$parent" --jq .sha)
+            [[ "$(bot_tree "$commit")" == "$bot" ]]
+            gh api -X PATCH "$repo/git/refs/$target" -f sha="$commit" -F force=false --jq .object.sha
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+      - name: Check Workers Builds and live Worker
+        env:
+          SHA: ${{ steps.publish.outputs.commit }}
+          BUILD: ${{ steps.publish.outputs.build }}
+        run: |
+          set -euo pipefail
+          for i in {1..55}; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs" \
+              --jq '[.check_runs[] | select(.app.slug=="cloudflare-workers-and-pages" and .name=="Workers Builds: sobhansamadi")][0] | .conclusion // .status // "waiting"')
+            echo "Cloudflare $result"
+            case "$result" in
+              success)
+                live=$(curl -fsS --max-time 8 "https://sobhansamadi.mehdifx21hoseini.workers.dev/health?release=$SHA-$i" || true)
+                if [[ "$live" == "ok $BUILD" ]]; then
+                  echo "Live $BUILD"
+                  exit 0
+                fi ;;
+              waiting|queued|in_progress|pending) ;;
+              *) exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Could not confirm production $BUILD"
+          exit 1
