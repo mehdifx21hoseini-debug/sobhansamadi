@@ -1,3 +1,4 @@
+import { SUPPORT_INTRO_TEXT } from '../content/defaults.js';
 import {policies} from './academyPolicies.js';
 // Approved academy copy only. Do not index context rules or personal follow-ups.
 export const answers = [
@@ -265,7 +266,7 @@ export const answers = [
     "route": "context_rule",
     "category": "مکالمه و پیگیری",
     "question": "کاربر فقط دستور پشتیبانی رو زده. گفتگو چطور شروع بشه؟",
-    "answer": "من اینجا هستم 🌹\nاگر سؤالی دارید، بفرمایید."
+    "answer": SUPPORT_INTRO_TEXT
   }
 ];
 export const generalAnswers = answers.filter(x => x.route === "kb_candidate");

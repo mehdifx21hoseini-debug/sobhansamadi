@@ -172,7 +172,7 @@ export const ABOUT_US_MENU_TEXT = [
 ].join("\n");
 
 export const SUPPORT_INTRO_TEXT =
-  "من اینجا هستم 🌹\nاگر سؤالی دارید، بفرمایید.";
+  "سلام بزرگوار، وقتتون بخیر 🌹\nبفرمایید، چطور می‌تونم راهنمایی‌تون کنم؟";
 
 export const PSY_VOICES_INTRO_TEXT = [
   "🎧 روانشناسی معامله‌گری",
