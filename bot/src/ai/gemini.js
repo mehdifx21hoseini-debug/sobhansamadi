@@ -1,3 +1,4 @@
+import {splitFaqPrompt,maskFaqText} from "./prompt.js";
 // تماس مستقیم با Gemini، بدون واسطه.
 //
 // در n8n این کار با نودهای langchain انجام می‌شد. آن نودها فقط یک لایه‌ی
@@ -197,7 +198,8 @@ export async function generateStructured(env, systemPrompt, userText, schema, te
 }
 
 export function generateAnswer(env, systemPrompt, question) {
-  return generateStructured(env, systemPrompt, question, RESPONSE_SCHEMA);
+  const {instructions,history}=splitFaqPrompt(systemPrompt);
+  return generateStructured(env, instructions, (history || '') + maskFaqText(question), RESPONSE_SCHEMA);
 }
 
 // One bounded request for an academy public channel recording. Do not retry

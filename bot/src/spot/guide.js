@@ -128,6 +128,23 @@ export function spotAnswer(question, previous) {
     ...policy("",""),
     answer:[greeting,"اگه گوشی‌تون اندرویده، می‌تونید دوره رو با اسپات‌پلیر ببینید و نیازی به کامپیوتر ندارید. برای آیفون و نسخهٔ وب لایسنس صادر نمی‌کنیم.",agent].join("\n\n"),
   };
+  const replaced = /(?:لپ ?تاپ|دستگاه|سیستم|مک ?بوک|کامپیوتر).{0,35}(?:عوض|تعویض|جدید|خریدم)|(?:عوض|تعویض).{0,14}(?:لپ ?تاپ|سیستم)/.test(input);
+  const missing = /دوره.{0,30}(?:نمیاره|نمایش نمی|نمیبینم|نشون نمی)/.test(input);
+  if (!restricted && (explicit || recent || license.test(input) || course) &&
+      (replaced || missing || (recent && previous.subject==="restore" && device && !explicit)) &&
+      !/دفعات مجاز|سقف فعال|خطای? ?[0-9]/.test(input)) {
+    if (recent && previous.subject==="restore" && !/شکایت|پیگیری|جواب|پاسخ/.test(input)) {
+      if(missing) return {answer:'متوجه شدم که دوره در فهرست نیست. به پشتیبانی لایسنس بگید دوره در فهرست نمایش داده نمی‌شه. اگر خطایی ندارید، متن خطا لازم نیست.',
+        reason:'spotplayer',intent:'spotplayer',needsHuman:false,licenseContact:true,context:previous};
+      if(device==='mac')return {answer:previous.platform==='mac'?'مک‌بوک رو گفتید، ممنون. برای پیگیری دسترسی از دکمهٔ پشتیبانی لایسنس همین پیام استفاده کنید.':'مک پشتیبانی می‌شه. برای بازیابی دوره، تغییر دستگاه به مک رو به پشتیبانی لایسنس اطلاع بدید.',
+        reason:'spotplayer',intent:'spotplayer',needsHuman:false,licenseContact:true,context:{...previous,platform:device}};
+      return {answer:'برای پیگیری همون دسترسی، به @samadiforex بگید دستگاه تغییر کرده یا دوره نمایش داده نمی‌شه. اگر پیام خطایی نمی‌بینید، نیازی به فرستادن خطا نیست.',
+        reason:'spotplayer',intent:'spotplayer',needsHuman:false,licenseContact:true,context:previous};
+    }
+    return {answer:'برای بررسی دسترسی دوره روی دستگاه جدید یا نمایش‌ندادن دوره، لطفاً به پشتیبانی لایسنس پیام بدید.\n@samadiforex',
+      reason:'spotplayer',intent:'spotplayer',needsHuman:true,licenseContact:true,
+      context:{subject:"restore",platform:device || previous?.platform,until:Date.now()+600000}};
+  }
   const followup = recent && (device || /^(?:دانلود شبانه|ادامه پخش|تغییر محل ذخیره|تنظیمات|انتقال فایل|ریست|خطا|ارور|کد|[0-9]|حل نشد|نشد|هنوز|ویدیو|فیلم|anydesk|تیم ویور|چطوری|چجوری|روش نصب)/.test(input));
   const accessQuestion = restricted && input.length<150 &&
     (/نصب|نسخه|پشتیبانی|فعال ?سازی|می ?شه|می ?تون|چطور|چیکار|چه کار|دارم|دسترسی|تحت ?وب|فیلم.*ببین/.test(input)
