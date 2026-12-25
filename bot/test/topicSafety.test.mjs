@@ -45,3 +45,22 @@ test('platform follow-up and product downloads',()=>{
  assert.match(topicReply('نصب نمیشه ارور میده',h('متاتریدر ۵'),now).answer,/متاتریدر ۵/);
  assert.equal(topicReply('اسپات پلیر نصب نمیشه ارور میده',h('متاتریدر ۵'),now),null);
 });
+
+import {answerQuestion} from '../src/support.js';
+import {memory,message} from './labMemory.mjs';
+
+for (const [label,previous,question,required,forbidden] of [
+  ['Half protection', '', 'غیر فعال کردن دکمه Half چطوریه؟', /InpConfirmBeforeClose.*true/, /false/],
+  ['VPS product boundary', '', 'اکسپرت SSProX همون VPS هست؟', /متاتریدر/, /اسپات|لایسنس/],
+  ['continuation', 'لایو ترید کجاست؟', 'چه ساعتیه؟', /لایو.*اینستاگرام/, /آفلاین|شهریه/],
+]) {
+  test('support delivery without model access: '+label, async () => {
+    const {env}=memory(process.cwd());
+    const ctx=message(env, 10001, 1, question);
+    const history=previous ? [{q:previous,a:'',at:Date.now()-1000}] : [];
+    await answerQuestion(ctx,{temp_data:{ai_history:history}},true);
+    assert.equal(ctx.sent.length,1);
+    assert.match(ctx.sent[0],required);
+    assert.doesNotMatch(ctx.sent[0],forbidden);
+  });
+}
