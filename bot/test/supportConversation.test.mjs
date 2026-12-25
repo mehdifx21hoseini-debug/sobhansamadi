@@ -412,11 +412,12 @@ test('empty support commands and support button ask for a real question without 
  const info={id:424242,is_bot:true,first_name:'Synthetic',username:'Synthetic_bot'};
  const bot=createBot('synthetic-token',f.env,info,'test');
  let seq=51;
- for(const text of ['/support','/SUPPORT@Synthetic_bot','💬 پشتیبانی','/support   ']){
+  const before=f.calls.length;
+ for(const text of ['/support','/SUPPORT@Synthetic_bot','💬 پشتیبانی','/support   ','سلام','سلام، وقتتون بخیر 🌹','درود','/support سلام 👋']){
   await bot.handleUpdate({update_id:seq++,message:{message_id:seq++,date:1,
    from:{id:Number(USERS[0]),is_bot:false,first_name:'Synthetic'},chat:{id:Number(USERS[0]),type:'private'},text}});
-  const reply=f.calls.filter(c=>c.method==='sendMessage').at(-1).body.text;
-  assert.match(reply,/من اینجا هستم/);assert.doesNotMatch(reply,/منتور|هوش مصنوعی|۰۹|091|تیم/);
+  const reply=f.calls.slice(before).filter(c=>c.method==='sendMessage').at(-1).body.text;
+  assert.equal(reply,"سلام بزرگوار، وقتتون بخیر 🌹\nبفرمایید، چطور می‌تونم راهنمایی‌تون کنم؟");assert.doesNotMatch(reply,/منتور|هوش مصنوعی|۰۹|091|تیم/);
  }
  assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,0);
  assert.equal(f.raw.prepare("SELECT count(*) n FROM sqlite_master WHERE name='ai_log'").get().n,0);
