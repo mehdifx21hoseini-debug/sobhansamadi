@@ -465,8 +465,8 @@ test('free text and keyboard responses route non-students to the same tutorial w
  const review=await run('نه');
  assert.doesNotMatch(review.text,/منتور|تماس|091/);assert.match(review.text,/دیگه/);
  assert.equal(review.reply_markup.inline_keyboard[0][0].callback_data,'BROKER_VID|DEPOSIT');
- assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,1);
- assert.equal(f.raw.prepare('SELECT reason FROM ai_log').get().reason,'after_video');
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,0);
+ assert.equal(f.raw.prepare('SELECT needs_human FROM ai_log').get().needs_human,0);
 });
 
 test('no premature referral, outdated KB suppressed, account issue gets contact and temporary outage can retry',async t=>{
@@ -843,4 +843,55 @@ test('missing private names and unauthorized updates fall back safely without Te
  await sendManagerReports(f.env,reportEnd);
  assert.equal(reports(f).length,5);
  for(const r of reports(f)){checkManagerFrame(r,'سلام همکار عزیز');assert.ok(!r.text.includes('@'));}
+});
+
+test('answer, guidance click, unresolved case and exact repeats are distinct',async t=>{
+ const f=await fixture(t); await registerFollowupManagers(f.env);
+ async function send(text,res={answer:'راهنمای معتبر',needsHuman:false}){
+   const c=f.context(USERS[0],{text}); c.replyWithChatAction=async()=>{};
+   await answerQuestion(c,await getUserState(f.env,c.from.id),false,async()=>res);
+   return f.calls.filter(c=>c.method==='sendMessage' && c.body.chat_id===USERS[0]).at(-1).body;
+ }
+ const tickets=()=>f.raw.prepare('SELECT * FROM support_tickets').all();
+ const answer=await send('نحوه نصب اکسپرت چیه؟');
+ const click=answer.reply_markup.inline_keyboard.flat().find(b=>b.callback_data.endsWith(':watched'));
+ await guideCallback(f.context(USERS[0],{callback:click.callback_data}));
+ assert.equal(tickets().length,0);
+ assert.equal(f.raw.prepare('SELECT needs_human FROM ai_log').get().needs_human,0);
+ await send('ای دی پشتیبان چیه ؟',{needsHuman:true});
+ await send('راهنمای دوره',{answer:'برای ورود، منوی دوره را انتخاب کنید.\n@sobhansforex',needsHuman:false});
+ assert.equal(tickets().length,0);
+ await send('سوال من جواب داده نشد');
+ assert.equal(tickets().length,1);assert.match(tickets()[0].message,/راهنمای دوره/);
+ await send('واریز کردم ولی پول نرسید');
+ await send('واریز کردم ولی پول نرسید');
+ assert.equal(tickets().length,2);
+ await send('واریز کردم ولی پول نرسید و حسابم مسدود شد');
+ assert.equal(tickets().length,3);
+ await send('شکایت دارم');
+ assert.equal(tickets().length,4);
+ await send('لایسنس به دستم نرسیده');
+ assert.equal(tickets().length,5);
+});
+
+test('simple questions never page a manager, even during model errors',async t=>{
+ const f=await fixture(t);
+ for(const text of ['دوره منتورینگ','Soft for fx','آیدی پشتیبانی لایسنس چیه؟','اینایی که فرستادی واسه موبایلم هست','نه فقط بهم بگو برای اندرویدم هست']){
+   const c=f.context(USERS[0],{text}); c.replyWithChatAction=async()=>{};
+   await answerQuestion(c,await getUserState(f.env,c.from.id),false,async()=>null);
+ }
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,0);
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM ai_log WHERE needs_human=0').get().n,5);
+});
+
+test('clarification never buries concrete follow-ups or financial incidents',async t=>{
+ const f=await fixture(t); await registerFollowupManagers(f.env);
+ const user=USERS[2];
+ for(const text of ['شکایت دارم، آیدی پشتیبان چیه؟','ویدیو رو دیدم ولی هنوز مشکل دارم','برای انتقال با vpn پولم کسر شد ولی نرسید','بفرست برای پشتیبانی']){
+   const c=f.context(user,{text}); c.replyWithChatAction=async()=>{};
+   await answerQuestion(c,await getUserState(f.env,c.from.id),false,async()=>({answer:'یک پاسخ کلی',needsHuman:false}));
+   const id=f.raw.prepare('SELECT ticket_id FROM support_tickets WHERE message LIKE ?').get('%'+text).ticket_id;
+   const targets=f.raw.prepare("SELECT recipient_id FROM support_notice_jobs WHERE ticket_id=? AND state='delivered'").all(id);
+   assert.deepEqual(targets.map(r=>r.recipient_id).sort(),[...MANAGERS].sort());
+ }
 });
