@@ -1,3 +1,5 @@
+import {missingVideo} from './ai/academyPolicies.js';
+import {INSTAGRAM_URL} from './menuActions.js';
 import {maskFaqText} from './ai/prompt.js';
 import {triage,relatedDetail} from './support/triage.js';
 import {academyReply, reviewOutput} from './support/academy.js';
@@ -155,7 +157,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
     } catch {
       console.error('FAQ unavailable: request failed');
     }
-    result = await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide)
+    result = missingVideo(question,turns,result) || await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide)
       .catch(()=>{console.error('FAQ unavailable: guidance'); return {answer:RETRY,needsHuman:true,reason:'unavailable'};});
   }
   result = reviewOutput(question,result);
@@ -181,6 +183,9 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   }
   const logId = await logAnswer(ctx.env, { ...result, userId: ctx.from.id, question });
   const rows = guideRows(result);
+  if(result.academyButton==='instagram' || ['live_time','live_page'].includes(result.intent)) rows.push([{text:'📲 مشاهده لایوتریدها در اینستاگرام',url:INSTAGRAM_URL}]);
+  if(result.academyButton==='expert') rows.push([{text:'🤖 دریافت SSProX',callback_data:'SEC_EXPERT'}]);
+  if(result.academyButton==='site') rows.push([{text:'وب‌سایت آکادمی',url:'https://sobhansamadi.com/'}]);
   if (spot?.needsHuman || spot?.licenseContact) rows.push([{text:'پشتیبانی لایسنس',url:'https://t.me/samadiforex'}]);
   if (result.reason==='soft4fx') rows.push([{text:'پشتیبانی رسمی نرم‌افزار',url:'https://soft4fx.com/contact.php'}]);
   const suggest = voice && !result.step && !result.isOffTopic && !result.needsHuman;

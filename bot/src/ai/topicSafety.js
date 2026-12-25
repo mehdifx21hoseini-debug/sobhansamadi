@@ -1,3 +1,4 @@
+import {policies} from './academyPolicies.js';
 import {normalize} from './retrieval.js';
 import {historyForSupport} from './context.js';
 
@@ -40,7 +41,7 @@ export function topicReply(question,history,now=Date.now()) {
   }
   if (/لایو|live trade/.test(prev) && !/دوره|کلاس|پشتیبان|سیگنال|اکسپرت|بروکر/.test(q)) {
     if (/ساعت چند|چه ساعت|کی برگزار|چه زمانی|چه موقع|کی برگذار/.test(q))
-      return direct('live_time','برای لایو بعدی ساعت قطعی ندارم. لایوهای استاد در اینستاگرام برگزار می‌شن. از بخش «ویدیوهای لایو ترید» ربات می‌تونید صفحهٔ رسمی رو پیدا کنید.');
+      return direct('live_time',policies[26]+' '+policies[27]);
     if (/کدوم پیج|کدام پیج|اینستاگرام|انیستاگرام|اینستا گرام|آدرس پیج|ادرس پیج|لینک پیج/.test(q))
       return direct('live_page','برای پیدا کردن پیج رسمی لایوها، از منوی ربات «ویدیوهای لایو ترید» رو بزنید و لینک اینستاگرام استاد رو باز کنید.');
   }
@@ -59,7 +60,7 @@ export function topicReply(question,history,now=Date.now()) {
   if(/حساب دمو|حساب معاملاتی/.test(prev) && /گوشی|موبایل|اندروید|آیفون/.test(q) && /file|منوی فایل/.test(q) && !expert.test(q))
     return direct('mobile_menu','منوی File مربوط به نسخهٔ دسکتاپ متاتریدره. برای راهنمایی ورود به حساب روی گوشی، بفرمایید از متاتریدر ۴ استفاده می‌کنید یا ۵ و گوشی‌تون اندرویده یا آیفون؟');
   if(/بک ?تست|back ?test/.test(prev) && /^(ویدیو|ویدئو|فیلم|آموزش)(ی)? (بک ?تست|back ?test)$/.test(q))
-    return direct('backtest_video','برای آموزش بک‌تست، دنبال ویدیوی تمرین دستی هستید یا کار با تستر متاتریدر؟');
+    return direct('backtest_video',policies[2]+' '+policies[1]);
   if(expert.test(prev) && /^(روی |با )?(لپتاپ|لبتاپ|لپ تاپ|کامپیوتر)( هم)? چی$/.test(q))
     return direct('expert_desktop','برای لپ‌تاپ، نسخهٔ دسکتاپ متاتریدر لازمه. '+menu);
   return null;

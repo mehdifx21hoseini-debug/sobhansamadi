@@ -991,5 +991,5 @@ test('224 connection advice stays scoped to academy providers and skips failed t
  assert.doesNotMatch(triage('صرافی خارجی VPN میخواد؟').answer,/خاموش کنید/);
  assert.equal(triage('آموزش واریز رو دیدم ولی پولم نرسید'),null);
  assert.equal(triage('حساب دمو دارم چطور به سرور وصل بشم؟'),null);
- assert.equal(triage('تاییدیه حساب ریل چقدر طول میکشه؟'),null);
+ assert.match(triage('تاییدیه حساب ریل چقدر طول میکشه؟').answer,/میانگین.*۶ ماه/);
 });
