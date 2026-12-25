@@ -23,7 +23,7 @@ export { sendEconMenu as sendEconCalendar, handleEconCallback } from "./econ/ind
 // کردن کل کیبورد جواب می‌دهد - یعنی کاربر هیچ دکمه‌ای نمی‌بیند، نه فقط
 // این یکی.
 export const INSTAGRAM_URL = "https://www.instagram.com/sobhansamaddi/";
-const INSTAGRAM_BUTTON = { text: "📸 پیج اینستاگرام سبحان صمدی", url: INSTAGRAM_URL };
+const INSTAGRAM_BUTTON = { text: "برای دیدن لایو تریدها در اینستاگرام کلیک کنید", url: INSTAGRAM_URL };
 
 const PENDING_SECTIONS = {
   PSY_VOICES: {
@@ -141,9 +141,7 @@ function buildListKeyboard(section, items, page, admin = false) {
     rows.push(nav);
   }
 
-  // پایین‌ترین ردیف، بعد از صفحه‌بندی: یک لینک بیرونی نباید بین
-  // موردهای فهرست و دکمه‌های ورق زدن بنشیند و مسیر خواندن را بشکند.
-  if (section.link) rows.push([{ ...section.link }]);
+  if (section.link) rows.unshift([{ ...section.link }]);
 
   return { inline_keyboard: rows };
 }
@@ -180,7 +178,13 @@ function listText(section, count, admin = false, intro = "") {
 
 async function sectionIntro(ctx, section) {
   const resolved = await resolveSection(ctx.env, section.id).catch(() => null);
-  return { text: (resolved && resolved.text) || "", photo: (resolved && resolved.photo) || "" };
+  const text = resolved?.text || "";
+  return {
+    text: section.id === "LIVE_TRADE"
+      ? text.replace(/(?:https?:\/\/)?(?:www\.)?instagram\.com\/sobhansamaddi\/?(?![\w.])|@sobhansamaddi(?![\w.])/gi, "دکمهٔ اینستاگرام")
+      : text,
+    photo: resolved?.photo || "",
+  };
 }
 
 // مدیر موردهای مخفی را هم می‌بیند (با نشان 🚫)، کاربر نه. اگر این دو
