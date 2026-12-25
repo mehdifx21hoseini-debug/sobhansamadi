@@ -1,3 +1,5 @@
+import {academyReply, reviewOutput} from './support/academy.js';
+import {appendTurn, historyForSupport} from './ai/context.js';
 import { approvedReply } from "./ai/approvedMatch.js";
 import { checkChannelMembership, sendMembershipPrompt } from './channelMembership.js';
 import { spotAnswer } from './spot/guide.js';
@@ -80,11 +82,11 @@ export async function handleQuestion(ctx) {
 }
 
 // The model only returns data. When it runs late, never deliver a second answer.
-export async function boundedAnswer(task, ms=15500) {
+export async function boundedAnswer(task, ms=15500, fallback=null) {
   let timer;
   try {
     return await Promise.race([task,new Promise(resolve=>{
-      timer=setTimeout(()=>resolve(null),ms);
+      timer=setTimeout(()=>resolve(fallback),ms);
     })]);
   } finally { clearTimeout(timer); }
 }
@@ -117,31 +119,38 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if (empty || /^\/[a-z0-9_]+(?:@\w+)?$/i.test(question)) return ctx.reply(SUPPORT_INTRO_TEXT);
   if (await advance(ctx, state, question)) return;
   await ctx.replyWithChatAction('typing').catch(() => {});
-  const historyData = {ai_history:state?.temp_data?.ai_history || []};
-  const spotMatch = ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id
+  const turns = historyForSupport(state?.temp_data?.ai_history,Date.now());
+  const historyData = {ai_history:turns};
+  const directAnswer = await academyReply(ctx.env,question,turns);
+  const spotMatch = !directAnswer && ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id
     ? spotAnswer(question, state?.temp_data?.spotContext) : null;
   // A failed attempt to reach license support must not loop back to the same contact.
   const access = spotMatch && approvedReply(question,historyData);
   const spot = access && ['044','050'].includes(access.approvedId) &&
     !/آیفون|آیپد|وب|مرورگر|ios|web|iphone|ipad/i.test(question) ? null : spotMatch;
   if (spotMatch) question = question.replace(/[a-f0-9]{20,}/gi, '[کلید حذف شد]');
-  const voice = !spot && ctx.chat?.type === 'private' ? await voiceAdvice(ctx.env,question).catch(()=>null) : null;
-  let result = spot;
-  if (!spot) {
+  const voice = !directAnswer && !spot && ctx.chat?.type === 'private' ? await voiceAdvice(ctx.env,question).catch(()=>null) : null;
+  let result = directAnswer || spot;
+  if (!result) {
     try {
+      const timedOut = Symbol();
       result = await boundedAnswer(ask(ctx.env, {
         voiceNote: voice?.note,
         question, user: ctx.from,
-        history: state?.temp_data?.ai_history
-          ? JSON.stringify({ai_history: state.temp_data.ai_history}) : '',
+        history: turns.length ? JSON.stringify(historyData) : '',
         currentFlow: state?.current_flow, currentStep: state?.current_step,
-      }));
+      }),15500,timedOut);
+      if (result === timedOut) {
+        console.error('FAQ unavailable: deadline');
+        result=null;
+      } else if(!result) console.error('FAQ unavailable: no result');
     } catch {
-      console.error('FAQ temporarily unavailable');
+      console.error('FAQ unavailable: request failed');
     }
     result = await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide)
-      .catch(()=>({answer:RETRY,needsHuman:true,reason:'unavailable'}));
+      .catch(()=>{console.error('FAQ unavailable: guidance'); return {answer:RETRY,needsHuman:true,reason:'unavailable'};});
   }
+  result = reviewOutput(question,result);
   if (result.approvedId==='009' && /[0-9۰-۹٠-٩@]/.test(question)) question='[شناسه یا شماره حذف شد]';
   const logId = await logAnswer(ctx.env, { ...result, userId: ctx.from.id, question });
   const messageId = ctx.message.message_id;
@@ -153,7 +162,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if(suggest && !direct) rows.push(voice.row);
   if (inSupport) rows.push(MAIN_MENU_ROW);
   const {lesson,step,expires,token} = result;
-  const history = [...(state?.temp_data?.ai_history || []), {q:question,a:result.answer,at:Date.now()}].slice(-2);
+  const history = appendTurn(turns,{q:question,a:result.answer,at:Date.now()});
   await setUserState(ctx.env, ctx.from.id, {
     ...(inSupport ? {current_flow:'faq',current_step:'ask_question'} : {}),
     temp_data: { ...(inSupport ? {} : state?.temp_data), ai_history: history, spotContext: spot?.context || undefined,

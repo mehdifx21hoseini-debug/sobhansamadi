@@ -1,3 +1,6 @@
+import { scopedTurn, topicReply, allowedSource, protectProduct } from './topicSafety.js';
+import {buildTurnContext} from './context.js';
+import {maskFaqText} from './prompt.js';
 import { tradingHelp } from "./tradingHelp.js";
 import { approvedReply } from "./approvedMatch.js";
 // دستیار پشتیبانی: از سوال کاربر تا پاسخ.
@@ -86,6 +89,8 @@ export function videoSources(result, selected) {
  *   باید در آن حالت تیکت بسازد.
  */
 export async function askFaq(env, { question, user, history, currentFlow, currentStep, voiceNote }) {
+  const specific = topicReply(question, history);
+  if (specific) return specific;
   const reviewed = tradingHelp(question,history,approvedReply(question,history) || expertHelp(question));
   if (reviewed) return reviewed;
   // Resolve simple menu requests against the current labels, even if the model is down.
@@ -109,14 +114,16 @@ export async function askFaq(env, { question, user, history, currentFlow, curren
   // بردار سوال اختیاری است: اگر نیامد، رتبه‌بندی فقط با کلیدواژه انجام
   // می‌شود. پاسخ کمی خام‌تر است ولی پشتیبانی سرِ پا می‌ماند - و برخلاف
   // نسخه‌ی قبلی، دیگر کل پایگاه دانش به پرامپت ریخته نمی‌شود.
+  const turn = scopedTurn(question,history,buildTurnContext(question,history,Date.now()));
+  const query = maskFaqText(turn.retrievalQuery);
   let queryVec = null;
   try {
-    queryVec = await embedQuestion(env, question);
+    queryVec = await embedQuestion(env, query);
   } catch (err) {
     console.error("بردار سوال ساخته نشد، رتبه‌بندی فقط کلیدواژه‌ای است:", err && err.message);
   }
 
-  const selected = rank(kb, queryVec, question);
+  const selected = rank(kb, queryVec, query).filter(row => allowedSource(query,row));
 
   const { systemPrompt, recentHistory } = buildSystemPrompt({
     upd: {
@@ -125,7 +132,7 @@ export async function askFaq(env, { question, user, history, currentFlow, curren
       username: user.username,
       first_name: user.first_name,
       last_name: user.last_name,
-      history,
+      history: turn.history,
       current_flow: currentFlow,
       current_step: currentStep,
     },
@@ -136,15 +143,19 @@ export async function askFaq(env, { question, user, history, currentFlow, curren
   });
 
   const guidance = voiceNote ? "\nنکته تأییدشده از ویس آکادمی برای این سؤال، در صورت ارتباط استفاده کن و زمان یا لینک نساز.\n"+voiceNote : "";
-  const parsed = await generateAnswer(env, systemPrompt + guidance, question);
-  const result = decide(parsed);
+  const parsed = await generateAnswer(env, systemPrompt + (turn.subjectHint ? '\nموضوع محتمل پیام قبلی کاربر ' + turn.subjectHint + ' است. در صورت ابهام سؤال کوتاه بپرس.' : '') + guidance, question);
+  const result = protectProduct(query,decide(parsed));
   result.answer = formatExpertAnswer(question, result.answer);
 
   const updatedHistory = recentHistory
     .concat([{ q: question, a: result.answer }])
     .slice(-MAX_HISTORY_TURNS);
 
-  const sources = videoSources(result, selected);
+  const allowed = new Set(selected.map(r=>r.id));
+  result.matchedKbIds=result.matchedKbIds.filter(id=>allowed.has(id));
+  const sources = videoSources(result, selected.filter(row =>
+    row.category === "ویدیو · SSProX V3" ? /اکسپرت|متا ?تریدر|ss ?pro|ژورنال|ریسک لاین/i.test(query)
+    : /واریز|برداشت|تتر|صرافی|کیف پول/.test(query) && !/دوره|شهریه/.test(query)));
   if (sources && result.answer.length + sources.length + 2 <= 4096) {
     result.answer += "\n\n" + sources;
   }
