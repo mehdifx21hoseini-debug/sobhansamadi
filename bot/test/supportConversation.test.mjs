@@ -904,16 +904,25 @@ test('223 local help stays truthful, opens verified destinations and keeps conta
    return f.calls.filter(c=>c.method==='sendMessage' && c.body.chat_id===USERS[0]).at(-1).body;
  }
  const entry=await send('چطور حساب ریل باز کنم؟');
- assert.match(entry.text,/دوره مقدماتی.*\n+.*تسلط/);
- assert.ok(entry.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='MENU_FREE_INTRO'));
+ assert.match(entry.text,/بروکر معتمد.*\n+.*تسلط/);
+ assert.ok(entry.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='BROKER_VID|SIGNUP'));
+ for(const [text,keys] of [
+   ['من اموزش ثبت نام در بروکر حساب دمو در متاتریدر میخام',['SIGNUP']],
+   ['فیلم واریز و برداشت رو می‌خوام',['DEPOSIT']],
+   ['آموزش افتتاح حساب واقعی و واریز و برداشت',['SIGNUP','DEPOSIT']],
+ ]){
+   const msg=await send(text);
+   assert.deepEqual(msg.reply_markup.inline_keyboard.flat().map(b=>b.callback_data).filter(d=>d?.startsWith('BROKER_VID|')),keys.map(k=>'BROKER_VID|'+k));
+   assert.doesNotMatch(msg.text,/دوره مقدماتی/);
+ }
  for(const q of ['سافت فور اف ایکس رو چجوری نصب کنم؟','Soft for fx','نصبش چطوریه؟','Soft4FX لایسنس میخواد؟']){
    const r=await send(q);assert.match(r.text,/راهنمای تخصصی/);
    assert.ok(r.reply_markup.inline_keyboard.flat().some(b=>b.url==='https://soft4fx.com/contact.php'));
  }
  for(const q of ['۰۱۲۳۴۵','اطلاعات من رو گرفتید؟'])assert.doesNotMatch((await send(q)).text,/ثبت شد|تماس خواهند گرفت/);
  assert.equal(f.raw.prepare("SELECT count(*) n FROM ai_log WHERE question LIKE '%۰۱۲۳۴۵%'").get().n,0);
- assert.match((await send('برای انتقال vpn روشن باشه بهتره یا تاثیری نداره؟')).text,/بروکر می‌پرسید یا صرافی/);
- assert.match((await send('صرافی')).text,/پشتیبانی رسمی صرافی/);
+ assert.match((await send('برای انتقال vpn روشن باشه بهتره یا تاثیری نداره؟')).text,/بروکر معتمد[\s\S]*صرافی[\s\S]*تراست ولت/);
+ assert.match((await send('صرافی')).text,/صرافی.*خاموش/);
  assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,0);
 });
 
@@ -972,4 +981,15 @@ test('223 follow-up on transfer policy survives a long gap without presuming a p
  assert.match(follow.answer,/تغییر IP/);
  assert.equal(triage('حساب ریل دارم معامله باز نمیشه'),null);
  assert.equal(triage('برای واریز با vpn پولم نرسید'),null);
+});
+
+test('224 connection advice stays scoped to academy providers and skips failed transfers',async()=>{
+ const {triage}=await import('../src/support/triage.js');
+ assert.match(triage('برای بروکر IP ثابت میخواد؟').answer,/نیازی به IP ثابت ندارید/);
+ assert.match(triage('برای Trust Wallet vpn لازمه؟').answer,/از VPN استفاده کنید/);
+ assert.match(triage('برای صرافی و تراست ولت VPN لازمه؟').answer,/خاموش.*\n.*استفاده کنید/);
+ assert.doesNotMatch(triage('صرافی خارجی VPN میخواد؟').answer,/خاموش کنید/);
+ assert.equal(triage('آموزش واریز رو دیدم ولی پولم نرسید'),null);
+ assert.equal(triage('حساب دمو دارم چطور به سرور وصل بشم؟'),null);
+ assert.equal(triage('تاییدیه حساب ریل چقدر طول میکشه؟'),null);
 });
