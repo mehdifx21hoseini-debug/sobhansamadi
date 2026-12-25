@@ -119,6 +119,13 @@ export async function academyReply(env,text,turns=[]){
 
 export function reviewOutput(text,result){
  const a=plain(result.answer);
+ // A chat answer has no receipt from a registration or callback system.
+ const promise=/(?:اطلاعات|درخواست|مشخصات|شماره|فرم|ثبت ?نام|پیام|تیکت).{0,35}(?:ثبت ?(?:شد|کرد|گردید)|ثبتش کرد|ثبت شده|با موفقیت انجام شد)|(?:تماس (?:می ?گیر|خواهند گرفت|گرفته می ?شود|خواهیم گرفت)|با شما ارتباط (?:خواهند گرفت|می ?گیرند)|با شما تماس|باهاتون تماس|تماس میگیرن|تماس می گیرن)/;
+ if (promise.test(a)) {
+   return {...result,answer:result.needsHuman
+     ? 'برای بررسی وضعیت، لطفاً با پشتیبانی آکادمی در ارتباط باشید.\n@sobhansforex'
+     : 'از اینجا نمی‌تونم ثبت درخواست یا زمان تماس رو تأیید کنم. برای کدوم دوره یا خدمت اقدام کردید؟'};
+ }
  if(!result.needsHuman && /(?:تأیید|تایید) (?:شد|شده)|فعال شد/.test(a) && tuition(text))
    return local('پیگیری شهریه','برای بررسی پرداخت دوره به @sobhansforex پیام بدید.',true);
  if(!result.needsHuman && /(?:^| )من (?:خود |استاد )?سبحان صمدی|تنها (?:شخص|کسی|فرد).*?(?:ایران|لایو|هستم)/.test(a) && /سیگنال|خرید|فروش/.test(plain(text)))

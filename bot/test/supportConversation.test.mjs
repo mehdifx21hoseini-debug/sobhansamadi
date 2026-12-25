@@ -895,3 +895,81 @@ test('clarification never buries concrete follow-ups or financial incidents',asy
    assert.deepEqual(targets.map(r=>r.recipient_id).sort(),[...MANAGERS].sort());
  }
 });
+
+test('223 local help stays truthful, opens verified destinations and keeps contact data private',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);
+ async function send(text){
+   const c=f.context(USERS[0],{text}); c.replyWithChatAction=async()=>{};
+   await answerQuestion(c,await getUserState(f.env,c.from.id),false,async()=>({answer:'اطلاعات شما ثبت شد و همکاران ما تماس خواهند گرفت.',needsHuman:false}));
+   return f.calls.filter(c=>c.method==='sendMessage' && c.body.chat_id===USERS[0]).at(-1).body;
+ }
+ const entry=await send('چطور حساب ریل باز کنم؟');
+ assert.match(entry.text,/دوره مقدماتی.*\n+.*تسلط/);
+ assert.ok(entry.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='MENU_FREE_INTRO'));
+ for(const q of ['سافت فور اف ایکس رو چجوری نصب کنم؟','Soft for fx','نصبش چطوریه؟','Soft4FX لایسنس میخواد؟']){
+   const r=await send(q);assert.match(r.text,/راهنمای تخصصی/);
+   assert.ok(r.reply_markup.inline_keyboard.flat().some(b=>b.url==='https://soft4fx.com/contact.php'));
+ }
+ for(const q of ['۰۱۲۳۴۵','اطلاعات من رو گرفتید؟'])assert.doesNotMatch((await send(q)).text,/ثبت شد|تماس خواهند گرفت/);
+ assert.equal(f.raw.prepare("SELECT count(*) n FROM ai_log WHERE question LIKE '%۰۱۲۳۴۵%'").get().n,0);
+ assert.match((await send('برای انتقال vpn روشن باشه بهتره یا تاثیری نداره؟')).text,/بروکر می‌پرسید یا صرافی/);
+ assert.match((await send('صرافی')).text,/پشتیبانی رسمی صرافی/);
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,0);
+});
+
+test('223 extra details update the same five cards, keeping their reply buttons private',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);f.calls.length=0;
+ const ask=async (text)=>{
+   const c=f.context(USERS[0],{text});c.replyWithChatAction=async()=>{};
+   await answerQuestion(c,await getUserState(f.env,c.from.id),false,async()=>({answer:'توضیح',needsHuman:false}));
+ };
+ await ask('کشور را ایران انتخاب کردم ولی در فیلم گفتند با VPN وارد بشید این تناقض هست برای ثبت نام');
+ await ask('سوال من جواب داده نشد');
+ const old=f.calls.filter(c=>MANAGERS.includes(c.body.chat_id)&&c.method==='sendMessage');
+ assert.equal(old.length,5);
+ await ask('مشکلم اینه که برای ثبت نام کشور ایران هست ولی با VPN تناقض داره');
+ const edits=f.calls.filter(c=>c.method==='editMessageText');
+ assert.equal(edits.length,5);
+ for(const edit of edits){
+   const original=old.find(x=>x.body.chat_id===edit.body.chat_id);
+   assert.equal(original.result.message_id,edit.body.message_id);
+   assert.deepEqual(original.body.reply_markup,edit.body.reply_markup);
+   assert.match(edit.body.text,/توضیح تکمیلی کاربر/);
+ }
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM crm_support_tickets').get().n,1);
+ assert.match(f.raw.prepare('SELECT message FROM crm_support_tickets').get().message,/مشکلم اینه/);
+ await ask('آیدی پشتیبان چیه؟');
+ assert.equal(f.calls.filter(c=>c.method==='editMessageText').length,5);
+ await ask('واریز کردم ولی مبلغ نرسید');
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM crm_support_tickets').get().n,2);
+});
+
+test('223 follow-up cannot change a different account or closed ticket, and failed edits fall back to a visible alert',async t=>{
+ const {extendSupportCase}=await import('../src/support/conversation.js');
+ const f=await fixture(t); await registerFollowupManagers(f.env);
+ async function send(text){
+   const c=f.context(USERS[0],{text}); c.replyWithChatAction=async()=>{};
+   await answerQuestion(c,await getUserState(f.env,c.from.id),false,async()=>({answer:'در چه مرحله‌ای؟',needsHuman:false}));
+ }
+ await send('از اکسپرت شکایت دارم');
+ const id=f.raw.prepare('SELECT ticket_id FROM support_tickets').get().ticket_id;
+ assert.equal(await extendSupportCase(f.context(USERS[1]),id,'unauthorized'),false);
+ f.control.editFailed=new Set(MANAGERS);
+ await send('توضیح تکمیلی اکسپرت خطا داشت');
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,2);
+ f.raw.prepare("UPDATE crm_support_tickets SET status='حل شده' WHERE ticket_id=?").run(id);
+ assert.equal(await extendSupportCase(f.context(USERS[0]),id,'closed'),false);
+ await send('حسابم هک شد');
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,3);
+});
+
+test('223 follow-up on transfer policy survives a long gap without presuming a provider',async()=>{
+ const {triage}=await import('../src/support/triage.js');
+ const t=triage('برای واریز و برداشت vpn لازمه؟');
+ assert.ok(t.transferUntil>Date.now()+10*3600000);
+ const follow=triage('برای انتقال VPN روشن باشه بهتره یا تاثیری نداره؟',[],t.transferUntil);
+ assert.notEqual(follow.answer,t.answer);
+ assert.match(follow.answer,/تغییر IP/);
+ assert.equal(triage('حساب ریل دارم معامله باز نمیشه'),null);
+ assert.equal(triage('برای واریز با vpn پولم نرسید'),null);
+});

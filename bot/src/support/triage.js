@@ -1,8 +1,9 @@
+import {productHelp} from './productHelp.js';
 // Handle narrowly defined requests before prompting. Never use a contact in
 // an answer, a confidence score, or a tutorial click as evidence of a case.
 import {normalize} from '../ai/retrieval.js';
 
-export function triage(text, turns=[]) {
+export function triage(text, turns=[], transferUntil=0) {
   const clean = s => normalize(s).replace(/[؟?!.،,]+/g,' ').replace(/\s+/g,' ').trim();
   const q = clean(text).replace(/^سلام /,'');
   const previous = turns.at(-1);
@@ -11,6 +12,8 @@ export function triage(text, turns=[]) {
   const follow = (answer,context=false)=>({...reply(answer,'personal_case'),needsHuman:true,
     relatedQuestion:context ? previous?.q : undefined});
 
+  if (/برداشت غیر ?مجاز|حسابم? (?:هم )?(?:هک|مسدود|بلوکه) شد|از حسابم .{0,20}بدون اجازه/.test(q))
+    return follow('برای پیگیری فوری با پشتیبانی رسمی ارائه‌دهنده حساب تماس بگیرید. رمز و کد تأیید رو برای کسی نفرستید.');
   if (/^(?:مشکلم |مشکل من )?(?:هنوز )?(?:حل نشد|برطرف نشد|درست نشد|حل نشده|پاسخ نگرفتم|کسی جواب نداد|جواب ندادن)$/.test(q))
     return follow('متأسفم که هنوز مشکل برطرف نشده. لطفاً آخرین نتیجه رو هم برای پیگیری بنویسید.',true);
   if (/^(?:آیدی|ایدی|ای دی|آی دی|لینک) پشتیبان(?:ی)? (?:لایسنس|اسپات ?پلیر)(?: چیه| چیست| کجاست| رو بدید)?$/.test(q))
@@ -19,8 +22,6 @@ export function triage(text, turns=[]) {
     return reply('برای ارتباط با پشتیبانی آکادمی به این شناسه پیام بدید.\n@sobhansforex','contact');
   if (/^(?:دوره |کلاس |شرایط )?منتورینگ$/.test(q))
     return reply('درباره شرایط ثبت‌نام می‌پرسید یا می‌خواید با منتورتون در ارتباط باشید؟');
-  if (/^soft\s*(?:for|4)\s*fx$/.test(q))
-    return reply('درباره نصب شبیه‌ساز سؤال دارید یا موقع استفاده ازش به مشکلی برخوردید؟');
   if (/^(?:اینایی که فرستادی|اینها|اینا|این|اینم|اینایی که فرستادید) (?:برای|واسه|روی) (?:موبایل|گوشی|اندروید)(?:م| هم)? (?:هست|میشه|کار میکنه)$/.test(q) ||
       /^(?:نه )?(?:فقط )?(?:بهم )?(?:بگو |بگید )?(?:برای|روی|واسه) (?:اندروید|گوشی|موبایل)(?:م| هم)? (?:هست|میشه|کار میکنه)$/.test(q)) {
     if (/اسپات|لایسنس|لاینسس/.test(prev))
@@ -37,13 +38,24 @@ export function triage(text, turns=[]) {
     return follow('برای پیگیری، لطفاً جزئیات سؤال رو هم بنویسید.\n@sobhansforex',true);
   if (/هیچ ?کس (?:پاسخ ?گو|جواب ?گو) نیست|کسی (?:جواب|پاسخ) نمیده/.test(q))
     return follow('متأسفم که منتظر موندید. برای پیگیری، لطفاً جزئیات سؤال رو همین‌جا بنویسید.\n@sobhansforex');
-  // Do not infer a broker's access rules or recommend a workaround.
-  if (/وی ?پی ?ان|vpn|فیلتر ?شکن/.test(q)) {
-    if (/شکایت|ناراضی|مسدود|بسته شد|خطا|مشکل دارم|کم شد|کسر|نرسید|ننشست|ناموفق|پیگیری|جواب|انجام نشد|نمی ?تونم|هک|پرداخت|دسترسی ندارم|بلاک|بلوکه|نمی ?شه|نمی ?ده|اپراتور|پشتیبان/.test(q)) return null;
-    if (!/واریز|برداشت/.test(q) && /کشور/.test(q) && /تناقض|تضاد/.test(q) && /ثبت ?نام|بروکر/.test(q+' '+prev))
-      return reply('کشور محل اقامت با محل اتصال اینترنت فرق داره. در ثبت‌نام، کشور رو مطابق اطلاعات واقعی و مدارک خودتون وارد کنید. از روی ویدیو نمی‌شه مجاز بودن استفاده از VPN رو نتیجه گرفت. قبل از ادامه، محدودیت‌های دسترسی رو از پشتیبانی رسمی بروکر بپرسید.','registration');
-    if (/^(?:یک سوال راجب |یک سوال راجع به )?(?:واریز و برداشت |برای (?:انتقال|واریز|برداشت|ثبت نام در بروکر(?: معتمد)?) )?(?:لازمه با |نیاز به|نیلز به )?(?:vpn|وی ?پی ?ان|فیلتر ?شکن) (?:این کارها انجام شه|هست|روشن باشه(?: بهتره)?(?: یا تاثیری نداره)?)$/.test(q))
-      return reply('مجاز بودن یا الزام استفاده از VPN به مقررات همون سرویس بستگی داره. قبل از ثبت‌نام یا انتقال وجه، شرایط اتصال رو از پشتیبانی رسمی همون بروکر یا صرافی بپرسید.','access_policy');
-  }
-  return null;
+  return productHelp(q,turns,prev,transferUntil);
+}
+
+export function relatedDetail(pending,question,ctx){
+  if (!pending?.id || pending.expires<=Date.now() || ctx.chat?.type!=='private' ||
+      String(ctx.chat.id)!==String(ctx.from.id))return false;
+  const q=normalize(question).trim(), prev=normalize(pending.subject);
+  if(q.length<4 || /^(?:ممنون|مرسی|سلام|باشه|سپاس|حل شد|تمام)[. !]*$/.test(q) ||
+    /^(?:آیدی|ایدی|ای دی|آی دی|لینک|شماره) پشتیبان/.test(q))return false;
+  // A new financial or account incident needs a fresh notification.
+  if (/مسدود|هک شد|شکایت جدید|کسر شد|بلوکه|برداشت غیر ?مجاز|پرداخت جدید/.test(q))return false;
+  if(/شکایت جدید|موضوع جدید|سوال دیگه|مشکل دیگه|موضوع دیگه/.test(q))return false;
+  if(pending.replyId && ctx.message?.reply_to_message?.message_id===pending.replyId)return true;
+  const subjects=[/vpn|وی ?پی ?ان|فیلتر ?شکن|کشور.*ثبت ?نام|ثبت ?نام.*کشور/,
+    /لایسنس|لاینسس|اسپات ?پلیر/,/اکسپرت|ss ?pro ?x|متا ?تریدر|mt ?[45]/,
+    /شهریه|پرداخت.*دوره|دوره.*پرداخت/, /واریز|برداشت|تراکنش/];
+  const same=subjects.some(rx=>rx.test(prev)&&rx.test(q));
+  const detail=/توضیح تکمیلی|در ادامه|همون مشکل|مشکلم اینه|منظورم|اینم توضیح|مشکل من|توضیح بیشتر|در مورد همون/;
+  return (same && (detail.test(q)||/خطا|تناقض|نشد|نمیشه|کار نمیکنه|هنوز|نرسید/.test(q))) ||
+    (detail.test(q) && !subjects.some(rx=>rx.test(q)) && !/پرداخت|مسدود|کسر شد|شکایت/.test(q));
 }

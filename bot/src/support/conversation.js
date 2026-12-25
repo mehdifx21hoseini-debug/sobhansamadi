@@ -248,3 +248,39 @@ export function supportConversationMiddleware(){
     await ctx.reply('✅ پیام شما برای پشتیبانی ثبت شد.');
   };
 }
+
+// Append only to the same user's recent, unanswered case. A delivered card
+// keeps its original reply nonce. A closed or in-flight case is never reopened.
+export async function extendSupportCase(ctx,id,detail){
+  const {env}=ctx, user=String(ctx.from.id);
+  if(!id || ctx.chat?.type!=='private'||String(ctx.chat.id)!==user || !detail.trim())return false;
+  const t=await ticket(env,id);
+  if(!t || String(t.telegram_user_id)!==user || t.status!=='باز' ||
+      Date.parse(t.created_at)<Date.now()-retryWindow || await noticeBlock(env,t))return false;
+  const recipients=new Set((await followupManagers(env)).map(m=>m.id));
+  const responders=new Set((await followupResponders(env)).map(m=>m.id));
+  const {results}=await env.DB.prepare(`SELECT n.recipient_id,n.message_id,n.nonce FROM support_notice_jobs n
+    JOIN support_message_routes r ON r.recipient_id=n.recipient_id AND r.message_id=n.message_id
+      AND r.ticket_id=n.ticket_id AND r.nonce=n.nonce
+    WHERE n.ticket_id=? AND n.state='delivered' AND r.kind='manager' AND r.user_id=?`).bind(id,user).all();
+  const cards=results.filter(c=>recipients.has(c.recipient_id));
+  if(!cards.length)return false;
+  const appended='\n\nتوضیح تکمیلی کاربر\n'+detail;
+  if(t.message===detail || t.message.endsWith(appended))return true;
+  if((t.message+appended).length>3000)return false;
+  const updated=await env.DB.prepare(`UPDATE crm_support_tickets SET message=message||?,updated_at=?
+    WHERE ticket_id=? AND telegram_user_id=? AND message=? AND status='باز'
+    AND NOT EXISTS (SELECT 1 FROM support_reply_delivery WHERE ticket_id=? AND status IN ('pending','delivered'))
+    RETURNING message`).bind(appended,stamp(),id,user,t.message,id).first();
+  if(!updated)return false;
+  await env.DB.prepare("UPDATE support_tickets SET message=? WHERE ticket_id=? AND telegram_user_id=? AND message=?")
+    .bind(updated.message,id,user,t.message).run();
+  const edits=await Promise.allSettled(cards.map(async card=>{
+    const canReply=responders.has(card.recipient_id);
+    const [text]=await supportCardParts({...t,message:updated.message},{canReply});
+    const result=await api(env,'editMessageText',{chat_id:card.recipient_id,message_id:card.message_id,
+      text,...(canReply?{reply_markup:supportReplyKeyboard(card.nonce)}:{})},t);
+    return !!result.ok || /message is not modified/i.test(result.description||'');
+  }));
+  return edits.some(r=>r.status==='fulfilled' && r.value);
+}

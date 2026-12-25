@@ -1,4 +1,5 @@
-import {triage} from './support/triage.js';
+import {maskFaqText} from './ai/prompt.js';
+import {triage,relatedDetail} from './support/triage.js';
 import {academyReply, reviewOutput} from './support/academy.js';
 import {appendTurn, historyForSupport} from './ai/context.js';
 import { approvedReply } from "./ai/approvedMatch.js";
@@ -12,7 +13,7 @@ import { askFaq } from './ai/faq.js';
 import { recordKbUsage } from './ai/kb.js';
 import { logAnswer, answerKeyboard } from './ai/log.js';
 import { fixBidi } from './ai/bidi.js';
-import { notifySupportTicket } from './support/conversation.js';
+import { notifySupportTicket, extendSupportCase } from './support/conversation.js';
 import { supportText } from './support/entry.js';
 import { RETRY, guidance, guideRows, guideReply } from './support/guidance.js';
 import { SUPPORT_INTRO_TEXT } from './content/defaults.js';
@@ -45,13 +46,14 @@ async function notify(ctx, messageId, question) {
           AND d.created_at>=t.created_at AND d.status IN ('pending','delivered'))
       LIMIT 1`).bind(String(ctx.from.id),new Date(Date.now()-10*60000).toISOString(),question)
       .first().catch(()=>null);
-    if (pending) return;
+    if (pending) return pending.ticket_id;
     const ticketId = await createSupportTicket(ctx.env, {
       ticket_id: 'TCK-SUP-' + ctx.from.id + '-' + messageId,
       telegram_user_id: ctx.from.id, telegram_username: ctx.from.username,
       first_name: ctx.from.first_name, last_name: ctx.from.last_name, message: question,
     });
     await notifySupportTicket(ctx, ticketId);
+    return ticketId;
   } catch {
     console.error('Support notice unavailable');
   }
@@ -125,7 +127,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   await ctx.replyWithChatAction('typing').catch(() => {});
   const turns = historyForSupport(state?.temp_data?.ai_history,Date.now());
   const historyData = {ai_history:turns};
-  const directAnswer = triage(question,turns) || await academyReply(ctx.env,question,turns);
+  const directAnswer = triage(question,turns,state?.temp_data?.transferUntil) || await academyReply(ctx.env,question,turns);
   const spotMatch = !directAnswer && ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id
     ? spotAnswer(question, state?.temp_data?.spotContext) : null;
   // A failed attempt to reach license support must not loop back to the same contact.
@@ -157,31 +159,49 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
       .catch(()=>{console.error('FAQ unavailable: guidance'); return {answer:RETRY,needsHuman:true,reason:'unavailable'};});
   }
   result = reviewOutput(question,result);
-  if (result.approvedId==='009' && /[0-9۰-۹٠-٩@]/.test(question)) question='[شناسه یا شماره حذف شد]';
-  const logId = await logAnswer(ctx.env, { ...result, userId: ctx.from.id, question });
+  if (result.hideNumber || result.approvedId==='009' && /[0-9۰-۹٠-٩@]/.test(question)) question='[شناسه یا شماره حذف شد]';
   const messageId = ctx.message.message_id;
+  let pendingCase = state?.temp_data?.pendingCase;
+  if (pendingCase?.expires <= Date.now()) pendingCase = null;
+  if (!result.hideNumber && relatedDetail(pendingCase,question,ctx)) {
+    const attached=await extendSupportCase(ctx,pendingCase.id,maskFaqText(question))
+      .catch(()=>false);
+    if (attached) {
+      result={...result,needsHuman:false,reason:'case_update',
+        answer:'توضیحتون به همون پرونده اضافه شد.'+(result.needsHuman?'':'\n'+result.answer)};
+    } else {
+      result={...result,needsHuman:true,reason:'personal_case',relatedQuestion:pendingCase.subject};
+    }
+  }
   if (result.needsHuman) {
     const detail = result.relatedQuestion ? result.relatedQuestion + '\nپیگیری کاربر: ' + question : question;
-    await notify(ctx, messageId, detail);
+    const id=await notify(ctx, messageId, detail);
+    pendingCase=id ? {id,subject:maskFaqText(detail).slice(0,512),expires:Date.now()+30*60000} : null;
+    if (!id) result={...result,answer:'ثبت درخواست رو نتونستم تأیید کنم. لطفاً برای پیگیری به پشتیبانی پیام بدید.\n@sobhansforex'};
   }
+  const logId = await logAnswer(ctx.env, { ...result, userId: ctx.from.id, question });
   const rows = guideRows(result);
   if (spot?.needsHuman || spot?.licenseContact) rows.push([{text:'پشتیبانی لایسنس',url:'https://t.me/samadiforex'}]);
+  if (result.reason==='real_intro') rows.push([{text:'📚 دوره رایگان مقدماتی فارکس',callback_data:'MENU_FREE_INTRO',style:'primary'}]);
+  if (result.reason==='soft4fx') rows.push([{text:'پشتیبانی رسمی نرم‌افزار',url:'https://soft4fx.com/contact.php'}]);
   const suggest = voice && !result.step && !result.isOffTopic && !result.needsHuman;
   const direct = suggest && /(?:ویس|صوت|پادکست).*(?:بفرست|میخوام|بده|می خوام)/.test(question);
   if(suggest && !direct) rows.push(voice.row);
   if (inSupport) rows.push(MAIN_MENU_ROW);
   const {lesson,step,expires,token} = result;
   const history = appendTurn(turns,{q:question,a:result.answer,at:Date.now()});
-  await setUserState(ctx.env, ctx.from.id, {
+  const nextState = {
     ...(inSupport ? {current_flow:'faq',current_step:'ask_question'} : {}),
-    temp_data: { ...(inSupport ? {} : state?.temp_data), ai_history: history, spotContext: spot?.context || undefined,
+    temp_data: { ...(inSupport ? {} : state?.temp_data), ai_history: history, pendingCase, transferUntil:result.transferUntil, spotContext: spot?.context || undefined,
       lessonGuide: step ? {lesson,step,expires,token} : null },
-  }).catch(() => console.error('Could not store FAQ history'));
+  };
   const text = spot ? result.answer : fixBidi(result.answer);
-  await deliverReply(ctx, text.length<=4096 ? text : text.slice(0,4000).trimEnd()+'…\nلطفاً بخش موردنظرتون رو بگید تا دقیق‌تر توضیح بدم.', {
+  const sent = await deliverReply(ctx, text.length<=4096 ? text : text.slice(0,4000).trimEnd()+'…\nلطفاً بخش موردنظرتون رو بگید تا دقیق‌تر توضیح بدم.', {
     ...(spot ? {link_preview_options:{is_disabled:true}} : {}),
     reply_markup: answerKeyboard(result.needsHuman ? null : logId, rows),
   });
+  if (pendingCase && result.needsHuman) pendingCase.replyId=sent?.message_id;
+  await setUserState(ctx.env,ctx.from.id,nextState).catch(()=>console.error('Could not store FAQ history'));
   if (spot?.media) await sendSpotVisual(ctx, spot.media);
   if(direct) await play(ctx,voice.x).catch(()=>{});
   await recordKbUsage(ctx.env, result.matchedKbIds || []).catch(() => {});
