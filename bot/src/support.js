@@ -137,7 +137,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if (spotMatch) question = question.replace(/[a-f0-9]{20,}/gi, '[کلید حذف شد]');
   const voice = !directAnswer && !spot && ctx.chat?.type === 'private' ? await voiceAdvice(ctx.env,question).catch(()=>null) : null;
   let result = directAnswer || spot;
-  if (result?.reason === 'access_policy' && /واریز|برداشت|ثبت ?نام/.test(question))
+  if (result?.brokerLesson || (result?.reason === 'access_policy' && /واریز|برداشت|ثبت ?نام/.test(question)))
     result = await guidance(ctx.env,result,question,state?.temp_data?.lessonGuide);
   if (!result) {
     try {
@@ -182,7 +182,6 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   const logId = await logAnswer(ctx.env, { ...result, userId: ctx.from.id, question });
   const rows = guideRows(result);
   if (spot?.needsHuman || spot?.licenseContact) rows.push([{text:'پشتیبانی لایسنس',url:'https://t.me/samadiforex'}]);
-  if (result.reason==='real_intro') rows.push([{text:'📚 دوره رایگان مقدماتی فارکس',callback_data:'MENU_FREE_INTRO',style:'primary'}]);
   if (result.reason==='soft4fx') rows.push([{text:'پشتیبانی رسمی نرم‌افزار',url:'https://soft4fx.com/contact.php'}]);
   const suggest = voice && !result.step && !result.isOffTopic && !result.needsHuman;
   const direct = suggest && /(?:ویس|صوت|پادکست).*(?:بفرست|میخوام|بده|می خوام)/.test(question);

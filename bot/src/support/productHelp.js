@@ -2,11 +2,20 @@ import {normalize} from '../ai/retrieval.js';
 
 const softName = /(?:soft|سافت)[\s_-]*(?:4|four|for|فور|فر)[\s_-]*(?:f[\s_-]*x|اف ?(?:ایکس|اکس))/i;
 const softHelp = 'برای Soft4FX فعلاً راهنمای تخصصی تأییدشده‌ای در آکادمی نداریم. برای نصب، فعال‌سازی یا رفع خطا، لطفاً از پشتیبانی رسمی خود نرم‌افزار کمک بگیرید. اگر خطایی می‌بینید، نسخه برنامه و متن خطا رو بدون اطلاعات حساب براشون بفرستید.';
-const realHelp = 'آموزش افتتاح حساب واقعی رو در «دوره‌های رایگان» ← «دوره مقدماتی فارکس» ببینید.\n\nلطفاً بدون آموزش کافی و تسلط بر مدیریت ریسک وارد حساب واقعی نشید. ابتدا در حساب دمو تمرین کنید.';
-const vpn = /وی ?پی ?ان|vpn|فیلتر ?شکن/;
+const caution = 'لطفاً بدون آموزش کافی و تسلط بر مدیریت ریسک وارد حساب واقعی نشید. ابتدا در حساب دمو تمرین کنید.';
+const broker = /بروکر|وی ?ام|wm ?markets?/;
+const exchange = /صرافی|تترلند/;
+const wallet = /تراست ?(?:ولت|والت)|trust ?wallet/;
+const otherProvider = /بایننس|binance|کوکوین|kucoin|آلپاری|alpari|وینزور|windsor|خارجی|بروکر دیگه|صرافی دیگه|سایر بروکر/;
+const policy = [
+  'برای بروکر معتمد آکادمی VPN لازم نیست و نیازی به IP ثابت ندارید. معمولاً روشن یا خاموش بودن VPN تفاوتی نداره.',
+  'برای کار با صرافی معرفی‌شده در آموزش، VPN رو خاموش کنید.',
+  'برای تراست ولت طبق راهنمای آکادمی از VPN استفاده کنید.'
+];
+export const connectionPolicy = policy.join(' ')+' این توصیه‌ها رو به سرویس‌های دیگه تعمیم ندید و مقررات هر سرویس رو رعایت کنید.';
+const vpn = /وی ?پی ?ان|vpn|فیلتر ?شکن|(?:آی ?پی|ای ?پی|ip) ?ثابت/;
 const risk = /پولم|کم شد|کسر|واریز کردم|برداشت کردم|نرسید|ننشست|تراکنش ناموفق|مسدود|بسته شد|هک|بلوکه|ناراضی|شکایت|پرداخت کردم|جواب نداد|پاسخ نداد|مشکل حل نشد|پیگیری|استرداد|بازگشت وجه|واریز نشد|برداشت نشد/;
-const real = /(?:حساب|اکانت) ?(?:ریل|واقعی|لایو|real)|real account/;
-const service = /بروکر|صرافی|پنل|سایت|واریز|برداشت|انتقال|ثبت ?نام|احراز|wm ?markets?|وی ?ام|تترلند/;
+const real = /(?:حساب|اکانت) ?(?:ریل|ریال|واقعی|لایو|real)|real account/;
 export function productHelp(q,turns,prev,transferUntil){
   const local=(answer,reason,extra={})=>({answer,reason,needsHuman:false,intent:reason,matchedKbIds:[],...extra});
   const last=turns.at(-1)?.a||'';
@@ -18,26 +27,35 @@ export function productHelp(q,turns,prev,transferUntil){
     const course=/دانشجو|دوره|تمرین|منتور/.test(q);
     return local(softHelp+(course?'\nاگر دانشجوی دوره پیشرفته هستید و سؤالتون درباره تمرین بک‌تسته، بعد از دیدن آموزش همون بخش، از منتورتون درباره ابزار تمرین بپرسید.':''),'soft4fx');
   }
-  const realFollow=/^(?:ریل|واقعی|real)$/.test(q)&&/حساب|افتتاح/.test(prev+' '+last);
-  if ((real.test(q)||realFollow) &&
-    (realFollow || /باز ?کن|باز ?کردن|بساز|ساخت|افتتاح|گرفتن|بگیرم|می ?خوام|آموزش|ثبت ?نام|چطور|ورود به|^حساب (?:ریل|واقعی)$/.test(q)) &&
-    !/ارور|خطا|تایید|تأیید|قبول|چقدر طول|نمی|نشد|پسورد|رمز|واریز|برداشت|اکسپرت|معامله باز|لاگین|وصل|متصل|مشکل|لایسنس/.test(q))
-    return local(realHelp,'real_intro');
+  const account = real.test(q) || /(?:حساب|اکانت) ?(?:دمو|آزمایشی|demo)|demo account/.test(q);
+  const follow = /^(?:ریل|واقعی|real|دمو|demo)$/.test(q) && /حساب|افتتاح/.test(prev+' '+last);
+  const issue = /ارور|خطا|تایید|تأیید|قبول|چقدر طول|نمی|نشد|پسورد|رمز|اکسپرت|معامله|لاگین|وصل|متصل|مشکل|لایسنس|احراز|دیدم|گیر کرد|پشتیبان|کارمزد|حداقل|سقف|آدرس|شبکه|دوره پیشرفته|منتور/;
+  const opening = follow || ((account || /^(?:آموزش )?افتتاح حساب$|افتتاح حساب$|افتتاح حساب.*بروکر|ثبت ?نام.*بروکر|بروکر.*ثبت ?نام/.test(q)) &&
+    /باز ?کن|باز ?کردن|می ?خوا(?:ه)?م حساب (?:ریل|واقعی|دمو)$|حساب (?:ریل|واقعی|دمو) می ?خوا(?:ه)?م$|بساز|ساخت|افتتاح|آموزش|اموزش|فیلم|ویدیو|ثبت ?نام|^حساب (?:ریل|واقعی|دمو)$/.test(q));
+  const deposit = /واریز|برداشت/.test(q) && /آموزش|اموزش|فیلم|ویدیو|چطور(?:ی)? (?:واریز|برداشت) کنم|^واریز و برداشت$/.test(q);
+  if (!vpn.test(q) && (opening || deposit) && !issue.test(q) && !otherProvider.test(q) &&
+      !/شهریه|پرداخت|دوره روان|کارت به کارت|اسپات|ثبت نام دوره/.test(q)) {
+    const title=opening ? 'افتتاح حساب دمو و واقعی'+(deposit?' و واریز و برداشت':'') : 'واریز و برداشت';
+    return local('آموزش '+title+' در بخش «بروکر معتمد» قرار داره. برای دریافت ویدیو از دکمه زیر استفاده کنید.'+(opening?'\n\n'+caution:''),
+      'broker_training',{brokerLesson:opening?'signup':'deposit',includeDeposit:opening && deposit});
+  }
   const recent=turns.slice(-3).findLast(t=>vpn.test(normalize(t.q)));
-  const access=vpn.test(q) || (recent && /مقررات|سرویس|صرافی|VPN/.test(last) && /^(?:همون |برای |توی |در |نه |موقع )?(?:بروکر|صرافی|تترلند|وی ?ام|wm ?markets?|انتقال|ثبت ?نام|واریز|برداشت|احراز هویت|ورود)(?: .{0,30})?$/.test(q));
+  const access=vpn.test(q) || (recent && /سرویس|صرافی|VPN/.test(last) && /^(?:همون |برای |توی |در |نه |موقع )?(?:بروکر|صرافی|تترلند|وی ?ام|wm ?markets?|تراست|trust|انتقال|ثبت ?نام|واریز|برداشت|احراز هویت|ورود)(?:.{0,30})?$/.test(q));
   if(!access || /اکسپرت|اسپات|پرداخت|پشتیبان|خطا|ناموفق|نمی ?تونم|گیر کرد|نشد|بلاک|هزینه|شهریه|کارت به کارت/.test(q))return null;
-  if (/کشور/.test(q) && /تناقض|تضاد|ثبت ?نام|ایران/.test(q))
-    return local('کشور محل اقامت با محل اتصال اینترنت فرق داره. در ثبت‌نام، کشور رو مطابق اطلاعات واقعی و مدارک خودتون وارد کنید. از روی ویدیو نمی‌شه مجاز بودن استفاده از VPN رو نتیجه گرفت. قبل از ادامه، محدودیت‌های دسترسی رو از پشتیبانی رسمی بروکر بپرسید.','registration');
-  const context=q+' '+(recent?normalize(recent.q):'');
-  if(!service.test(context) && !/لازم|نیاز|روشن|خاموش|نیلز/.test(q))return null;
-  const transfer=/انتقال|واریز|برداشت/.test(context);
-  const target=/صرافی|تترلند/.test(q)?'صرافی':/بروکر|وی ?ام|wm ?markets?/.test(q)?'بروکر':'';
-  if (!target && transfer && transferUntil>Date.now() && vpn.test(q))
-    return local('برای انتقال وجه نمی‌شه بدون اطلاع از مقررات سرویس گفت VPN رو روشن کنید یا خاموش. قبل از انتقال، از پشتیبانی همون سرویس بپرسید «برای کشور محل اقامت من استفاده از VPN مجازه و تغییر IP روی انتقال اثر داره؟» اگر قبلاً پیگیری کردید و جواب نگرفتید، همین‌جا بگید تا پیگیری کنیم.','access_policy');
-  if (!target && recent && /کدوم سرویس|پنل بروکر می‌پرسید/.test(last) && vpn.test(q))
-    return {...local('لطفاً نام سرویس و مرحله‌ای که در اون هستید رو برای پیگیری بنویسید.','personal_case'),needsHuman:true,relatedQuestion:recent.q};
-  if(!target && !/ثبت ?نام.*بروکر/.test(context))
-    return local(transfer?'برای انتقال، درباره اتصال به پنل بروکر می‌پرسید یا صرافی؟ اسم سرویس رو بفرمایید. تا مقررات اتصالش رو بررسی نکردید، انتقال رو انجام ندید.':'برای کدوم سرویس و چه مرحله‌ای می‌پرسید؟ مثلاً ثبت‌نام بروکر یا ورود به صرافی؟','access_policy',transfer?{transferUntil:Date.now()+86400000}:{});
-  const place=target||'بروکر';
-  return local('برای '+(transfer?'انتقال وجه':'ورود یا ثبت‌نام')+'، روشن یا خاموش بودن VPN به مقررات '+place+' بستگی داره. قبل از ادامه از پشتیبانی رسمی '+place+' بپرسید «برای کشور محل اقامت من استفاده از VPN مجازه؟ محدودیت تغییر IP دارید؟»','access_policy');
+  if(otherProvider.test(q))return local('برای این سرویس، قوانین اتصال و تغییر IP رو از پشتیبانی رسمی خودش بررسی کنید.','access_policy');
+  const country=/کشور/.test(q) && /تناقض|تضاد|ثبت ?نام|ایران/.test(q);
+  const transfer=/انتقال|واریز|برداشت/.test(q);
+  if (/کیف پول/.test(q) && !wallet.test(q) && !broker.test(q) && !exchange.test(q))
+    return local('از کدوم کیف پول استفاده می‌کنید؟ راهنمای اتصال آکادمی مربوط به تراست ولته.','access_policy');
+  const selected=[broker.test(q)||country,exchange.test(q),wallet.test(q)];
+  const lines=policy.filter((_,i)=>selected[i]);
+  if(country)lines.unshift('کشور محل اقامت رو مطابق مدارک واقعی خودتون وارد کنید. محل اتصال اینترنت، کشور محل اقامت شما رو تعیین نمی‌کنه.');
+  if(lines.length)return local(lines.join('\n')+(opening?'\n'+caution:''),country?'registration':'access_policy',opening?{brokerLesson:'signup',includeDeposit:deposit}:{});
+  if(transfer) {
+    const repeated=transferUntil>Date.now();
+    const text=repeated?'برای کدوم مرحله می‌پرسید؟ قبل از تغییر IP، اسم سرویس و مرحله انتقال رو بفرمایید.':policy.join('\n');
+    return local(text,'access_policy',{transferUntil:Date.now()+86400000,...(/واریز|برداشت/.test(q)?{brokerLesson:'deposit'}:{})});
+  }
+  if(!/لازم|نیاز|روشن|خاموش|نیلز|ثابت/.test(q))return null;
+  return local('برای کدوم سرویس می‌پرسید؟ بروکر معتمد، صرافی یا تراست ولت؟','access_policy');
 }

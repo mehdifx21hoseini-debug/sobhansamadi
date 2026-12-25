@@ -4,7 +4,7 @@ import { resolveSection } from '../content/sectionText.js';
 const lessons = {
   expert: ['SSProX', 'EXPERT_VIDEOS'],
   deposit: ['واریز و برداشت', 'BROKER_VID|DEPOSIT'],
-  signup: ['ثبت‌نام در بروکر', 'BROKER_VID|SIGNUP'],
+  signup: ['افتتاح حساب در بروکر', 'BROKER_VID|SIGNUP'],
 };
 export const RETRY = 'الان امکان بررسی سؤال شما رو ندارم. لطفاً چند دقیقه دیگه همین‌جا دوباره بپرسید.';
 const studentQuestion = 'کدوم قسمت آموزش براتون مبهمه؟ لطفاً همین‌جا بنویسید. شما دانشجوی مجموعه آموزشی پیشرفته هستید؟';
@@ -44,6 +44,7 @@ export function guideRows(guide) {
   if (guide.step === 'student') return [[button('بله', 'yes'), button('خیر', 'no')]];
   const [name, callback_data] = lessons[guide.lesson];
   const rows = [[{text: '🎬 آموزش ' + name, callback_data}]];
+  if (guide.includeDeposit && guide.lesson === 'signup') rows.push([{text:'🎬 آموزش '+lessons.deposit[0],callback_data:lessons.deposit[1]}]);
   if (guide.step === 'video') rows.push([button('ویدیو رو دیدم، هنوز سؤال دارم', 'watched')]);
   return rows;
 }
@@ -71,6 +72,7 @@ export async function guidance(env, result, question, previous) {
   if (/^(?:سلام )?(?:می ?خوام |می ?خواهم )?مستقیم (?:صحبت|تماس) (?:کنم|بگیرم)[ ؟.!]*$/.test(q)) {
     return {answer:await contactGuidance(env),needsHuman:true,reason:'personal_case'};
   }
+  if (result?.brokerLesson && !result.needsHuman) return {...result,...stage(result.brokerLesson,"video",result.answer)};
   const answer = formatExpertAnswer(question,String(result?.answer || '').trim());
   // Only local reviewed text can bypass the legacy referral rewrite.
   // Never take an approvedId or the routing decision from model output.
