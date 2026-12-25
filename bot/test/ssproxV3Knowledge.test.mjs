@@ -15,6 +15,6 @@ test('stale D1 answers cannot override current V3 manual, general FAQ and curren
 });
 test('old assistant version and technical settings are removed from conversational evidence',()=>{
  const {systemPrompt,recentHistory}=buildSystemPrompt({upd:{history:JSON.stringify({ai_history:[{q:'من نسخه ۲.۱ دارم',a:'آخرین نسخه V2.1 است. HotKeyEnable را روشن کنید.'}]})},rows:currentKnowledgeRows([])});
- assert.ok(!recentHistory[0].a.includes('HotKeyEnable'));assert.ok(!recentHistory[0].a.includes('V2.1'));
+ assert.equal(recentHistory[0].a,undefined);assert.doesNotMatch(systemPrompt,/HotKeyEnable/);
  assert.match(systemPrompt,/نسخه رسمی منتشرشده V3/);assert.match(systemPrompt,/من نسخه ۲.۱ دارم/);
 });

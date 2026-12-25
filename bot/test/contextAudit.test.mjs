@@ -55,7 +55,7 @@ test('a direct answer to a platform question can bind a vague symptom, without c
   const result = context('MT5 دارم', [turn('قیمت دوره'), prior]);
   assert.deepEqual(selected(result), [prior]);
   assert.equal(result.retrievalQuery, 'MT5 دارم');
-  independent('MT5 دارم', [turn('ارور میده', 'کدوم بخش؟')]);
+  assert.equal(context('MT5 دارم', [turn('ارور میده', '')]).followUp,true);
   const both = context('MT5 دارم', [turn('اکسپرت روی MT4 یا MT5 نصب میشه؟')]);
   assert.doesNotMatch(both.retrievalQuery, /MT4/);
   assert.match(both.retrievalQuery, /اکسپرت/);
@@ -96,21 +96,21 @@ test('replays are pure, bounded, private to the input and keep the original issu
     history = appendTurn(history, turn(q));
   }
   history = appendTurn(history, turn('چرا باز نشد!', 'پاسخ جدید', now));
-  assert.equal(history.length, 6);
+  assert.equal(history.length, 7);
   assert.equal(history.at(-1).a, 'پاسخ جدید');
   const result = context('پس الان چی کار کنم؟', history);
-  assert.deepEqual(selected(result), [issue, history[1], ...history.slice(-2)]);
+  assert.deepEqual(selected(result), [issue, ...history.slice(1,5), history.at(-1)]);
   assert.match(result.retrievalQuery, /MT5/);
   assert.deepEqual(context('پس الان چی کار کنم؟', history), result);
   independent('پس الان چی کار کنم؟', []);
   assert.equal(original.length, 1);
   const clipped = appendTurn(history, { ...turn('آ'.repeat(5000), 'ب'.repeat(5000), now), extra: 'omit' });
-  assert.equal(clipped.length, 6);
-  assert.ok(!clipped.includes(issue));
+  assert.equal(clipped.length, 8);
+  assert.equal(clipped[0].q, issue.q);
   assert.equal(clipped.at(-1).q.length, 384);
   assert.equal(clipped.at(-1).a.length, 512);
   assert.ok(!('extra' in clipped.at(-1)));
-  independent('همون اکسپرت چی شد؟', clipped);
+  independent('همون اکسپرت چی شد؟', [...clipped, ...Array(3).fill(turn('نشد', '', now))]);
 });
 
 test('expired, missing, malformed, oversized and future state cannot supply context', () => {
@@ -119,7 +119,7 @@ test('expired, missing, malformed, oversized and future state cannot supply cont
     [turn(issue.q, '', now - 1800000)], [turn(issue.q, '', now), turn('انجام دادم')]]) {
     independent('چرا باز نشد؟', broken);
   }
-  independent('کدوم قسمت؟', [issue, ...Array(6).fill(turn('نشد'))]);
+  independent('کدوم قسمت؟', [issue, ...Array(10).fill(turn('نشد'))]);
   assert.equal(buildTurnContext('چرا باز نشد؟', [issue]).followUp, false);
 });
 
@@ -153,7 +153,7 @@ test('the prompt receives four distinct relevant turns separately from instructi
   const question = 'همچنان همون ارور رو دارم';
   const result = context(question, turns);
   const { systemPrompt, recentHistory } = buildSystemPrompt({ upd: { question, history: result.history }, rows: [] });
-  assert.deepEqual(recentHistory, [issue, turns[2], turns[4], turns[5]]);
+  assert.deepEqual(recentHistory, [issue, turns[2], turns[4], turns[5]].map(({q,at})=>({q,at})));
   const { instructions, history } = splitFaqPrompt(systemPrompt);
   assert.match(history, /MT5 دارم/);
   assert.doesNotMatch(history, /تقویم|پاسخ اول|همچنان/);

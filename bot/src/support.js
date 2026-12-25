@@ -1,3 +1,5 @@
+import {offlineReply} from './support/offline.js';
+import {userInputs} from './ai/userInputs.js';
 import {serviceReply,routeLicense} from './support/servicePolicy.js';
 import {missingVideo} from './ai/academyPolicies.js';
 import {INSTAGRAM_URL} from './menuActions.js';
@@ -67,7 +69,9 @@ async function advance(ctx, state, input) {
   const next = guideReply(current, input);
   if (!next) return false;
   await setUserState(ctx.env, ctx.from.id, {temp_data: {
-    ...state.temp_data, lessonGuide: next.step ? next : null,
+    ...state.temp_data,
+    ...(ctx.message?.text ? {ai_history:appendTurn(state.temp_data.ai_history,{q:input,at:Date.now()})} : {}),
+    lessonGuide: next.step ? next : null,
   }});
   await ctx.reply(next.answer, {reply_markup: answerKeyboard(null, guideRows(next))});
   return true;
@@ -129,7 +133,9 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if (await advance(ctx, state, question)) return;
   await ctx.replyWithChatAction('typing').catch(() => {});
   const turns = historyForSupport(state?.temp_data?.ai_history,Date.now());
-  const historyData = {ai_history:turns};
+  // Only the local workflow needs the last reply (e.g. a yes/no step).
+  const inputs = await userInputs(ctx, turns, question);
+  const historyData = {ai_history:inputs};
   const directAnswer = await serviceReply(ctx.env,question,turns) || triage(question,turns,state?.temp_data?.transferUntil) || await academyReply(ctx.env,question,turns);
   const spotMatch = !directAnswer && ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id
     ? spotAnswer(question, state?.temp_data?.spotContext) : null;
@@ -148,7 +154,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
       result = await boundedAnswer(ask(ctx.env, {
         voiceNote: voice?.note,
         question, user: ctx.from,
-        history: turns.length ? JSON.stringify(historyData) : '',
+        history: inputs.length ? JSON.stringify(historyData) : '',
         currentFlow: state?.current_flow, currentStep: state?.current_step,
       }),15500,timedOut);
       if (result === timedOut) {
@@ -158,6 +164,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
     } catch {
       console.error('FAQ unavailable: request failed');
     }
+    if (!result) result = offlineReply(question, inputs);
     result = missingVideo(question,turns,result) || await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide)
       .catch(()=>{console.error('FAQ unavailable: guidance'); return {answer:RETRY,needsHuman:true,reason:'unavailable'};});
   }
@@ -193,7 +200,9 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   const suggest = voice && !result.step && !result.isOffTopic && !result.needsHuman;
   const direct = suggest && /(?:ویس|صوت|پادکست).*(?:بفرست|میخوام|بده|می خوام)/.test(question);
   if(suggest && !direct) rows.push(voice.row);
-  if (inSupport) rows.push(MAIN_MENU_ROW);
+  if(result.academyButton==='broker') rows.push([{text:'🏦 بروکر معتمد',callback_data:'SEC_BROKER'}]);
+  if(result.academyButton==='free') rows.push([{text:'🎓 دوره‌های رایگان',callback_data:'SEC_FREE_COURSES'}]);
+  if (inSupport || result.academyButton==='home') rows.push(MAIN_MENU_ROW);
   const {lesson,step,expires,token} = result;
   const history = appendTurn(turns,{q:question,a:result.answer,at:Date.now()});
   const nextState = {

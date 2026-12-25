@@ -4,8 +4,8 @@ import { normalize } from './retrieval.js';
 // Same lifetime as approvedMatch and tradingHelp. Time is supplied by the
 // caller so replaying a conversation never depends on the system clock.
 const TTL = 30 * 60 * 1000;
-const MAX_TURNS = 6;
-const PROMPT_TURNS = 4;
+export const MAX_TURNS = 10;
+
 const MAX_QUESTION = 384;
 const MAX_ANSWER = 512;
 
@@ -18,7 +18,7 @@ function excerpt(value, limit) {
 
 const key = s => normalize(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-function recent(history, now) {
+function recent(history, now, explicit = false) {
   if (!Number.isSafeInteger(now) || now <= 0) return [];
   if (typeof history === 'string') {
     if (!history || history.length > 65536) return [];
@@ -32,7 +32,7 @@ function recent(history, now) {
   for (const turn of turns.slice(-MAX_TURNS).reverse()) {
     // Don't infer continuity across a broken, stale or out-of-order turn.
     const at = turn?.at;
-    if (!Number.isSafeInteger(at) || at <= 0 || at > until || now - at >= TTL) break;
+    if (!Number.isSafeInteger(at) || at <= 0 || at > until || (!explicit && now - at >= TTL)) break;
     const q = excerpt(turn.q, MAX_QUESTION);
     if (!q) break;
     result.unshift({ q, a: excerpt(turn.a, MAX_ANSWER), at });
@@ -50,7 +50,6 @@ export function appendTurn(history, turn) {
   const turns = recent(history, turn?.at);
   const [next] = recent([turn], turn?.at);
   if (!next) return turns;
-  if (turns.length && key(turns.at(-1).q) === key(next.q)) turns.pop();
   return [...turns, next].slice(-MAX_TURNS);
 }
 
@@ -155,7 +154,7 @@ function select(turns) {
   const selected = new Map([[key(turns[0].q), turns[0]]]);
   for (const turn of [newest[0], platformTurn, deviceTurn, ...newest]) {
     if (turn && !selected.has(key(turn.q))) selected.set(key(turn.q), turn);
-    if (selected.size === PROMPT_TURNS) break;
+    if (selected.size === MAX_TURNS) break;
   }
   return turns.filter(t => selected.get(key(t.q)) === t);
 }
@@ -170,7 +169,7 @@ export function buildTurnContext(question, history, now) {
   if (!text || dismiss.test(text) || switchTopic.test(text) || sensitive.test(text)) return plain;
   const named = callback.test(text) && subject(text);
   const current = detail(text);
-  const turns = recent(history, now);
+  const turns = recent(history, now, !!named);
   if (!named && !current) {
     // A follow-up can repeat the subject. Only the immediately preceding turn
     // can qualify here, and a broad word like "course" alone is insufficient.
@@ -190,12 +189,9 @@ export function buildTurnContext(question, history, now) {
   const details = current ? [current] : [];
   for (let i = turns.length - 1; i >= 0; i--) {
     const previous = key(turns[i].q);
-    // A user may have supplied only a symptom before being asked which
-    // platform they use. The prior answer can bind that clarification, but
-    // its text must never contribute any search terms.
+    // Bind only the user's symptom and platform, independent of bot wording.
     if (current?.platform && i === turns.length - 1 &&
-        /^(?:کار نمیکنه|باز نمیشه|اجرا نمیشه|(?:خطا|ارور) میده|مشکل دارم)$/.test(previous) &&
-        /(?:کدوم|کدام|نسخه|کدومه).{0,30}(?:متا ?تریدر|mt ?[45])|mt ?4 یا mt ?5/.test(key(turns[i].a))) {
+        /^(?:کار نمیکنه|باز نمیشه|اجرا نمیشه|(?:خطا|ارور) میده|مشکل دارم)$/.test(previous)) {
       return { ...plain, history: JSON.stringify({ ai_history: [turns[i]] }), followUp: true };
     }
     const reply = detail(previous);

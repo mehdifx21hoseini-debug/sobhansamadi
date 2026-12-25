@@ -44,6 +44,7 @@ test('Tehran 15:00 half-open window, votes, unique tickets, clarification and co
   ticket.run('TCK-SUP-11-3',iso(slot.end));ticket.run('TCK-preview',iso(slot.start));
   const stats=await qualityCounts(env,slot);
   assert.deepEqual({...stats},{total:8,users:1,human:1,direct:3,approved:1,uncertain:1,context:2,outside:1,up:1,down:1,tickets:2});
+  assert.match(qualityText(slot,stats),/رضایت بین رأی‌دهندگان · ۵۰٪/);
   await sendQualityReport(env,firstReport);
   assert.doesNotMatch(sends[0].text,/987654321|private|secret/);
 });
