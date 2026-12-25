@@ -7,7 +7,7 @@ const lessons = {
   signup: ['ثبت‌نام در بروکر', 'BROKER_VID|SIGNUP'],
 };
 export const RETRY = 'الان امکان بررسی سؤال شما رو ندارم. لطفاً چند دقیقه دیگه همین‌جا دوباره بپرسید.';
-const studentQuestion = 'بزرگوار، شما دانشجوی مجموعه آموزشی پیشرفته هستید؟';
+const studentQuestion = 'کدوم قسمت آموزش براتون مبهمه؟ لطفاً همین‌جا بنویسید. شما دانشجوی مجموعه آموزشی پیشرفته هستید؟';
 const normalize = text => String(text || '').replaceAll('ي','ی').replaceAll('ك','ک').replace(/[\s‌]+/g,' ').trim();
 
 export async function contactGuidance(env) {
@@ -31,7 +31,9 @@ function lessonFor(q) {
 
 const watched = q => /(?:وید[یئ]و|فیلم|آموزش).{0,45} (?:دیدم|نگاه کردم|تماشا کردم|مشاهده کردم|دیدمش)|^(?:دیدم|دیدمش|نگاه کردم|تماشا کردم|مشاهده کردم)(?: |$|[،.])/.test(q);
 const personal = q => /شکایت|بازگشت وجه|برگشت پول|تراکنش ناموفق|کسر شد|واریز نشد|بلوکه|مسدود|لایسنس.*(?:خراب|باطل|فعال نشد)|هک شد|(?:تراکنش|واریز|برداشت|پول|مبلغ|تتر|وجه).*(?:نرسید|نیومد|انجام نشد|گیر کرده|پیگیری|ننشست|نتونستم پس بگیرم)/.test(q);
-const oldReferral = /نیاز به بررسی بیشتر|به بررسی بیشتر(?:ی)? نیاز|از منتور|منتورتون|با منتور|به منتور|منتور خود|منتور اختصاصی|من دستیار هوش مصنوعی|\/support\b|@(?:sobhansforex|samadiforex)\b|(?:۲۴|24) ساعت کاری|(?:پشتیبانی|تیم آکادمی).{0,32}(?:ارسال شد|ارجاع|منتقل شد)|(?:تیکت|درخواست شما).{0,16}ثبت شد|(?:۰۹۱۲۱۵۷۵۵۶۹|09121575569)|(?:با |به )?(?:منتور(?:تون| خود|تان)|پشتیبانی آکادمی).{0,45}(?:بپرس|تماس|مطرح|در میان|ارتباط|اشتراک|مراجعه)/i;
+const oldReferral = /نیاز به بررسی بیشتر|به بررسی بیشتر(?:ی)? نیاز|من دستیار هوش مصنوعی|\/support\b|(?:۲۴|24) ساعت کاری|(?:پشتیبانی|تیم آکادمی).{0,32}(?:ارسال شد|ارجاع شد|منتقل شد)|(?:تیکت|درخواست شما).{0,16}ثبت شد/i;
+const educationOnly = q => watched(q) && /نفهمیدم|متوجه نشدم|(?:باز|هنوز) (?:هم )?س[ؤو]ال (?:برام )?(?:دارم|هست)/.test(q)
+  && !personal(q) && !/پیگیری|جواب نداد|پاسخ نداد|حل نشد|مشکل دارم|پشتیبان|خطا|ناراضی|پرداخت|دسترسی|لایسنس|جواب نگرفتم/.test(q);
 
 function stage(lesson, step, answer) {
   return { lesson, step, answer, token: crypto.randomUUID().slice(0, 12), expires: Date.now() + 86400000 };
@@ -48,7 +50,7 @@ export function guideRows(guide) {
 export function guideReply(guide, input) {
   if (!guide || guide.expires <= Date.now() || !lessons[guide.lesson]) return null;
   const q = normalize(input).replace(/[.!،؟]+/g,' ').replace(/ +/g,' ').trim();
-  if (guide.step === 'video' && (q === 'watched' || (watched(q) && !personal(q) && !lessonFor(q) && /نفهمیدم|متوجه نشدم|حل نشد|هنوز (?:سوال|سؤال|مشکل) دارم|نشد/.test(q)))) {
+  if (guide.step === 'video' && (q === 'watched' || (educationOnly(q) && !lessonFor(q)))) {
     return stage(guide.lesson, 'student', studentQuestion);
   }
   if (guide.step !== 'student') return null;
@@ -64,6 +66,8 @@ export function guideReply(guide, input) {
 
 export async function guidance(env, result, question, previous) {
   const q = normalize(question);
+  if (/^(?:لطفا |لطفاً )?(?:به پشتیبانی وصل کن|پشتیبانی می ?خوام|با اپراتور صحبت کنم)[ ؟.!]*$/.test(q))
+    return {answer:await contactGuidance(env),needsHuman:true,reason:'personal_case'};
   if (/^(?:سلام )?(?:می ?خوام |می ?خواهم )?مستقیم (?:صحبت|تماس) (?:کنم|بگیرم)[ ؟.!]*$/.test(q)) {
     return {answer:await contactGuidance(env),needsHuman:true,reason:'personal_case'};
   }
@@ -76,16 +80,21 @@ export async function guidance(env, result, question, previous) {
       : result.intent === 'واریز و برداشت' ? 'deposit'
       : result.intent === 'ثبت‌نام بروکر' ? 'signup' : null;
     if (!topic) return result;
-    if (watched(q) && /نفهمیدم|متوجه نشدم|حل نشد|هنوز مشکل/.test(q))
+    if (watched(q) && /حل نشد|هنوز مشکل/.test(q))
       return {...result, ...stage(topic,'student',studentQuestion),needsHuman:true,reason:'after_video'};
+    if (educationOnly(q))
+      return {...result, ...stage(topic,'student',studentQuestion),needsHuman:false,reason:'clarify'};
     return {...result, ...stage(topic,'video',answer)};
   }
+  if (personal(q) || /ناراضی|(?:ویدیو|فیلم|آموزش).*دیدم.*(?:مشکل.*حل نشد|هنوز مشکل دارم)/.test(q)) return {needsHuman:true,reason:'personal_case',answer:await contactGuidance(env)};
+  // Links and mentor names alone do not turn an answer into a ticket.
   const stale = oldReferral.test(answer);
+  if (educationOnly(q) && lessonFor(q))
+    return {...stage(lessonFor(q),'student',studentQuestion),needsHuman:false,reason:'clarify'};
   const needsHuman = !result || !!result.needsHuman || !answer || stale;
   const base = {...result, answer, needsHuman, reason: result?.reason || (!result ? 'unavailable' : stale ? 'legacy_referral' : needsHuman ? 'no_answer' : '')};
   if (result?.isOffTopic && !needsHuman) return base;
-  // Account-specific cases must not be bounced back to a tutorial.
-  if (personal(q)) return {...base,needsHuman:true,reason:'personal_case',answer:await contactGuidance(env)};
+
   const active = previous?.expires > Date.now() ? previous : null;
   const continuation = /نفهمیدم|متوجه نشدم|هنوز|دوباره|همون|حل نشد|مشکل دارم|نشد|نشده|کدوم مرحله|درست نشد/.test(q);
   const lesson = lessonFor(q) || ((watched(q) || continuation || (active?.step==='review' && needsHuman)) ? active?.lesson : null);
@@ -98,7 +107,7 @@ export async function guidance(env, result, question, previous) {
       return {...base, ...stage(lesson,'review',needsHuman ? review : answer)};
     }
     if (active?.step === 'topic' || (watched(q) && (needsHuman || continuation))) {
-      return {...base, ...stage(lesson, 'student', studentQuestion), needsHuman:true, reason:'after_video'};
+      return {...base, ...stage(lesson, 'student', studentQuestion), needsHuman, reason:needsHuman ? base.reason : 'clarify'};
     }
     const intro = 'بزرگوار، لطفاً اول ویدیوی آموزش ' + lessons[lesson][0] + ' رو کامل ببینید.';
     if (lesson === 'expert') {
@@ -110,9 +119,9 @@ export async function guidance(env, result, question, previous) {
     return {...base, ...stage(lesson, 'video', body.length <= 4096 ? body : answer)};
   }
   if (!result) return {...base, answer:RETRY};
-  if (needsHuman && /وید[یئ]و|فیلم آموزشی/.test(q))
+  if (needsHuman && /^(?:وید[یئ]و|فیلم آموزشی)(?: رو میخوام)?[.؟! ]*$/.test(q))
     return {answer:'بزرگوار، لطفاً موضوع ویدیو و مرحله‌ای که سؤالتون مربوط به اونه رو بفرمایید.',needsHuman:false,reason:'clarify'};
-  if (needsHuman && /^(?:کمک|راهنمایی|مشکل دارم|کار نمی ?کنه|جواب نمیده|پشتیبانی می ?خوام|به پشتیبانی وصل کن|ویدیو رو دیدم نفهمیدم)[.؟! ]*$/.test(q))
+  if (needsHuman && /^(?:کمک|راهنمایی|مشکل دارم|کار نمی ?کنه|جواب نمیده|ویدیو رو دیدم نفهمیدم)[.؟! ]*$/.test(q))
     return {answer:'بزرگوار، موضوع سؤالتون چیه و دقیقاً کجا به مشکل خوردید؟',needsHuman:false,reason:'clarify'};
   return needsHuman ? {...base, answer:await contactGuidance(env)} : base;
 }

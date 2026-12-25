@@ -1,3 +1,4 @@
+import {triage} from './support/triage.js';
 import {academyReply, reviewOutput} from './support/academy.js';
 import {appendTurn, historyForSupport} from './ai/context.js';
 import { approvedReply } from "./ai/approvedMatch.js";
@@ -35,6 +36,16 @@ const MAIN_MENU_ROW = [{ text: '🏠 منوی اصلی', callback_data: 'MENU_MA
 
 async function notify(ctx, messageId, question) {
   try {
+    // Reuse only an exact, recently delivered, still-unanswered case. A
+    // different detail, failed delivery or missing evidence must fail open.
+    const pending = await ctx.env.DB.prepare(`SELECT t.ticket_id FROM crm_support_tickets t
+      WHERE t.telegram_user_id=? AND t.created_at>=? AND t.status='باز' AND t.message=?
+      AND EXISTS(SELECT 1 FROM support_notice_jobs n WHERE n.ticket_id=t.ticket_id AND n.state='delivered')
+      AND NOT EXISTS(SELECT 1 FROM support_reply_delivery d WHERE d.telegram_user_id=t.telegram_user_id
+          AND d.created_at>=t.created_at AND d.status IN ('pending','delivered'))
+      LIMIT 1`).bind(String(ctx.from.id),new Date(Date.now()-10*60000).toISOString(),question)
+      .first().catch(()=>null);
+    if (pending) return;
     const ticketId = await createSupportTicket(ctx.env, {
       ticket_id: 'TCK-SUP-' + ctx.from.id + '-' + messageId,
       telegram_user_id: ctx.from.id, telegram_username: ctx.from.username,
@@ -50,15 +61,8 @@ async function advance(ctx, state, input) {
   const current = state?.temp_data?.lessonGuide;
   const next = guideReply(current, input);
   if (!next) return false;
-  if (next.step === 'student' && !current.notified) {
-    const detail = ctx.callbackQuery ? '' : '\n' + input;
-    await notify(ctx, current.messageId, current.question + detail);
-    if (current.logId) await ctx.env.DB.prepare(
-      "UPDATE ai_log SET needs_human=1, reason='after_video' WHERE id=? AND telegram_user_id=?"
-    ).bind(current.logId,String(ctx.from.id)).run().catch(() => {});
-  }
   await setUserState(ctx.env, ctx.from.id, {temp_data: {
-    ...state.temp_data, lessonGuide: next.step ? {...next, notified:true} : null,
+    ...state.temp_data, lessonGuide: next.step ? next : null,
   }});
   await ctx.reply(next.answer, {reply_markup: answerKeyboard(null, guideRows(next))});
   return true;
@@ -121,7 +125,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   await ctx.replyWithChatAction('typing').catch(() => {});
   const turns = historyForSupport(state?.temp_data?.ai_history,Date.now());
   const historyData = {ai_history:turns};
-  const directAnswer = await academyReply(ctx.env,question,turns);
+  const directAnswer = triage(question,turns) || await academyReply(ctx.env,question,turns);
   const spotMatch = !directAnswer && ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id
     ? spotAnswer(question, state?.temp_data?.spotContext) : null;
   // A failed attempt to reach license support must not loop back to the same contact.
@@ -131,6 +135,8 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if (spotMatch) question = question.replace(/[a-f0-9]{20,}/gi, '[کلید حذف شد]');
   const voice = !directAnswer && !spot && ctx.chat?.type === 'private' ? await voiceAdvice(ctx.env,question).catch(()=>null) : null;
   let result = directAnswer || spot;
+  if (result?.reason === 'access_policy' && /واریز|برداشت|ثبت ?نام/.test(question))
+    result = await guidance(ctx.env,result,question,state?.temp_data?.lessonGuide);
   if (!result) {
     try {
       const timedOut = Symbol();
@@ -154,7 +160,10 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if (result.approvedId==='009' && /[0-9۰-۹٠-٩@]/.test(question)) question='[شناسه یا شماره حذف شد]';
   const logId = await logAnswer(ctx.env, { ...result, userId: ctx.from.id, question });
   const messageId = ctx.message.message_id;
-  if (result.needsHuman) await notify(ctx, messageId, question);
+  if (result.needsHuman) {
+    const detail = result.relatedQuestion ? result.relatedQuestion + '\nپیگیری کاربر: ' + question : question;
+    await notify(ctx, messageId, detail);
+  }
   const rows = guideRows(result);
   if (spot?.needsHuman || spot?.licenseContact) rows.push([{text:'پشتیبانی لایسنس',url:'https://t.me/samadiforex'}]);
   const suggest = voice && !result.step && !result.isOffTopic && !result.needsHuman;
@@ -166,7 +175,7 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   await setUserState(ctx.env, ctx.from.id, {
     ...(inSupport ? {current_flow:'faq',current_step:'ask_question'} : {}),
     temp_data: { ...(inSupport ? {} : state?.temp_data), ai_history: history, spotContext: spot?.context || undefined,
-      lessonGuide: step ? {lesson,step,expires,token,messageId,question,logId,notified:result.needsHuman} : null },
+      lessonGuide: step ? {lesson,step,expires,token} : null },
   }).catch(() => console.error('Could not store FAQ history'));
   const text = spot ? result.answer : fixBidi(result.answer);
   await deliverReply(ctx, text.length<=4096 ? text : text.slice(0,4000).trimEnd()+'…\nلطفاً بخش موردنظرتون رو بگید تا دقیق‌تر توضیح بدم.', {
