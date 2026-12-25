@@ -28,7 +28,7 @@ test('general referrals are warm, actionable, and still create human follow-up',
 test('license requests retain a direct route and technical questions keep their instructions',()=>{
   for(const q of ['کد لاینسس رو چجوری دریافت کنم؟؟','لایسنس اندروید رو چطور بگیرم؟','لایسنس به دستم نرسیده','اسپات پلیر خطای ۲۵۲']){
     const r=spotAnswer(q);
-    assert.equal(r.needsHuman,true,q);
+    assert.equal(r.needsHuman,false,q);assert.equal(r.licenseContact,true,q);
     assert.match(r.answer,/^سلام بزرگوار.*\n[\s\S]*@samadiforex/);
     assert.doesNotMatch(r.answer,/نفرست|بدون کلید|بررسی بیشتر/);
   }

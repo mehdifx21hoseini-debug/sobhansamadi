@@ -1,3 +1,4 @@
+import {privateLicenseRedirect} from './servicePolicy.js';
 import { OWNER_ID } from '../owner.js';
 import { bareSupport } from './entry.js';
 import {followupManagers,followupResponders,policy} from './followup.js';
@@ -240,6 +241,8 @@ export function supportConversationMiddleware(){
       return relayManager(ctx,route);
     }
     if(route.user_id!==id)return;
+    const redirect=privateLicenseRedirect(msg.text||msg.caption||'');
+    if(redirect)return ctx.reply(redirect,{reply_markup:{inline_keyboard:[[{text:'پشتیبانی لایسنس',url:'https://t.me/samadiforex'}]]}});
     // Telegram's message ID provides a stable idempotency key across retries.
     const ticketId=await createSupportTicket(ctx.env,{ticket_id:'TCK-SUP-'+id+'-'+msg.message_id,
       telegram_user_id:id,telegram_username:ctx.from.username,first_name:ctx.from.first_name,last_name:ctx.from.last_name,

@@ -51,6 +51,10 @@ export function relatedDetail(pending,question,ctx){
   // A new financial or account incident needs a fresh notification.
   if (/مسدود|هک شد|شکایت جدید|کسر شد|بلوکه|برداشت غیر ?مجاز|پرداخت جدید/.test(q))return false;
   if(/شکایت جدید|موضوع جدید|سوال دیگه|مشکل دیگه|موضوع دیگه/.test(q))return false;
+  // Only an immediate request to review the same regulatory claim. The actual
+  // ticket must still be open and editable, otherwise send a fresh notice.
+  if(/مجوز|رگولاتور|misa/.test(prev) && /^(?:سلام )?(?:لطفا )?بررسی کنید[.!؟]*$/.test(q) &&
+     pending.expires-Date.now()>25*60000)return true;
   if(pending.replyId && ctx.message?.reply_to_message?.message_id===pending.replyId)return true;
   const subjects=[/vpn|وی ?پی ?ان|فیلتر ?شکن|کشور.*ثبت ?نام|ثبت ?نام.*کشور/,
     /لایسنس|لاینسس|اسپات ?پلیر/,/اکسپرت|ss ?pro ?x|متا ?تریدر|mt ?[45]/,

@@ -142,7 +142,7 @@ export function spotAnswer(question, previous) {
         reason:'spotplayer',intent:'spotplayer',needsHuman:false,licenseContact:true,context:previous};
     }
     return {answer:'برای بررسی دسترسی دوره روی دستگاه جدید یا نمایش‌ندادن دوره، لطفاً به پشتیبانی لایسنس پیام بدید.\n@samadiforex',
-      reason:'spotplayer',intent:'spotplayer',needsHuman:true,licenseContact:true,
+      reason:'spotplayer',intent:'spotplayer',needsHuman:false,licenseContact:true,
       context:{subject:"restore",platform:device || previous?.platform,until:Date.now()+600000}};
   }
   const followup = recent && (device || /^(?:دانلود شبانه|ادامه پخش|تغییر محل ذخیره|تنظیمات|انتقال فایل|ریست|خطا|ارور|کد|[0-9]|حل نشد|نشد|هنوز|ویدیو|فیلم|anydesk|تیم ویور|چطوری|چجوری|روش نصب)/.test(input));
@@ -176,7 +176,7 @@ export function spotAnswer(question, previous) {
   else if (!answer) answer = "لطفاً نوع دستگاه و متن دقیق خطای اسپات‌پلیر رو بفرستید.";
   const id = match?.[0];
   return {
-    answer, needsHuman:!!personal, reason:"spotplayer", intent:"spotplayer",
+    answer, needsHuman:false, licenseContact:!!personal, reason:"spotplayer", intent:"spotplayer",
     url: !personal && match ? (typeof id === "number" ? (id<0 ? official+"windows" : sourceUrl+id) : id ? official+id : "https://spotplayer.ir/#download") : null,
     media: !personal && match?.[5] && visuals.get(id)===match[5] ? id : null,
     context: {subject:subject || context?.subject || "", platform, until:Date.now()+600000},

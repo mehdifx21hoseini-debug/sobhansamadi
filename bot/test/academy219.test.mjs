@@ -39,7 +39,7 @@ test('brand claims and exclusivity are blocked',()=>{
 });
 test('device restore and unsupported platform boundaries',()=>{
  const first=spotAnswer('اسپات پلیر لپ تاپم رو عوض کردم');
- assert.equal(first.needsHuman,true);assert.match(first.answer,/@samadiforex/);
+ assert.equal(first.needsHuman,false);assert.match(first.answer,/@samadiforex/);
  const mac=spotAnswer('مک بوک خریدم',first.context);
  assert.match(mac.answer,/مک/);assert.equal(mac.needsHuman,false);
  assert.match(spotAnswer('دوره رو نمیاره',mac.context).answer,/فهرست/);
@@ -60,7 +60,7 @@ test('live handler keeps isolated state and delivers one answer for each step',a
  assert.match(await ask(41,'امروز شنبست نیستن؟'),/یکشنبه/);
  assert.match(await ask(42,'واریز کردم'),/شارژ/);
  assert.match(await ask(42,'شهریه'),/پشتیبانی/);
- assert.equal(db.prepare('select count(*) n from support_tickets').get().n,2);
+ assert.equal(db.prepare('select count(*) n from support_tickets').get().n,1);
  db.close();
 });
 test('Gemini boundary uses masked user context, no real requests',async()=>{
