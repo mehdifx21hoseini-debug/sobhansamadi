@@ -1,3 +1,4 @@
+import {policyReply} from '../ai/academyPolicies.js';
 import {productHelp} from './productHelp.js';
 // Handle narrowly defined requests before prompting. Never use a contact in
 // an answer, a confidence score, or a tutorial click as evidence of a case.
@@ -38,7 +39,7 @@ export function triage(text, turns=[], transferUntil=0) {
     return follow('برای پیگیری، لطفاً جزئیات سؤال رو هم بنویسید.\n@sobhansforex',true);
   if (/هیچ ?کس (?:پاسخ ?گو|جواب ?گو) نیست|کسی (?:جواب|پاسخ) نمیده/.test(q))
     return follow('متأسفم که منتظر موندید. برای پیگیری، لطفاً جزئیات سؤال رو همین‌جا بنویسید.\n@sobhansforex');
-  return productHelp(q,turns,prev,transferUntil);
+  return policyReply(q,turns) || productHelp(q,turns,prev,transferUntil);
 }
 
 export function relatedDetail(pending,question,ctx){
