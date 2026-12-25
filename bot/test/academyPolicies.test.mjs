@@ -7,7 +7,7 @@ import {guidance,guideRows} from '../src/support/guidance.js';
 
 test('approved overlay survives a mirror refresh, once per id',()=>{
  const rows=currentKnowledgeRows([...policyRows,{question:'آیا آکادمی تخفیف دارد؟',answer:'قدیمی'}]);
- assert.equal(rows.filter(x=>x.id<=-225001).length,28);
+ assert.equal(rows.filter(x=>x.id<=-225001 && x.id>-226001).length,28);
  assert.equal(rows.some(x=>x.answer==='قدیمی'),false);
 });
 for (const [i,row] of policyRows.entries())test('academy policy '+(i+1),()=>{

@@ -14,7 +14,7 @@ test('approved copy is preserved through FAQ and guidance, including human-only 
   assert.equal(generalAnswers.length,13);
   assert.equal(answers.filter(x=>x.route==='human_followup').length,7);
   const kb = currentKnowledgeRows(generalAnswers.map((r,i)=>({...r,id:i+100,category:'تأیید آکادمی · '+r.category})));
-  assert.equal(kb.filter(x=>x.category.startsWith('تأیید آکادمی')).length,13+28);
+  assert.equal(kb.filter(x=>x.category.startsWith('تأیید آکادمی')).length,13+28+5);
   for(const item of answers) {
     if(item.id==='002'){assert.equal(SUPPORT_INTRO_TEXT,item.answer);continue;}
     const question=({'009':'مشکل دارم','028':'بفرستش برای پشتیبانی'})[item.id] || item.question;

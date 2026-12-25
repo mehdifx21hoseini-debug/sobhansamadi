@@ -1,3 +1,4 @@
+import {serviceRows} from '../support/servicePolicy.js';
 import {policyRows} from './academyPolicies.js';
 import { SSPROX } from "./ssproxKb.js";
 // آینه‌ی پایگاه دانش در D1.
@@ -144,7 +145,7 @@ export function currentKnowledgeRows(rows) {
     return row || {id:-30000-index,category:entry.category,question:entry.question,answer:entry.answer};
   });
   return [...rows.filter(r=>!expert(r) && r.question!=='آیا آکادمی تخفیف دارد؟' &&
-    !policyRows.some(p=>p.id===r.id)),...current,...policyRows];
+    !policyRows.some(p=>p.id===r.id) && !serviceRows.some(p=>p.id===r.id)),...current,...policyRows,...serviceRows];
 }
 
 export async function loadKb(env) {

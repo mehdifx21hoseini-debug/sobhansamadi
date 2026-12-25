@@ -871,7 +871,7 @@ test('answer, guidance click, unresolved case and exact repeats are distinct',as
  await send('شکایت دارم');
  assert.equal(tickets().length,4);
  await send('لایسنس به دستم نرسیده');
- assert.equal(tickets().length,5);
+ assert.equal(tickets().length,4);
 });
 
 test('simple questions never page a manager, even during model errors',async t=>{
@@ -992,4 +992,51 @@ test('224 connection advice stays scoped to academy providers and skips failed t
  assert.equal(triage('آموزش واریز رو دیدم ولی پولم نرسید'),null);
  assert.equal(triage('حساب دمو دارم چطور به سرور وصل بشم؟'),null);
  assert.match(triage('تاییدیه حساب ریل چقدر طول میکشه؟').answer,/میانگین.*۶ ماه/);
+});
+
+test('226 receipt and license issues use one private contact only, payment disputes and ignored requests still notify',async t=>{
+ const f=await fixture(t); await registerFollowupManagers(f.env); f.calls.length=0;
+ const ask=async (i,text)=>{
+  const c=f.context(USERS[i],{text}); c.replyWithChatAction=async()=>{};
+  await answerQuestion(c,await getUserState(f.env,c.from.id),false,async()=>null);
+  return f.calls.filter(x=>x.method==='sendMessage' && x.body.chat_id===USERS[i]).at(-1).body;
+ };
+ const notices=()=>f.calls.filter(x=>x.method==='sendMessage' && MANAGERS.includes(x.body.chat_id));
+ const tickets=()=>f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n;
+ for(const [i,q] of ['لایسنس دوره رو چطور بگیرم؟','لپ تاپم رو عوض کردم دوره رو نمیاره','شهریه رو واریز کردم','رسید پرداخت دوره رو کجا ارسال کنم؟','دفعات مجاز استفاده از لایسنس تموم شده','لایسنس به دستم نرسیده'].entries()){
+  const m=await ask(i,q);
+  assert.match(m.text,/@samadiforex/,q);
+  assert.ok(m.reply_markup.inline_keyboard.flat().some(b=>b.url==='https://t.me/samadiforex'),q);
+ }
+ assert.equal(notices().length,0); assert.equal(tickets(),0);
+ for(const [i,q] of ['به پشتیبانی لایسنس پیام دادم جواب ندادن','جواب ندادن','مبلغ دوره از حسابم کسر شد ولی نرسید','دوره رو پرداخت کردم لطفا پیگیری کنید','از پشتیبانی لایسنس شکایت دارم'].entries()){
+  await ask(i,q);assert.equal(tickets(),i+1,q);assert.equal(notices().length,5*(i+1),q);
+ }
+ assert.deepEqual(new Set(notices().map(x=>x.body.chat_id)),new Set(MANAGERS));
+});
+test('226 replies to a previous staff message still separate license requests from complaints',async t=>{
+ const f=await fixture(t);await registerFollowupManagers(f.env);f.calls.length=0;
+ const id=USERS[0];
+ await rememberSupportRoute(f.env,id,9876543,'student',id,'old',new Date().toISOString());
+ await f.run(f.context(id,{replyTo:9876543,text:'دریافت لایسنس دوره'}));
+ assert.match(f.calls.at(-1).body.text,/@samadiforex/);
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,0);
+ await f.run(f.context(id,{replyTo:9876543,text:'از پشتیبانی لایسنس شکایت دارم'}));
+ assert.equal(f.raw.prepare('SELECT count(*) n FROM support_tickets').get().n,1);
+});
+test('226 five operating policies, offline menu and contact answers need no model',async t=>{
+ const f=await fixture(t);let calls=0;
+ for(const [q,expect] of [
+  ['اینترنت ملی بشه بروکر کار میکنه؟',/بله.*بروکر/],
+  ['می‌تونم استاد صمدی رو حضوری ببینم؟',/دورهمی.*دعوت/],
+  ['مراجعه حضوری امکان داره؟',/تلفنی.*\n.*☎/],
+  ['شماره تماس آکادمی چیه؟',/☎/],
+  ['مجموعه آموزشی پیشرفته',/مشاوره/],
+  ['بروکر پولم رو نمیده',/تیکت/]
+ ]){
+  const c=f.context(USERS[0],{text:q}); c.replyWithChatAction=async()=>{};
+  await answerQuestion(c,await getUserState(f.env,c.from.id),false,async()=>{calls++;return null});
+  assert.match(f.calls.filter(x=>x.method==='sendMessage' && x.body.chat_id===USERS[0]).at(-1).body.text,expect,q);
+ }
+ assert.equal(calls,0);
 });

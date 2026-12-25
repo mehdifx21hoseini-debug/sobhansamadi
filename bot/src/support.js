@@ -1,3 +1,4 @@
+import {serviceReply,routeLicense} from './support/servicePolicy.js';
 import {missingVideo} from './ai/academyPolicies.js';
 import {INSTAGRAM_URL} from './menuActions.js';
 import {maskFaqText} from './ai/prompt.js';
@@ -129,14 +130,14 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   await ctx.replyWithChatAction('typing').catch(() => {});
   const turns = historyForSupport(state?.temp_data?.ai_history,Date.now());
   const historyData = {ai_history:turns};
-  const directAnswer = triage(question,turns,state?.temp_data?.transferUntil) || await academyReply(ctx.env,question,turns);
+  const directAnswer = await serviceReply(ctx.env,question,turns) || triage(question,turns,state?.temp_data?.transferUntil) || await academyReply(ctx.env,question,turns);
   const spotMatch = !directAnswer && ctx.chat?.type === 'private' && ctx.chat.id === ctx.from.id
     ? spotAnswer(question, state?.temp_data?.spotContext) : null;
   // A failed attempt to reach license support must not loop back to the same contact.
   const access = spotMatch && approvedReply(question,historyData);
   const spot = access && ['044','050'].includes(access.approvedId) &&
     !/آیفون|آیپد|وب|مرورگر|ios|web|iphone|ipad/i.test(question) ? null : spotMatch;
-  if (spotMatch) question = question.replace(/[a-f0-9]{20,}/gi, '[کلید حذف شد]');
+  if (spotMatch || /لایسنس|لاینسس|اسپات|license/i.test(question)) question = question.replace(/[a-f0-9]{20,}/gi, '[کلید حذف شد]');
   const voice = !directAnswer && !spot && ctx.chat?.type === 'private' ? await voiceAdvice(ctx.env,question).catch(()=>null) : null;
   let result = directAnswer || spot;
   if (result?.brokerLesson || (result?.reason === 'access_policy' && /واریز|برداشت|ثبت ?نام/.test(question)))
@@ -160,12 +161,12 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
     result = missingVideo(question,turns,result) || await guidance(ctx.env, result, question, state?.temp_data?.lessonGuide)
       .catch(()=>{console.error('FAQ unavailable: guidance'); return {answer:RETRY,needsHuman:true,reason:'unavailable'};});
   }
-  result = reviewOutput(question,result);
+  result = routeLicense(question,reviewOutput(question,result));
   if (result.hideNumber || result.approvedId==='009' && /[0-9۰-۹٠-٩@]/.test(question)) question='[شناسه یا شماره حذف شد]';
   const messageId = ctx.message.message_id;
   let pendingCase = state?.temp_data?.pendingCase;
   if (pendingCase?.expires <= Date.now()) pendingCase = null;
-  if (!result.hideNumber && relatedDetail(pendingCase,question,ctx)) {
+  if (!result.hideNumber && !result.licenseContact && relatedDetail(pendingCase,question,ctx)) {
     const attached=await extendSupportCase(ctx,pendingCase.id,maskFaqText(question))
       .catch(()=>false);
     if (attached) {
@@ -186,8 +187,9 @@ export async function answerQuestion(ctx, state, inSupport = false, ask = askFaq
   if(result.academyButton==='instagram' || ['live_time','live_page'].includes(result.intent)) rows.push([{text:'📲 مشاهده لایوتریدها در اینستاگرام',url:INSTAGRAM_URL}]);
   if(result.academyButton==='expert') rows.push([{text:'🤖 دریافت SSProX',callback_data:'SEC_EXPERT'}]);
   if(result.academyButton==='site') rows.push([{text:'وب‌سایت آکادمی',url:'https://sobhansamadi.com/'}]);
-  if (spot?.needsHuman || spot?.licenseContact) rows.push([{text:'پشتیبانی لایسنس',url:'https://t.me/samadiforex'}]);
-  if (result.reason==='soft4fx') rows.push([{text:'پشتیبانی رسمی نرم‌افزار',url:'https://soft4fx.com/contact.php'}]);
+  if(result.academyButton==='advanced') rows.push([{text:'درخواست مشاوره دوره پیشرفته',callback_data:'INTRO_REGISTER_ADVANCED'}]);
+  if (result.licenseContact || spot?.licenseContact) rows.push([{text:'پشتیبانی لایسنس',url:'https://t.me/samadiforex'}]);
+  if (result.reason==='soft4fx' || result.academyButton==='soft') rows.push([{text:'پشتیبانی رسمی نرم‌افزار',url:'https://soft4fx.com/contact.php'}]);
   const suggest = voice && !result.step && !result.isOffTopic && !result.needsHuman;
   const direct = suggest && /(?:ویس|صوت|پادکست).*(?:بفرست|میخوام|بده|می خوام)/.test(question);
   if(suggest && !direct) rows.push(voice.row);
