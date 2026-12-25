@@ -86,7 +86,7 @@ export function scopedTurn(question,history,turn,now=Date.now()){
   const q=text(question);
   if(turn.followUp || !q || q.length>85 || risk.test(q) ||
      /رمز|پسورد|شماره|کد ملی|موضوع جدید|راستی|بی خیال|پشتیبان|سیگنال|قیمت دلار/.test(q))return turn;
-  const prior=historyForSupport(history,now).slice(-3).reverse();
+  const prior=historyForSupport(history,now).reverse();
   const topics=[
     [expert,'SSProX اکسپرت',/نصب|تنظیم|دانلود|خطا|نسخه|پنل|فایل|اجرا|آپدیت|دکمه|متا ?تریدر|لپ ?تاپ|اندروید|گوشی/],
     [player,'اسپات پلیر',/نصب|خطا|اجرا|نسخه|پخش|فعال ?سازی|گوشی|اندروید|ویندوز/],

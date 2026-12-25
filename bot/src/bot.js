@@ -530,6 +530,8 @@ export function createBot(token, env, botInfo, build = "?") {
     }
     if (data.startsWith(VOTE_PREFIX)) {
       const [, logId, vote] = data.split("|");
+      if (!/^AIV\|[1-9]\d*\|[01]$/.test(data) || ctx.chat?.type !== "private" || ctx.chat.id !== ctx.from.id)
+        return ctx.answerCallbackQuery();
       const saved = await recordVote(ctx.env, logId, ctx.from.id, vote === "1");
       // پیام کوتاه روی خود دکمه، نه یک پیام تازه: کاربر رأی داد، نه
       // اینکه گفتگوی جدیدی شروع کرد.
@@ -537,9 +539,10 @@ export function createBot(token, env, botInfo, build = "?") {
         saved
           ? vote === "1"
             ? "ممنون! 🙏"
-            : "ممنون از بازخوردتون؛ بهترش می‌کنیم."
-          : "این بازخورد قبلاً ثبت شده."
+            : "ممنون از بازخوردتون. لطفاً همین‌جا بنویسید کدوم بخش هنوز حل نشده تا پیگیری کنیم."
+          : "رأی جدیدی ثبت نشد."
       );
+      if (!saved) return;
       // فقط ردیف رأی برداشته می‌شود تا دوباره نشود رأی داد؛ بقیه‌ی
       // دکمه‌ها (مثل «منوی اصلی») سر جایشان می‌مانند. شکستش مهم نیست -
       // رأی از قبل ذخیره شده.

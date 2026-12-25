@@ -25,6 +25,7 @@ const DDL = [
      confidence REAL, matched_kb_ids TEXT,
      vote INTEGER, created_at TEXT)`,
   // گزارش‌ها همیشه «تازه‌ترین‌ها» و «رأی‌دارها» را می‌خواهند.
+  `CREATE INDEX IF NOT EXISTS ai_log_user_history ON ai_log(telegram_user_id,id)`,
   `CREATE INDEX IF NOT EXISTS ai_log_created ON ai_log(created_at)`,
 ];
 
@@ -83,7 +84,7 @@ export async function recordVote(env, logId, userId, vote) {
   try {
     await ensureLogSchema(env);
     const res = await env.DB
-      .prepare(`UPDATE ai_log SET vote = ? WHERE id = ? AND telegram_user_id = ?`)
+      .prepare(`UPDATE ai_log SET vote = ? WHERE id = ? AND telegram_user_id = ? AND vote IS NULL AND needs_human=0`)
       .bind(vote ? 1 : -1, Number(logId), String(userId))
       .run();
     return !!(res.meta && res.meta.changes > 0);

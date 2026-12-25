@@ -1,5 +1,5 @@
 import { scopedTurn, topicReply, allowedSource, protectProduct } from './topicSafety.js';
-import {buildTurnContext} from './context.js';
+import {buildTurnContext,MAX_TURNS} from './context.js';
 import {maskFaqText} from './prompt.js';
 import { tradingHelp } from "./tradingHelp.js";
 import { approvedReply } from "./approvedMatch.js";
@@ -19,10 +19,6 @@ import { rank } from "./retrieval.js";
 import { embedQuestion, generateAnswer } from "./gemini.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { getLabels } from "../content/buttonLabels.js";
-
-// همان عددی که WF-07 داشت: دو نوبت آخر گفتگو به‌عنوان زمینه می‌رود، نه
-// بیشتر - وگرنه پرامپت باد می‌کند و مدل روی سوال قدیمی قفل می‌شود.
-const MAX_HISTORY_TURNS = 2;
 
 const OFF_TOPIC_ANSWER =
   "من فقط می‌تونم درباره دوره‌ها، خدمات و اطلاعات مرتبط با آکادمی راهنمایی‌تون کنم. 😊";
@@ -148,8 +144,8 @@ export async function askFaq(env, { question, user, history, currentFlow, curren
   result.answer = formatExpertAnswer(question, result.answer);
 
   const updatedHistory = recentHistory
-    .concat([{ q: question, a: result.answer }])
-    .slice(-MAX_HISTORY_TURNS);
+    .concat([{ q: question }])
+    .slice(-MAX_TURNS);
 
   const allowed = new Set(selected.map(r=>r.id));
   result.matchedKbIds=result.matchedKbIds.filter(id=>allowed.has(id));
