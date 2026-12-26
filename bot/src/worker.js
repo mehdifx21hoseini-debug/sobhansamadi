@@ -1,3 +1,4 @@
+import { bookPreview } from "./content/bookPreview.js";
 import {qualitySchedule,qualityCounts,sendQualityReport,previewQuality} from './support/quality.js';
 import {MANAGER_REPORT_CRON,sendManagerReports,managerReportStatus,setManagerReportNames} from './support/managerReport.js';
 import { spotStatus } from "./spot/archive.js";
@@ -162,7 +163,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-228-support-greeting";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-229-private-book-preview";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -1187,6 +1188,11 @@ async function handleAdmin(request, url, env) {
     const {status,total,sent,skipped,blocked,failed,uncertain,messages_sent} = job;
     return json({ok:true,build:BUILD,started,status,total,sent,skipped,blocked,failed,uncertain,messages_sent});
   }
+  if (url.pathname === "/admin/book-preview") {
+    if (!env.ADMIN_KEY || request.headers.get("x-admin-key") !== env.ADMIN_KEY) return json({ok:false},403);
+    if (!["GET","POST"].includes(request.method)) return json({ok:false},405);
+    return json(await bookPreview(env, request.method === "POST"));
+  }
   if (url.pathname === "/admin/ssprox-release-preview") {
     if (!['GET', 'POST'].includes(request.method)) return json({ ok: false }, 405);
     const result = request.method === 'POST'
@@ -2145,6 +2151,7 @@ export default {
       url.pathname === "/admin/dow-notice-20261216" ||
       url.pathname === "/admin/goals-notice-20261223" ||
       url.pathname === "/admin/ssprox-release-start" ||
+      url.pathname === "/admin/book-preview" ||
       url.pathname === "/admin/ssprox-release-preview" ||
       url.pathname === "/admin/usage" ||
       url.pathname === "/admin/members" ||
