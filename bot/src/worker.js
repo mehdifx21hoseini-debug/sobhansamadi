@@ -1,3 +1,4 @@
+import { sendBookReminders } from "./content/bookPreviewFlow.js";
 import { bookPreview } from "./content/bookPreview.js";
 import {qualitySchedule,qualityCounts,sendQualityReport,previewQuality} from './support/quality.js';
 import {MANAGER_REPORT_CRON,sendManagerReports,managerReportStatus,setManagerReportNames} from './support/managerReport.js';
@@ -163,7 +164,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-231-private-book-preview";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-232-private-book-preview";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -2343,6 +2344,8 @@ export default {
 
     // Separate execution keeps private support notices out of the news send budget.
     if (cron===FOLLOWUP_CRON) {
+      ctx.waitUntil(sendBookReminders(env,event.scheduledTime||Date.now())
+        .catch(()=>console.error("Private reading reminder failed")));
       ctx.waitUntil(sendQuestionReport(env).catch(()=>console.error('Question report delivery failed')));
       ctx.waitUntil((async()=>{
         const completed=await drainAnsweredSupportCards(env);
