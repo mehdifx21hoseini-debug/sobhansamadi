@@ -4,8 +4,9 @@ import { BOOK_AUDIO_PARTS } from "../contentMenus.js";
 import { readConfig, writeConfig } from "./channel.js";
 import { resolveSection } from "./sectionText.js";
 import { deliverContent } from "./deliver.js";
+import { getContentParts } from "./store.js";
 
-const KEY = "private_book_preview_230";
+const KEY = "private_book_preview_231";
 const HANDLE = "sbhnsmdd";
 
 // Use the verified manager record, never a request-supplied chat or a username alone.
@@ -33,17 +34,15 @@ const intro = `<b>قبل از شروع سال ۲۰۲۷، یک سؤال از شم
 
 بعد از نزدیک به ۹ سال معامله‌گری، معتقدم مهم‌ترین سرمایه یک معامله‌گر، خودِ اوست.
 
-اگر قرار بود در سال جدید فقط روی یکی از ویژگی‌های خودتون کار کنید، کدوم رو انتخاب می‌کردید؟
+📚 قبلاً چند کتاب رو با ترجمه اختصاصی آکادمی بهتون هدیه دادم. امروز می‌خوام از بین همون کتاب‌ها، یکی رو متناسب با چالش این روزهاتون پیشنهاد کنم.
 
-چند لحظه فکر کنید و گزینه‌ای رو انتخاب کنید که بیشتر از همه به رشد شما کمک می‌کنه.
-
-🎁 برای هر انتخاب، یک هدیه اختصاصی براتون آماده کردم.`;
+<b>اگر قرار باشه در سال جدید فقط روی یک مهارت کار کنید، کدوم رو انتخاب می‌کنید؟</b> 👇`;
 
 const books = {
   "02": ["🧠 کنترل احساسات در معاملات", "تسلط بر بازی روانی معامله‌گری",
 `دوست عزیزم،
 
-گاهی یک معامله ضررده، تنها بخش کوچکی از سرمایه ما رو تحت تأثیر قرار می‌ده، اما تصمیماتی که بعد از اون و تحت فشار احساسات می‌گیریم، می‌تونن نتیجه هفته‌ها تلاش ما رو از بین ببرن.
+گاهی ضرر یک معامله کوچیکه، اما عجله برای جبرانش می‌تونه نتیجه چند هفته تلاش رو از بین ببره.
 
 کنترل ترس، طمع و میل به جبران ضرر، از مهارت‌های مهم یک معامله‌گر حرفه‌ایه.
 
@@ -51,24 +50,20 @@ const books = {
 
 <b>تسلط بر بازی روانی معامله‌گری</b>
 
-این کتاب با ترجمه اختصاصی آکادمی و در دو نسخه متنی و صوتی برای شما آماده شده.
-
-هزینه تهیه و ترجمه این کتاب با من؛ سرمایه‌گذاری زمان برای مطالعه اون با شما.
+موقع خوندن یا شنیدن کتاب، آخرین معامله‌ای رو به یاد بیارید که بعد از ضرر باز کردید. اون معامله طبق پلنتون بود یا برای جبران ضرر؟
 
 با آرزوی رشد و موفقیت شما ❤️
 <b>سبحان صمدی</b>`],
   "03": ["🎯 نظم و پایبندی به پلن", "انضباط شخصی برای ذهن‌های مضطرب",
 `دوست عزیزم،
 
-یکی از سخت‌ترین بخش‌های معامله‌گری، انجام دادن کاریه که می‌دونیم درسته؛ به‌خصوص زمانی که احساساتمون چیز دیگه‌ای از ما می‌خوان.
+وقتی بازار جلوی چشمتون حرکت می‌کنه و هنوز شرایط ورود طبق پلنتون کامل نشده، صبر کردن چقدر براتون سخته؟
 
-اینکه بتونیم در روزهای سخت بازار هم به قوانین خودمون پایبند بمونیم، مهارتیه که به تمرین و انضباط شخصی نیاز داره.
-
-برای تقویت این مهارت، پیشنهاد می‌کنم مطالعه این کتاب رو شروع کنید.
+برای تمرین پایبندی به تصمیم‌هایی که قبل از شروع بازار گرفتید، پیشنهاد من این کتابه.
 
 <b>انضباط شخصی برای ذهن‌های مضطرب</b>
 
-برای ترجمه و آماده‌سازی نسخه صوتی این کتاب، زمان و هزینه زیادی صرف شده و خوشحالم که می‌تونم اون رو به شما هدیه بدم.
+موقع مطالعه، یکی از قوانین پلنتون رو که رعایتش براتون سخته در نظر بگیرید. معمولاً چه زمانی از اون قانون فاصله می‌گیرید؟
 
 امیدوارم این کتاب شروع یک تغییر ارزشمند در مسیر معامله‌گری‌تون باشه. ❤️
 
@@ -88,9 +83,7 @@ const books = {
 
 برای شما کتاب <b>پایان اهمال‌کاری</b> رو انتخاب کردم.
 
-این کتاب با ترجمه اختصاصی آکادمی، به‌صورت متنی و صوتی هدیه من به شماست.
-
-فقط یک خواهش ازتون دارم؛ شروع مطالعه همین کتاب رو به فردا موکول نکنید. ❤️
+بیاید همین امروز با چند صفحه یا چند دقیقه از نسخه صوتی شروع کنیم. خوندن این یکی رو به فردا موکول نکنیم. ❤️
 
 <b>سبحان صمدی</b>`],
   "01": ["📈 رسیدن به ثبات در معامله‌گری", "موفقیت در معامله‌گری",
@@ -102,9 +95,7 @@ const books = {
 
 پیشنهاد من برای شما مطالعه کتاب <b>موفقیت در معامله‌گری</b> است.
 
-این کتاب یکی از محبوب‌ترین کتاب‌های کتابخانه آکادمیه که با ترجمه اختصاصی، به‌صورت متنی و صوتی در اختیارتون قرار گرفته.
-
-امیدوارم وقتی مطالعه این کتاب رو به پایان رسوندید، نگاه متفاوتی به مسیر معامله‌گری خودتون داشته باشید. ❤️
+موقع مطالعه به دو روز معاملاتی‌تون فکر کنید. یک روز که به پلنتون پایبند بودید و یک روز که ازش فاصله گرفتید. چه چیزی توی تصمیم‌هاتون فرق داشت؟ ❤️
 
 <b>سبحان صمدی</b>`],
 };
@@ -115,6 +106,53 @@ const choices = titles => Object.entries(books).map(([id, book]) =>
   [button(book[titles ? 1 : 0], id, "primary")]);
 const back = button("📚 مشاهده سایر کتاب‌ها", "list");
 
+const audioButton = id => button("🎧 دریافت نسخه صوتی کامل", id+"|audio", "success");
+const pdfButton = id => button("📄 دریافت نسخه PDF", id+"|pdf", "primary");
+const audioTypes = ["audio","voice","document"];
+
+async function sendFullAudio(ctx, id, start) {
+  const parts = BOOK_AUDIO_PARTS[id];
+  if (!parts[start]) return;
+  const title = books[id][1];
+  let next = start;
+  try {
+    const files = await getContentParts(ctx.env, "BOOK_"+id);
+    const byId = new Map(files.map(row => [row.content_id, row]));
+    // Follow the editorial order. In particular, INTRO must precede CH01.
+    const tracks = parts.slice(start).map(([label,key]) => {
+      const row = byId.get(key);
+      if (!row?.file_id || !audioTypes.includes(row.file_type)) throw new Error("Missing book track");
+      return {type:row.file_type, media:row.file_id, caption:title+" · "+label};
+    });
+    // Telegram accepts 2–10 audios or documents of one type per album.
+    if (tracks.length >= 2 && tracks.length <= 10 && tracks[0].type !== "voice" &&
+        tracks.every(t => t.type === tracks[0].type)) {
+      try {
+        await ctx.api.sendMediaGroup(ctx.chat.id, tracks, {protect_content:true});
+        return;
+      } catch (err) {
+        // Only a definitive album rejection is safe to retry as separate files.
+        if (err?.error_code !== 400) throw err;
+      }
+    }
+    for (; next < parts.length; next++) {
+      const last = next === parts.length - 1;
+      const sent = await deliverContent(ctx, parts[next][1], {
+        exactTypes:audioTypes,
+        extra:{
+          ...(last ? options([[pdfButton(id)], [back]]) : {protect_content:true}),
+          disable_notification:next > start, caption:tracks[next-start].caption
+        }
+      });
+      if (!sent) throw new Error("Track unavailable");
+    }
+    return;
+  } catch {
+    const text = next === 0 ? "ارسال نسخه صوتی کامل نشد." : "ارسال کتاب متوقف شد. می‌تونید از "+parts[next][0]+" ادامه بدید.";
+    return ctx.reply(text, options([[button(next ? "ادامه ارسال" : "تلاش دوباره", id+"|resume"+next)], [back]]));
+  }
+}
+
 export async function handleBookPreview(ctx, data) {
   await ctx.answerCallbackQuery().catch(()=>{});
   const msg = ctx.callbackQuery.message;
@@ -124,15 +162,13 @@ export async function handleBookPreview(ctx, data) {
       String(ctx.chat.id) !== recipient || String(msg?.chat?.id) !== recipient ||
       msg.business_connection_id || msg.chat.type !== "private") return;
   if (data === "BK29|list") return ctx.reply("کدوم کتاب رو دوست دارید بخونید یا بشنوید؟", options(choices(true)));
-  const match = /^BK29\|(0[1-4])(?:\|(pdf|parts|[0-9]))?$/.exec(data);
+  const match = /^BK29\|(0[1-4])(?:\|(pdf|audio|resume[0-9]|track[0-9]|parts|[0-9]))?$/.exec(data);
   if (!match) return;
   const [, id, action] = match;
   const [, title, body] = books[id];
-  const parts = BOOK_AUDIO_PARTS[id];
   if (!action) {
     const opts = {...options([
-      [button("🎧 شروع شنیدن کتاب", id+"|0", "success")],
-      [button("📄 دریافت نسخه PDF", id+"|pdf", "primary")], [back]
+      [audioButton(id)], [pdfButton(id)], [back]
     ]), parse_mode:"HTML"};
     const {photo} = await resolveSection(ctx.env, "BOOK_"+id);
     if (photo) {
@@ -141,24 +177,22 @@ export async function handleBookPreview(ctx, data) {
     }
     return ctx.reply(body, opts);
   }
-  if (action === "parts") return ctx.reply(title, options([
-    ...parts.map(([label], i) => [button(label, id+"|"+i)]), [back]
-  ]));
-  const pdf = action === "pdf";
-  const i = Number(action);
-  if (!pdf && !parts[i]) return;
-  const rows = [];
-  if (pdf) rows.push([button("🎧 شروع شنیدن کتاب", id+"|0", "success")]);
-  else {
-    if (parts[i+1]) rows.push([button("▶️ بخش بعدی", id+"|"+(i+1), "success")]);
-    if (parts.length > 1) rows.push([button("🎧 فهرست بخش‌ها", id+"|parts")]);
-    rows.push([button("📄 دریافت نسخه PDF", id+"|pdf")]);
+  // Keep previously delivered chapter menus usable. Only the old start
+  // button (|0) and the new full-audio button start an entire book.
+  if (action === "parts") {
+    return ctx.reply(title, options([
+      ...BOOK_AUDIO_PARTS[id].map(([label],i)=>[button(label,id+"|track"+i)]), [back]
+    ]));
   }
-  rows.push([back]);
+  if (action === "audio" || action === "0") return sendFullAudio(ctx,id,0);
+  if (action.startsWith("resume")) return sendFullAudio(ctx,id,Number(action.slice(6)));
+  const pdf = action === "pdf";
+  const track = pdf ? null : BOOK_AUDIO_PARTS[id][Number(action.replace("track",""))];
+  if (!pdf && !track) return;
   try {
-    const sent = await deliverContent(ctx, pdf ? "BOOK_"+id+"_PDF" : parts[i][1], {
-      exactTypes:pdf ? ["document"] : ["audio","voice","document"],
-      extra:{...options(rows), caption:pdf ? title : title+" · "+parts[i][0]}
+    const sent = await deliverContent(ctx, pdf ? "BOOK_"+id+"_PDF" : track[1], {
+      exactTypes:pdf ? ["document"] : audioTypes,
+      extra:{...options([[audioButton(id)], [back]]), caption:pdf ? title : title+" · "+track[0]}
     });
     if (sent) return;
   } catch { /* Retry only on a new tap. */ }
@@ -173,7 +207,7 @@ export async function bookPreview(env, send) {
   const status = {
     covers:covers.filter(s=>s.photo).length,
     pdf:ids.filter(id=>available.get("BOOK_"+id+"_PDF")==="document").length,
-    audio:ids.flatMap(id=>BOOK_AUDIO_PARTS[id]).filter(([,key])=>["audio","voice","document"].includes(available.get(key))).length,
+    audio:ids.flatMap(id=>BOOK_AUDIO_PARTS[id]).filter(([,key])=>audioTypes.includes(available.get(key))).length,
     state:await readConfig(env,KEY) || "new"
   };
   if (!send || status.state !== "new" || status.pdf !== 4 || status.audio !== 24 || !env.BOT_TOKEN) return status;
