@@ -19,11 +19,11 @@ const DB = {prepare(sql){return {
 }}};
 const send = (...args)=>calls.push(args);
 const ctx = {chat,from:chat,callbackQuery:{message:{chat}},env:{DB},answerCallbackQuery:async()=>{},
-  reply:send,replyWithPhoto:send,api:{sendDocument:send,sendAudio:send,sendMediaGroup:send}};
+  reply:async(...args)=>send(...args),replyWithPhoto:send,api:{sendDocument:send,sendAudio:send,sendMediaGroup:send}};
 test("private book preview ignores other accounts, groups, unknown buttons and the previous recipient",async()=>{
   for(const change of [{from:{id:OWNER_ID}},{from:{id:1}},{chat:{...chat,type:"group"}},{chat:{...chat,id:22}},{callbackQuery:{message:{chat:{id:2,type:"private"}}}}])
     await handleBookPreview({...ctx,...change},"BK29|02");
-  for(const bad of ["00","02|9","01|pdf|extra","02|other"]) await handleBookPreview(ctx,"BK29|"+bad);
+  for(const bad of ["00","02|9","01|pdf|extra","02|unknown"]) await handleBookPreview(ctx,"BK29|"+bad);
   assert.equal(calls.length,0);
   await handleBookPreview({...ctx,from:{id:OWNER_ID},chat:{id:OWNER_ID,type:"private"},
     callbackQuery:{message:{chat:{id:OWNER_ID,type:"private"}}}},"BK29|02");
@@ -32,6 +32,11 @@ test("private book preview ignores other accounts, groups, unknown buttons and t
 test("one tap sends every track in editorial order from the card or the PDF",async()=>{
   async function click(action){
     await handleBookPreview(ctx,"BK29|"+action);
+    if (calls.length===2 && Array.isArray(calls[0][1])) {
+      const end=calls.pop();
+      assert.ok(end[1].protect_content && end[1].disable_notification);
+      assert.match(end[1].reply_markup.inline_keyboard[1][0].callback_data,/remind$/);
+    }
     assert.equal(calls.length,1);
     const result=calls.pop();
     assert.equal(result.at(-1).protect_content,true);
@@ -108,7 +113,7 @@ test("one verified private delivery, no fallback to the default owner",async t=>
     const stmt = DB.prepare(sql);
     if (sql.includes("SELECT value FROM bot_config")) {
       const first = stmt.first;
-      stmt.first = async function(){return this.key === "private_book_preview_231" ? {value:state} : first.call(this)};
+      stmt.first = async function(){return this.key === "private_book_preview_232" ? {value:state} : first.call(this)};
     }
     if (sql.includes("INSERT") && sql.includes("bot_config")) stmt.run = async function(){
       state = this.value || "pending";
@@ -124,7 +129,9 @@ test("one verified private delivery, no fallback to the default owner",async t=>
     assert.ok(url.endsWith("/sendMessage"));
     assert.equal(body.protect_content,true);
     assert.equal(body.reply_markup.inline_keyboard.length,4);
-    assert.match(body.text,/قبلاً.*هدیه دادم/);
+    assert.match(body.text,/هزینه.*شخصاً پرداخت کردم/);
+    assert.match(body.text,/مجوزها.*ترجمه.*صوتی/);
+    assert.match(body.text,/با عشق/);
     assert.doesNotMatch(body.text,/هدیه اختصاصی/);
     sent++;
     return Response.json({ok:true,result:{chat,message_id:8}});
@@ -138,4 +145,110 @@ test("one verified private delivery, no fallback to the default owner",async t=>
   assert.equal((await bookPreview(env,true)).state,"sent");
   assert.equal((await bookPreview(env,true)).state,"sent");
   assert.equal(sent,1);
+});
+
+import { memory } from "./labMemory.mjs";
+import { bookNote, sendBookReminders } from "../src/content/bookPreviewFlow.js";
+import { intro, books } from "../src/content/bookCampaignCopy.js";
+import { writeConfig } from "../src/content/channel.js";
+
+async function flowContext(t) {
+  const {db,env}=memory(process.cwd());
+  t.after(()=>db.close());
+  env.BOT_TOKEN="fake";
+  await writeConfig(env,"support_followup_managers_v1",JSON.stringify([manager]));
+  const replies=[];
+  const tester={...ctx,env,me:{id:707},reply:async(text,options)=>{
+    assert.equal(options.protect_content,true);
+    replies.push({text,options});
+  }};
+  const click=async action=>{
+    await handleBookPreview(tester,"BK29|"+action);
+    return replies.at(-1);
+  };
+  return {tester,click,db,replies};
+}
+test("all four choices have distinct cards, survey paths and private one-point replies",async t=>{
+  const {tester,click,db,replies}=await flowContext(t);
+  const questions=new Set();
+  for(const [id,[,title,copy]] of Object.entries(books)){
+    assert.ok(copy.length<=1024 && copy.includes(title));
+    assert.equal((await click(id)).text,copy);
+    const demo=await click(id+"|demo");
+    assert.ok(demo.text.includes(title));
+    const buttons=demo.options.reply_markup.inline_keyboard.flat();
+    const actions=buttons.map(b=>b.callback_data.split("|").at(-1));
+    assert.deepEqual(actions,["great","reading","later","other"]);
+    const texts=new Set();
+    for(const btn of buttons){
+      const reply=await click(btn.callback_data.slice(5));
+      texts.add(reply.text);
+    }
+    assert.equal(texts.size,4);
+    const note=await click(id+"|note");
+    assert.ok(note.options.reply_markup.force_reply);
+    questions.add(note.text);
+    const message={text:"یادداشت تست "+id,reply_to_message:{text:note.text,from:tester.me}};
+    const forbid=()=>assert.fail("Feedback must not route to support");
+    await bookNote({...tester,message},forbid);
+    assert.match(replies.at(-1).text,/ممنونم/);
+    const n=replies.length;
+    await bookNote({...tester,from:{id:OWNER_ID},message},forbid);
+    assert.equal(replies.length,n);
+  }
+  assert.equal(questions.size,4);
+  assert.equal(db.prepare("SELECT count(*) n FROM bot_config WHERE key GLOB 'book_test_232:due:*'").get().n,0);
+  assert.equal(db.prepare("SELECT count(*) n FROM bot_config WHERE key GLOB '*:takeaway'").get().n,4);
+  assert.equal(await bookNote({...tester,message:{text:"unrelated"}},()=>"normal"),"normal");
+  const report=await click("stats");
+  assert.match(report.text,/تست فوری  ۴/);
+  assert.match(report.text,/نکته‌های ثبت‌شده  ۴/);
+  assert.ok(!report.text.includes("یادداشت تست"));
+  assert.equal((await click("again")).text,intro);
+  assert.notEqual((await click("prior")).text,intro);
+});
+test("real opt-in waits 48h, deduplicates, honors cancellation and rechecks the sole recipient",async t=>{
+  const {tester,db,click}=await flowContext(t);
+  const deliveries=[];
+  let username="changed";
+  t.mock.method(globalThis,"fetch",async (url,init)=>{
+    const payload=JSON.parse(init.body);
+    if(url.endsWith("/getChat"))return Response.json({ok:true,result:{...chat,username}});
+    if(url.endsWith("/getChatMember"))return Response.json({ok:true,result:{status:"member"}});
+    deliveries.push(payload);
+    return Response.json({ok:true,result:{chat,message_id:37}});
+  });
+  const start=Date.now();
+  await click("02|remind");
+  assert.match((await click("02|remind")).text,/قبلاً/);
+  await click("04|remind");
+  await click("04|cancel");
+  const rows=db.prepare("SELECT value FROM bot_config WHERE key GLOB 'book_test_232:due:*'").all();
+  assert.equal(rows.length,1);
+  const {due}=JSON.parse(rows[0].value);
+  assert.ok(due>=start+172800000 && due<=Date.now()+172800000);
+  await sendBookReminders(tester.env,due-1);
+  await sendBookReminders(tester.env,due);
+  assert.equal(deliveries.length,0);
+  username=manager.username;
+  await Promise.all([sendBookReminders(tester.env,due),sendBookReminders(tester.env,due)]);
+  await sendBookReminders(tester.env,due+600000);
+  assert.equal(deliveries.length,1);
+  assert.equal(deliveries[0].chat_id,manager.id);
+  assert.ok(deliveries[0].protect_content && deliveries[0].text.includes(books["02"][1]));
+  assert.equal(deliveries[0].reply_markup.inline_keyboard.length,4);
+});
+test("no feedback or reminder paths for other admins, group chats or stale manager records",async t=>{
+  const {tester,replies,db}=await flowContext(t);
+  const first={id:OWNER_ID,type:"private"};
+  for(const sub of [{from:first,chat:first,callbackQuery:{message:{chat:first}}},
+                    {chat:{...chat,type:"group"}},{callbackQuery:{message:{chat,business_connection_id:"1"}}}]){
+    for(const action of ["stats","again","01|demo","01|remind","02|note","04|later"]){
+      await handleBookPreview({...tester,...sub},"BK29|"+action);
+    }
+  }
+  await writeConfig(tester.env,"support_followup_managers_v1","[]");
+  await handleBookPreview(tester,"BK29|02|remind");
+  assert.equal(replies.length,0);
+  assert.equal(db.prepare("SELECT count(*) n FROM bot_config WHERE key GLOB 'book_test_232:*'").get().n,0);
 });

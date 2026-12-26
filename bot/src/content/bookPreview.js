@@ -1,4 +1,8 @@
-import { followupManagers } from "../support/followup.js";
+import { intro, previousIntro, books } from "./bookCampaignCopy.js";
+import {
+  button, options, previewRecipient, matchesTelegram, recordPreview, previewActions,
+  handlePreviewAction, previewReport
+} from "./bookPreviewFlow.js";
 import { memberFetch } from "../channelMembership.js";
 import { BOOK_AUDIO_PARTS } from "../contentMenus.js";
 import { readConfig, writeConfig } from "./channel.js";
@@ -6,102 +10,7 @@ import { resolveSection } from "./sectionText.js";
 import { deliverContent } from "./deliver.js";
 import { getContentParts } from "./store.js";
 
-const KEY = "private_book_preview_231";
-const HANDLE = "sbhnsmdd";
-
-// Use the verified manager record, never a request-supplied chat or a username alone.
-async function previewRecipient(env) {
-  const manager = (await followupManagers(env)).find(m => m.username === HANDLE);
-  return manager ? String(manager.id) : null;
-}
-
-async function matchesTelegram(env, id) {
-  try {
-    const response = await memberFetch(env, "https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat", {
-      method:"POST", headers:{"Content-Type":"application/json"},
-      signal:AbortSignal.timeout(10000), body:JSON.stringify({chat_id:id})
-    });
-    const {ok,result} = await response.json();
-    return ok && result?.type === "private" && String(result.id) === id &&
-      !result.is_bot && result.username?.toLowerCase() === HANDLE;
-  } catch { return false; }
-}
-
-const intro = `<b>قبل از شروع سال ۲۰۲۷، یک سؤال از شما دارم...</b>
-
-سلام به همه عزیزانم 🌹
-سبحان صمدی هستم.
-
-بعد از نزدیک به ۹ سال معامله‌گری، معتقدم مهم‌ترین سرمایه یک معامله‌گر، خودِ اوست.
-
-📚 قبلاً چند کتاب رو با ترجمه اختصاصی آکادمی بهتون هدیه دادم. امروز می‌خوام از بین همون کتاب‌ها، یکی رو متناسب با چالش این روزهاتون پیشنهاد کنم.
-
-<b>اگر قرار باشه در سال جدید فقط روی یک مهارت کار کنید، کدوم رو انتخاب می‌کنید؟</b> 👇`;
-
-const books = {
-  "02": ["🧠 کنترل احساسات در معاملات", "تسلط بر بازی روانی معامله‌گری",
-`دوست عزیزم،
-
-گاهی ضرر یک معامله کوچیکه، اما عجله برای جبرانش می‌تونه نتیجه چند هفته تلاش رو از بین ببره.
-
-کنترل ترس، طمع و میل به جبران ضرر، از مهارت‌های مهم یک معامله‌گر حرفه‌ایه.
-
-به همین دلیل، پیشنهاد من برای شما مطالعه این کتابه.
-
-<b>تسلط بر بازی روانی معامله‌گری</b>
-
-موقع خوندن یا شنیدن کتاب، آخرین معامله‌ای رو به یاد بیارید که بعد از ضرر باز کردید. اون معامله طبق پلنتون بود یا برای جبران ضرر؟
-
-با آرزوی رشد و موفقیت شما ❤️
-<b>سبحان صمدی</b>`],
-  "03": ["🎯 نظم و پایبندی به پلن", "انضباط شخصی برای ذهن‌های مضطرب",
-`دوست عزیزم،
-
-وقتی بازار جلوی چشمتون حرکت می‌کنه و هنوز شرایط ورود طبق پلنتون کامل نشده، صبر کردن چقدر براتون سخته؟
-
-برای تمرین پایبندی به تصمیم‌هایی که قبل از شروع بازار گرفتید، پیشنهاد من این کتابه.
-
-<b>انضباط شخصی برای ذهن‌های مضطرب</b>
-
-موقع مطالعه، یکی از قوانین پلنتون رو که رعایتش براتون سخته در نظر بگیرید. معمولاً چه زمانی از اون قانون فاصله می‌گیرید؟
-
-امیدوارم این کتاب شروع یک تغییر ارزشمند در مسیر معامله‌گری‌تون باشه. ❤️
-
-<b>سبحان صمدی</b>`],
-  "04": ["⏳ غلبه بر اهمال‌کاری", "پایان اهمال‌کاری",
-`دوست عزیزم،
-
-از شنبه شروع می‌کنم...
-
-از ماه بعد بک‌تست می‌گیرم...
-
-از سال جدید ژورنال می‌نویسم...
-
-چقدر این جملات براتون آشناست؟
-
-گاهی کاری که می‌تونه مسیر زندگی ما رو تغییر بده، همون کاریه که مدت‌هاست به فردا موکولش کردیم.
-
-برای شما کتاب <b>پایان اهمال‌کاری</b> رو انتخاب کردم.
-
-بیاید همین امروز با چند صفحه یا چند دقیقه از نسخه صوتی شروع کنیم. خوندن این یکی رو به فردا موکول نکنیم. ❤️
-
-<b>سبحان صمدی</b>`],
-  "01": ["📈 رسیدن به ثبات در معامله‌گری", "موفقیت در معامله‌گری",
-`دوست عزیزم،
-
-شاید بارها تجربه کرده باشید که چند روز یا چند هفته عملکرد خوبی داشتید، اما با چند تصمیم اشتباه، بخش زیادی از نتیجه تلاش‌هاتون رو از دست دادید.
-
-ثبات در معامله‌گری از تکرار تصمیمات درست، مدیریت ریسک و پایبندی به یک مسیر مشخص شکل می‌گیره.
-
-پیشنهاد من برای شما مطالعه کتاب <b>موفقیت در معامله‌گری</b> است.
-
-موقع مطالعه به دو روز معاملاتی‌تون فکر کنید. یک روز که به پلنتون پایبند بودید و یک روز که ازش فاصله گرفتید. چه چیزی توی تصمیم‌هاتون فرق داشت؟ ❤️
-
-<b>سبحان صمدی</b>`],
-};
-
-const button = (text, action, style) => ({text, callback_data:"BK29|" + action, style});
-const options = rows => ({protect_content:true, reply_markup:{inline_keyboard:rows}});
+const KEY = "private_book_preview_232";
 const choices = titles => Object.entries(books).map(([id, book]) =>
   [button(book[titles ? 1 : 0], id, "primary")]);
 const back = button("📚 مشاهده سایر کتاب‌ها", "list");
@@ -114,6 +23,8 @@ async function sendFullAudio(ctx, id, start) {
   const parts = BOOK_AUDIO_PARTS[id];
   if (!parts[start]) return;
   const title = books[id][1];
+  const endButtons = options([[pdfButton(id)],...previewActions(id),[back]]);
+  if (!start) await recordPreview(ctx.env,id,"audioTap");
   let next = start;
   try {
     const files = await getContentParts(ctx.env, "BOOK_"+id);
@@ -129,7 +40,12 @@ async function sendFullAudio(ctx, id, start) {
         tracks.every(t => t.type === tracks[0].type)) {
       try {
         await ctx.api.sendMediaGroup(ctx.chat.id, tracks, {protect_content:true});
-        return;
+        await recordPreview(ctx.env,id,"audio");
+        // Albums cannot carry inline keyboards. Keep this independent from
+        // media delivery, including in case Telegram rejects the controls.
+        return ctx.reply("🎧 "+title+"\nدوست دارید دو روز دیگه ازتون بپرسم چطور پیش رفت؟",{
+          ...endButtons, disable_notification:true
+        }).catch(()=>{});
       } catch (err) {
         // Only a definitive album rejection is safe to retry as separate files.
         if (err?.error_code !== 400) throw err;
@@ -140,12 +56,13 @@ async function sendFullAudio(ctx, id, start) {
       const sent = await deliverContent(ctx, parts[next][1], {
         exactTypes:audioTypes,
         extra:{
-          ...(last ? options([[pdfButton(id)], [back]]) : {protect_content:true}),
+          ...(last ? endButtons : {protect_content:true}),
           disable_notification:next > start, caption:tracks[next-start].caption
         }
       });
       if (!sent) throw new Error("Track unavailable");
     }
+    await recordPreview(ctx.env,id,"audio");
     return;
   } catch {
     const text = next === 0 ? "ارسال نسخه صوتی کامل نشد." : "ارسال کتاب متوقف شد. می‌تونید از "+parts[next][0]+" ادامه بدید.";
@@ -161,12 +78,22 @@ export async function handleBookPreview(ctx, data) {
   if (String(ctx.from?.id) !== recipient || ctx.chat?.type !== "private" ||
       String(ctx.chat.id) !== recipient || String(msg?.chat?.id) !== recipient ||
       msg.business_connection_id || msg.chat.type !== "private") return;
-  if (data === "BK29|list") return ctx.reply("کدوم کتاب رو دوست دارید بخونید یا بشنوید؟", options(choices(true)));
+  if (data === "BK29|stats") return previewReport(ctx);
+  if (data === "BK29|prior" || data === "BK29|again") {
+    return ctx.reply(data==="BK29|prior" ? previousIntro : intro, {...options(choices(false)), parse_mode:"HTML"});
+  }
+  if (data === "BK29|list") {
+    await recordPreview(ctx.env,"menu","list");
+    return ctx.reply("کدوم کتاب رو دوست دارید بخونید یا بشنوید؟", options(choices(true)));
+  }
+  const flow = /^BK29\|(0[1-4])\|(remind|cancel|demo|great|reading|later|other|note)$/.exec(data);
+  if (flow) return handlePreviewAction(ctx,flow[1],flow[2]);
   const match = /^BK29\|(0[1-4])(?:\|(pdf|audio|resume[0-9]|track[0-9]|parts|[0-9]))?$/.exec(data);
   if (!match) return;
   const [, id, action] = match;
   const [, title, body] = books[id];
   if (!action) {
+    await recordPreview(ctx.env,id,"open");
     const opts = {...options([
       [audioButton(id)], [pdfButton(id)], [back]
     ]), parse_mode:"HTML"};
@@ -189,12 +116,16 @@ export async function handleBookPreview(ctx, data) {
   const pdf = action === "pdf";
   const track = pdf ? null : BOOK_AUDIO_PARTS[id][Number(action.replace("track",""))];
   if (!pdf && !track) return;
+  if (pdf) await recordPreview(ctx.env,id,"pdfTap");
   try {
     const sent = await deliverContent(ctx, pdf ? "BOOK_"+id+"_PDF" : track[1], {
       exactTypes:pdf ? ["document"] : audioTypes,
-      extra:{...options([[audioButton(id)], [back]]), caption:pdf ? title : title+" · "+track[0]}
+      extra:{...options([[audioButton(id)], ...(pdf ? previewActions(id) : []), [back]]), caption:pdf ? title : title+" · "+track[0]}
     });
-    if (sent) return;
+    if (sent) {
+      if (pdf) await recordPreview(ctx.env,id,"pdf");
+      return;
+    }
   } catch { /* Retry only on a new tap. */ }
   return ctx.reply("فایل ارسال نشد. لطفاً دوباره امتحان کنید.", options([[button("تلاش دوباره", id+"|"+action)], [back]]));
 }

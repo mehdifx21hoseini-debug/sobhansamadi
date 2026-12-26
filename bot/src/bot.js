@@ -1,3 +1,4 @@
+import { bookNote } from "./content/bookPreviewFlow.js";
 import { handleBookPreview } from "./content/bookPreview.js";
 import { offerPhoto, photoCallback, photoText } from "./support/tradingPhoto.js";
 import { collectSpot } from "./spot/archive.js";
@@ -227,6 +228,7 @@ export function createBot(token, env, botInfo, build = "?") {
     }
   });
 
+  bot.use(bookNote);
   bot.use(businessStudentMiddleware());
   bot.use(archiveGroupMiddleware());
   bot.use(archivePrivateMiddleware());
