@@ -1,3 +1,4 @@
+import { handleBookPreview } from "./content/bookPreview.js";
 import { offerPhoto, photoCallback, photoText } from "./support/tradingPhoto.js";
 import { collectSpot } from "./spot/archive.js";
 import { dailyQuestions } from './support/daily.js';
@@ -516,6 +517,7 @@ export function createBot(token, env, botInfo, build = "?") {
   bot.callbackQuery(/^QGUIDE:[a-f0-9-]+:(watched|yes|no)$/, guideCallback);
   bot.on("callback_query:data", async (ctx) => {
     const data = ctx.callbackQuery.data;
+    if (data.startsWith("BK29|")) return handleBookPreview(ctx, data);
 
     if (data.startsWith("V|")) {
       try {
