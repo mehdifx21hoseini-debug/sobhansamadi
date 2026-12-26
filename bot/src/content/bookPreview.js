@@ -1,11 +1,31 @@
-import { OWNER_ID } from "../owner.js";
+import { followupManagers } from "../support/followup.js";
 import { memberFetch } from "../channelMembership.js";
 import { BOOK_AUDIO_PARTS } from "../contentMenus.js";
 import { readConfig, writeConfig } from "./channel.js";
 import { resolveSection } from "./sectionText.js";
 import { deliverContent } from "./deliver.js";
 
-const KEY = "private_book_preview_229";
+const KEY = "private_book_preview_230";
+const HANDLE = "sbhnsmdd";
+
+// Use the verified manager record, never a request-supplied chat or a username alone.
+async function previewRecipient(env) {
+  const manager = (await followupManagers(env)).find(m => m.username === HANDLE);
+  return manager ? String(manager.id) : null;
+}
+
+async function matchesTelegram(env, id) {
+  try {
+    const response = await memberFetch(env, "https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      signal:AbortSignal.timeout(10000), body:JSON.stringify({chat_id:id})
+    });
+    const {ok,result} = await response.json();
+    return ok && result?.type === "private" && String(result.id) === id &&
+      !result.is_bot && result.username?.toLowerCase() === HANDLE;
+  } catch { return false; }
+}
+
 const intro = `<b>قبل از شروع سال ۲۰۲۷، یک سؤال از شما دارم...</b>
 
 سلام به همه عزیزانم 🌹
@@ -98,8 +118,10 @@ const back = button("📚 مشاهده سایر کتاب‌ها", "list");
 export async function handleBookPreview(ctx, data) {
   await ctx.answerCallbackQuery().catch(()=>{});
   const msg = ctx.callbackQuery.message;
-  if (String(ctx.from?.id) !== OWNER_ID || ctx.chat?.type !== "private" ||
-      String(ctx.chat.id) !== OWNER_ID || String(msg?.chat?.id) !== OWNER_ID ||
+  const recipient = await previewRecipient(ctx.env);
+  if (!recipient) return;
+  if (String(ctx.from?.id) !== recipient || ctx.chat?.type !== "private" ||
+      String(ctx.chat.id) !== recipient || String(msg?.chat?.id) !== recipient ||
       msg.business_connection_id || msg.chat.type !== "private") return;
   if (data === "BK29|list") return ctx.reply("کدوم کتاب رو دوست دارید بخونید یا بشنوید؟", options(choices(true)));
   const match = /^BK29\|(0[1-4])(?:\|(pdf|parts|[0-9]))?$/.exec(data);
@@ -155,16 +177,18 @@ export async function bookPreview(env, send) {
     state:await readConfig(env,KEY) || "new"
   };
   if (!send || status.state !== "new" || status.pdf !== 4 || status.audio !== 24 || !env.BOT_TOKEN) return status;
+  const recipient = await previewRecipient(env);
+  if (!recipient || !await matchesTelegram(env,recipient)) return {...status,state:"unverified"};
   const lock = await env.DB.prepare("INSERT OR IGNORE INTO bot_config(key,value,updated_at) VALUES (?, 'pending', ?)").bind(KEY,new Date().toISOString()).run();
   if (lock.meta.changes !== 1) return {...status,state:"locked"};
   let state = "uncertain";
   try {
     const response = await memberFetch(env, "https://api.telegram.org/bot"+env.BOT_TOKEN+"/sendMessage", {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({chat_id:OWNER_ID, text:intro, parse_mode:"HTML", ...options(choices(false))})
+      body:JSON.stringify({chat_id:recipient, text:intro, parse_mode:"HTML", ...options(choices(false))})
     });
     const {ok,result} = await response.json();
-    if (ok && result?.message_id && String(result.chat.id) === OWNER_ID && result.chat.type === "private") state = "sent";
+    if (ok && result?.message_id && String(result.chat.id) === recipient && result.chat.type === "private") state = "sent";
     else if (ok === false) state = "rejected";
   } catch { /* Avoid duplicate delivery after an uncertain network response. */ }
   await writeConfig(env,KEY,state);
