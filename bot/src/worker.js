@@ -1,3 +1,4 @@
+import { teamInbox } from "./team/inbox.js";
 import { sendBookReminders } from "./content/bookPreviewFlow.js";
 import { bookPreview } from "./content/bookPreview.js";
 import {qualitySchedule,qualityCounts,sendQualityReport,previewQuality} from './support/quality.js';
@@ -164,7 +165,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-232-private-book-preview";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-233-team-inbox";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -2098,6 +2099,8 @@ export default {
     }
 
     const url = new URL(request.url);
+
+    if (url.pathname === "/team" || url.pathname === "/team/") return teamInbox(request,env);
 
     if (url.pathname === "/health") {
       return new Response("ok " + BUILD);
