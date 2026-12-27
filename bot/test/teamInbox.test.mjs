@@ -41,6 +41,8 @@ test("shared page needs no login, no third-party assets and does not embed crede
   assert.match(page.headers.get("content-security-policy"),/frame-ancestors 'none'/);
   assert.match(page.headers.get("cache-control"),/no-store/);
   assert.equal(page.headers.get("set-cookie"),null);
+  assert.match(body,/<h1>پیام ناشناس به سبحان صمدی<\/h1>/);
+  assert.doesNotMatch(body,/سبحان(?! صمدی)/);
   assert.ok(!body.includes(key) && !body.includes(hash));
   assert.doesNotMatch(body,/https?:\/\/|localStorage|sessionStorage|document\.cookie|Telegram\.WebApp/);
   assert.equal(calls.length,0);
