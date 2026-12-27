@@ -20,7 +20,7 @@ header{display:flex;align-items:center;justify-content:space-between;margin:0 6p
 .tag{font-size:12px;border:1px solid #accfc3;border-radius:20px;padding:2px 12px;font-weight:normal}
 article{position:relative;background:white;border:1px solid #d6e5df;box-shadow:0 12px 50px #294f4310;border-radius:26px;padding:32px}
 h1,h2,p{margin:0}
-h1,h2{font-size:25px;line-height:1.55;letter-spacing:-.3px}
+h1,h2{text-wrap:balance;font-size:25px;line-height:1.55;letter-spacing:-.3px}
 p{color:var(--muted);font-size:15px}
 .intro{margin:10px 0 22px}
 label{font-weight:bold;font-size:15px}
@@ -54,11 +54,11 @@ details p{font-size:13px;margin:6px 0 0}
 <noscript>برای ارسال پیام، جاوااسکریپت مرورگر باید فعال باشه.</noscript>
 </section>
 <section id="compose" hidden>
-<h1>پیام ناشناس به سبحان</h1>
+<h1>پیام ناشناس به سبحان صمدی</h1>
 <p class="intro">درخواست، پیشنهاد یا دغدغه‌تون رو اینجا بنویسید. فقط متن پیام برای سبحان صمدی فرستاده می‌شه. نام و آیدی شما همراهش نیست.</p>
 <form id="note" autocomplete="off">
 <label for="message">متن پیام شما</label>
-<textarea id="message" maxlength="2500" required placeholder="دوست دارید سبحان چه چیزی رو بدونه؟" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="hint"></textarea>
+<textarea id="message" maxlength="2500" required placeholder="دوست دارید سبحان صمدی چه چیزی رو بدونه؟" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="hint"></textarea>
 <div class="counter"><span id="count">۰</span> از ۲٬۵۰۰ نویسه</div>
 <p class="hint" id="hint">برای حفظ حریم خصوصی، اسم، شماره تماس یا جزئیاتی که هویتتون رو مشخص می‌کنه ننویسید. زمان و موضوع پیام هم ممکنه در یک تیم کوچک سرنخ بدن.</p>
 <p role="alert" id="status"></p>
@@ -67,13 +67,13 @@ details p{font-size:13px;margin:6px 0 0}
 </section>
 <section id="done" tabindex="-1" hidden>
 <h2>پیام شما ارسال شد</h2>
-<p>تلگرام ارسال پیام به گفت‌وگوی خصوصی سبحان رو تأیید کرد. ممنون که نظرتون رو گفتید.</p>
+<p>تلگرام ارسال پیام به گفت‌وگوی خصوصی سبحان صمدی رو تأیید کرد. ممنون که نظرتون رو گفتید.</p>
 <button id="new" type="button">نوشتن پیام دیگه</button>
 </section>
 </article>
 <details><summary>حریم خصوصی و نحوه ارسال</summary>
 <p>ورود به حساب لازم نیست. فرم نام، آیدی تلگرام، شماره تماس یا نشانی اینترنتی شما رو به پیام اضافه نمی‌کنه. پیام یک‌طرفه‌ست و امکان پاسخ مستقیم وجود نداره.</p>
-<p>متن در گفت‌وگوی تلگرام سبحان باقی می‌مونه. خود فرم متن رو در پایگاه داده ذخیره نمی‌کنه. میزبان سایت ممکنه اطلاعات اتصال مثل IP و زمان رو ثبت کنه. ناشناسی مطلق قابل تضمین نیست.</p>
+<p>متن در گفت‌وگوی تلگرام سبحان صمدی باقی می‌مونه. خود فرم متن رو در پایگاه داده ذخیره نمی‌کنه. میزبان سایت ممکنه اطلاعات اتصال مثل IP و زمان رو ثبت کنه. ناشناسی مطلق قابل تضمین نیست.</p>
 </details>
 </main>
 <script nonce="${nonce}">
