@@ -254,3 +254,53 @@ test("no feedback or reminder paths for other admins, group chats or stale manag
   assert.equal(replies.length,0);
   assert.equal(db.prepare("SELECT count(*) n FROM bot_config WHERE key GLOB 'book_test_232:*'").get().n,0);
 });
+
+import { collectRecording, recordingStatus } from "../src/content/bookRecording.js";
+import { bookRecording } from "../src/content/bookPreview.js";
+
+test("only Sobhan can pick an existing recording via Reply and get the revised private four-button audio preview",async t=>{
+  const {tester,click,replies}=await flowContext(t);
+  const from={...chat,username:manager.username};
+  const source={message_id:31,voice:{file_id:"demo-voice"},from,chat};
+  Object.assign(tester,{from,message:{message_id:35,from,chat,text:"پادکست",reply_to_message:source}});
+  const sent=[];
+  tester.api={sendVoice:async(id,file,opts)=>{sent.push({id,file,opts});return {message_id:36,chat}}};
+  t.mock.method(globalThis,"fetch",async (url,opts)=>{
+    assert.ok(url.endsWith("/getChat"));
+    assert.equal(JSON.parse(opts.body).chat_id,manager.id);
+    return Response.json({ok:true,result:from});
+  });
+  const next=()=>"skipped";
+  for (const patch of [{from:{...from,username:"other"}},{chat:{...chat,type:"group"}},
+    {message:{...tester.message,reply_to_message:{...source,from:{id:5}}}},
+    {message:{...tester.message,text:"متن دیگر"}}])assert.equal(await bookRecording({...tester,...patch},next),"skipped");
+  assert.equal(sent.length,0);
+  await Promise.all([bookRecording(tester,next),bookRecording(tester,next)]);
+  await bookRecording(tester,next);
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].id,chat.id);
+  assert.equal(sent[0].file,"demo-voice");
+  assert.equal(sent[0].opts.caption,intro);
+  assert.ok(intro.length<=1024 && sent[0].opts.protect_content);
+  assert.equal(sent[0].opts.reply_markup.inline_keyboard.length,4);
+  assert.equal(await recordingStatus(tester.env),"sent");
+  await click("again");
+  assert.equal(sent.length,2);
+  assert.equal(replies.length,0);
+});
+test("first fresh private recording only during upload window, never a support reply",async t=>{
+  const {tester}=await flowContext(t);
+  const from={...chat,username:manager.username};
+  const now=Date.parse("2026-12-28T07:30:00Z");
+  const message={from,chat,date:now/1000,message_id:456,audio:{file_id:"demo-audio"}};
+  const next=()=>"skipped";
+  let sent=0;
+  Object.assign(tester,{from,message,api:{sendAudio:async()=>{sent++;return {message_id:457,chat}}}});
+  t.mock.method(globalThis,"fetch",async()=>Response.json({ok:true,result:from}));
+  assert.equal(await collectRecording(tester,next,{},now+7200000),"skipped");
+  assert.equal(await collectRecording({...tester,message:{...message,reply_to_message:{text:"support"}}},next,{},now),"skipped");
+  await collectRecording(tester,next,{},now);
+  assert.equal(sent,1);
+  assert.equal(await collectRecording({...tester,message:{...message,message_id:460}},next,{},now+90),"skipped");
+  assert.equal(sent,1);
+});

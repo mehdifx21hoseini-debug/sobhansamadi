@@ -1,3 +1,4 @@
+import { collectRecording, recordingStatus, replayRecording } from "./bookRecording.js";
 import { intro, previousIntro, books } from "./bookCampaignCopy.js";
 import {
   button, options, previewRecipient, matchesTelegram, recordPreview, previewActions,
@@ -13,6 +14,10 @@ import { getContentParts } from "./store.js";
 const KEY = "private_book_preview_237";
 const choices = titles => Object.entries(books).map(([id, book]) =>
   [button(book[titles ? 1 : 0], id, "primary")]);
+export function bookRecording(ctx,next) {
+  if (!ctx.message || (!ctx.message.voice && !ctx.message.audio && !ctx.message.document && !ctx.message.reply_to_message)) return next();
+  return collectRecording(ctx,next,options(choices(false)).reply_markup);
+}
 const back = button("📚 مشاهده سایر کتاب‌ها", "list");
 
 const audioButton = id => button("🎧 دریافت نسخه صوتی کامل", id+"|audio", "success");
@@ -80,6 +85,7 @@ export async function handleBookPreview(ctx, data) {
       msg.business_connection_id || msg.chat.type !== "private") return;
   if (data === "BK29|stats") return previewReport(ctx);
   if (data === "BK29|prior" || data === "BK29|again") {
+    if (data==="BK29|again" && await replayRecording(ctx,options(choices(false)).reply_markup)) return;
     return ctx.reply(data==="BK29|prior" ? previousIntro : intro, {...options(choices(false)), parse_mode:"HTML"});
   }
   if (data === "BK29|list") {
@@ -136,6 +142,7 @@ export async function bookPreview(env, send) {
   const ids = Object.keys(books);
   const covers = await Promise.all(ids.map(id=>resolveSection(env, "BOOK_"+id)));
   const status = {
+    recording:await recordingStatus(env),
     covers:covers.filter(s=>s.photo).length,
     pdf:ids.filter(id=>available.get("BOOK_"+id+"_PDF")==="document").length,
     audio:ids.flatMap(id=>BOOK_AUDIO_PARTS[id]).filter(([,key])=>audioTypes.includes(available.get(key))).length,
