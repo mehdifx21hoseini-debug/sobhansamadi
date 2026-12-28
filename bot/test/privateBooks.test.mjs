@@ -113,7 +113,7 @@ test("one verified private delivery, no fallback to the default owner",async t=>
     const stmt = DB.prepare(sql);
     if (sql.includes("SELECT value FROM bot_config")) {
       const first = stmt.first;
-      stmt.first = async function(){return this.key === "private_book_preview_232" ? {value:state} : first.call(this)};
+      stmt.first = async function(){return this.key === "private_book_preview_237" ? {value:state} : first.call(this)};
     }
     if (sql.includes("INSERT") && sql.includes("bot_config")) stmt.run = async function(){
       state = this.value || "pending";

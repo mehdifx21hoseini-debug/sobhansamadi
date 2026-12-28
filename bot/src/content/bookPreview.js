@@ -10,7 +10,7 @@ import { resolveSection } from "./sectionText.js";
 import { deliverContent } from "./deliver.js";
 import { getContentParts } from "./store.js";
 
-const KEY = "private_book_preview_232";
+const KEY = "private_book_preview_237";
 const choices = titles => Object.entries(books).map(([id, book]) =>
   [button(book[titles ? 1 : 0], id, "primary")]);
 const back = button("📚 مشاهده سایر کتاب‌ها", "list");
