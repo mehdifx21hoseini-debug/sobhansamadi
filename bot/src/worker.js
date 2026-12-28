@@ -165,7 +165,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-239-private-book-replay";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-240-private-book-opening";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -1193,7 +1193,7 @@ async function handleAdmin(request, url, env) {
   if (url.pathname === "/admin/book-preview") {
     if (!env.ADMIN_KEY || request.headers.get("x-admin-key") !== env.ADMIN_KEY) return json({ok:false},403);
     if (!["GET","POST"].includes(request.method)) return json({ok:false},405);
-    return json(await bookPreview(env, request.method === "POST", url.searchParams.get("replay")));
+    return json(await bookPreview(env, request.method === "POST", url.searchParams.get("replay"), url.searchParams.get("stage")));
   }
   if (url.pathname === "/admin/ssprox-release-preview") {
     if (!['GET', 'POST'].includes(request.method)) return json({ ok: false }, 405);
