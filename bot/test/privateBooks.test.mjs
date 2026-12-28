@@ -129,8 +129,10 @@ test("one verified private delivery, no fallback to the default owner",async t=>
     assert.ok(url.endsWith("/sendMessage"));
     assert.equal(body.protect_content,true);
     assert.equal(body.reply_markup.inline_keyboard.length,4);
-    assert.match(body.text,/هزینه.*شخصاً پرداخت کردم/);
-    assert.match(body.text,/مجوزها.*ترجمه.*صوتی/);
+    assert.match(body.text,/ترجمه و تدوین.*گرفتن مجوزها/);
+    assert.match(body.text,/بودجه شخصی خودم/);
+    assert.match(body.text,/من می‌خوام که رشد کنید ❤️/);
+    assert.ok(body.text.endsWith("این روزها بیشتر به تقویت کدوم مهارت نیاز دارید؟"));
     assert.match(body.text,/با عشق/);
     assert.doesNotMatch(body.text,/هدیه اختصاصی/);
     sent++;
