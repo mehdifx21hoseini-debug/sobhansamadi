@@ -174,6 +174,8 @@ export async function previewReport(ctx) {
   const text=`📊 آمار تست خصوصی شما
 این اعداد تعداد دفعات رو نشون می‌دن. میزان مطالعه یا تعداد مخاطب نیستن.
 
+آماده‌ام ${n("opening","ready")} · مطمئن نیستم ${n("opening","unsure")} · ادامه بعد از تردید ${n("opening","continue")}
+
 ${lines.join("\n\n")}
 
 درخواست صوت / PDF  ${total("audioTap")} / ${total("pdfTap")}
@@ -184,5 +186,6 @@ ${lines.join("\n\n")}
 ${responses.map(([code,label])=>label+"  "+total(code)).join("\n")}
 نکته‌های ثبت‌شده  ${total("notes")}`;
   return ctx.reply(text.replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]),options([
+    [button("🔄 شروع از اول","start")],
     [button("متن قبلی","prior"),button("متن جدید","again")],otherBooks]));
 }

@@ -1,5 +1,5 @@
 import { collectRecording, recordingStatus, replayRecording, privateReplayMedia } from "./bookRecording.js";
-import { intro, previousIntro, books } from "./bookCampaignCopy.js";
+import { opening, encouragement, intro, previousIntro, books } from "./bookCampaignCopy.js";
 import {
   button, options, previewRecipient, matchesTelegram, recordPreview, previewActions,
   handlePreviewAction, previewReport
@@ -12,6 +12,13 @@ import { deliverContent } from "./deliver.js";
 import { getContentParts } from "./store.js";
 
 const KEY = "private_book_preview_237";
+const openingOptions = () => ({
+  parse_mode:"HTML",
+  ...options([
+    [button("آره، کاملاً آماده‌ام 😍","ready","success")],
+    [button("هنوز مطمئن نیستم!","unsure")]
+  ])
+});
 const choices = titles => Object.entries(books).map(([id, book]) =>
   [button(book[titles ? 1 : 0], id, "primary")]);
 export function bookRecording(ctx,next) {
@@ -84,6 +91,19 @@ export async function handleBookPreview(ctx, data) {
       String(ctx.chat.id) !== recipient || String(msg?.chat?.id) !== recipient ||
       msg.business_connection_id || msg.chat.type !== "private") return;
   if (data === "BK29|stats") return previewReport(ctx);
+  if (data === "BK29|start") return ctx.reply(opening,openingOptions());
+  if (data === "BK29|unsure") {
+    await recordPreview(ctx.env,"opening","unsure");
+    return ctx.reply(encouragement,options([[button("دوست دارم پیشنهادت رو بدونم","continue","success")]]));
+  }
+  if (data === "BK29|ready" || data === "BK29|continue" || data === "BK29|retry") {
+    await recordPreview(ctx.env,"opening",data.slice(5));
+    try {
+      if (await replayRecording(ctx,options(choices(false)).reply_markup)) return;
+    } catch { /* Do not retry an uncertain voice delivery automatically. */ }
+    return ctx.reply("ارسال ویس تأیید نشد. اگه به دستت نرسید، دوباره امتحان کن.",
+      options([[button("تلاش دوباره","retry")]]));
+  }
   if (data === "BK29|prior" || data === "BK29|again") {
     if (data==="BK29|again" && await replayRecording(ctx,options(choices(false)).reply_markup)) return;
     return ctx.reply(data==="BK29|prior" ? previousIntro : intro, {...options(choices(false)), parse_mode:"HTML"});
@@ -136,14 +156,17 @@ export async function handleBookPreview(ctx, data) {
   return ctx.reply("فایل ارسال نشد. لطفاً دوباره امتحان کنید.", options([[button("تلاش دوباره", id+"|"+action)], [back]]));
 }
 
-export async function bookPreview(env, send, replayId = null) {
+export async function bookPreview(env, send, replayId = null, stage = null) {
   if (replayId !== null && !/^[a-f0-9]{32}$/.test(replayId)) return {state:"invalid"};
-  const receiptKey = replayId ? "private_book_replay:"+replayId : KEY;
+  if (stage !== null && (stage !== "start" || !replayId)) return {state:"invalid"};
+  const fromStart = stage === "start";
+  const receiptKey = fromStart ? "private_book_start:"+replayId : replayId ? "private_book_replay:"+replayId : KEY;
   const rows = (await env.DB.prepare("SELECT content_id, file_type FROM content_library WHERE active=1 AND COALESCE(hidden,0)=0 AND file_id <> '' AND content_id LIKE 'BOOK_%'").all()).results;
   const available = new Map(rows.map(r=>[r.content_id,r.file_type]));
   const ids = Object.keys(books);
   const covers = await Promise.all(ids.map(id=>resolveSection(env, "BOOK_"+id)));
   const status = {
+    ...(fromStart ? {stage} : {}),
     recording:await recordingStatus(env),
     covers:covers.filter(s=>s.photo).length,
     pdf:ids.filter(id=>available.get("BOOK_"+id+"_PDF")==="document").length,
@@ -154,14 +177,18 @@ export async function bookPreview(env, send, replayId = null) {
   const recipient = await previewRecipient(env);
   if (!recipient || !await matchesTelegram(env,recipient)) return {...status,state:"unverified"};
   const media = replayId ? await privateReplayMedia(env,recipient) : {method:"sendMessage",payload:{text:intro}};
-  if (!media) return {...status,state:"unavailable"};
+  if (!media || (fromStart && status.covers !== 4)) return {...status,state:"unavailable"};
+  // The initial send contains only the invitation. Both choices are handled in the private chat.
+  const method = fromStart ? "sendMessage" : media.method;
+  const payload = fromStart ? {text:opening,...openingOptions()} :
+    {...media.payload, parse_mode:"HTML", ...options(choices(false))};
   const lock = await env.DB.prepare("INSERT OR IGNORE INTO bot_config(key,value,updated_at) VALUES (?, 'pending', ?)").bind(receiptKey,new Date().toISOString()).run();
   if (lock.meta.changes !== 1) return {...status,state:"locked"};
   let state = "uncertain";
   try {
-    const response = await memberFetch(env, "https://api.telegram.org/bot"+env.BOT_TOKEN+"/"+media.method, {
+    const response = await memberFetch(env, "https://api.telegram.org/bot"+env.BOT_TOKEN+"/"+method, {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({chat_id:recipient, ...media.payload, parse_mode:"HTML", ...options(choices(false))})
+      body:JSON.stringify({chat_id:recipient,...payload})
     });
     const {ok,result} = await response.json();
     if (ok && result?.message_id && String(result.chat.id) === recipient && result.chat.type === "private") state = "sent";

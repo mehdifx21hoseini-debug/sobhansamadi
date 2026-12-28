@@ -151,7 +151,7 @@ test("one verified private delivery, no fallback to the default owner",async t=>
 
 import { memory } from "./labMemory.mjs";
 import { bookNote, sendBookReminders } from "../src/content/bookPreviewFlow.js";
-import { intro, books } from "../src/content/bookCampaignCopy.js";
+import { opening, encouragement, intro, books } from "../src/content/bookCampaignCopy.js";
 import { writeConfig } from "../src/content/channel.js";
 
 async function flowContext(t) {
@@ -245,7 +245,7 @@ test("no feedback or reminder paths for other admins, group chats or stale manag
   const first={id:OWNER_ID,type:"private"};
   for(const sub of [{from:first,chat:first,callbackQuery:{message:{chat:first}}},
                     {chat:{...chat,type:"group"}},{callbackQuery:{message:{chat,business_connection_id:"1"}}}]){
-    for(const action of ["stats","again","01|demo","01|remind","02|note","04|later"]){
+    for(const action of ["stats","again","start","ready","unsure","continue","retry","01|demo","01|remind","02|note","04|later"]){
       await handleBookPreview({...tester,...sub},"BK29|"+action);
     }
   }
@@ -345,4 +345,80 @@ test("private recording replays require a verified owner and one receipt per req
   assert.equal(body.caption,intro);
   assert.ok(body.protect_content);
   assert.equal(body.reply_markup.inline_keyboard.length,4);
+});
+
+import { upsertTextContent, upsertContent } from "../src/content/store.js";
+
+test("opening sends one invitation to the verified tester, then both paths reach the same voice and four books",async t=>{
+  const {tester,click,db,replies}=await flowContext(t);
+  const {env}=tester;
+  const key="b".repeat(32);
+  const start=send=>bookPreview(env,send,key,"start");
+  for(const [id,parts] of Object.entries(BOOK_AUDIO_PARTS)){
+    await upsertTextContent(env,{contentId:"BOOK_"+id+"_INTRO_TEXT",body:"cover",photoFileId:"photo-"+id});
+    await upsertContent(env,{contentId:"BOOK_"+id+"_PDF",fileId:"pdf-"+id,fileType:"document"});
+    for(const [,key] of parts) await upsertContent(env,{contentId:key,fileId:key,fileType:"audio"});
+  }
+  const sends=[],voices=[];
+  let username="wrong";
+  t.mock.method(globalThis,"fetch",async (url,opts)=>{
+    const body=JSON.parse(opts.body);
+    if(url.endsWith("/getChat"))return Response.json({ok:true,result:{...chat,username}});
+    if(url.endsWith("/getChatMember"))return Response.json({ok:true,result:{status:"member"}});
+    sends.push({url,body});
+    return Response.json({ok:true,result:{message_id:401,chat}});
+  });
+  tester.api={sendVoice:async(id,file,opts)=>{voices.push({id,file,opts});return {chat,message_id:402}}};
+  assert.equal((await bookPreview(env,true,null,"start")).state,"invalid");
+  assert.equal((await bookPreview(env,true,key,"unexpected")).state,"invalid");
+  assert.equal((await start(true)).state,"unverified");
+  username=manager.username;
+  assert.equal((await start(true)).state,"unavailable");
+  await writeConfig(env,"private_book_recording_238",JSON.stringify({owner:manager.id,state:"sent",type:"voice",file:"demo-voice"}));
+  assert.equal((await start(false)).state,"new");
+  assert.equal(sends.length,0);
+  await Promise.all([start(true),start(true)]);
+  assert.equal((await start(true)).state,"sent");
+  assert.equal((await start(false)).stage,"start");
+  assert.equal(sends.length,1);
+  const [{url,body}]=sends;
+  assert.ok(url.endsWith("/sendMessage"));
+  assert.equal(body.chat_id,manager.id);
+  assert.equal(body.protect_content,true);
+  assert.equal(body.parse_mode,"HTML");
+  assert.equal(body.text,opening);
+  assert.doesNotMatch(JSON.stringify(body),/demo-voice/);
+  const buttons=body.reply_markup.inline_keyboard.flat();
+  assert.deepEqual(buttons.map(b=>b.callback_data),["BK29|ready","BK29|unsure"]);
+  const press=b=>click(b.callback_data.slice(5));
+  const unsure=await press(buttons[1]);
+  assert.equal(unsure.text,encouragement);
+  assert.equal(voices.length,0);
+  const next=unsure.options.reply_markup.inline_keyboard.flat();
+  assert.equal(next.length,1);
+  await press(next[0]);
+  assert.equal(voices.length,1);
+  const report=await click("stats");
+  const restart=await press(report.options.reply_markup.inline_keyboard.flat().find(b=>b.callback_data==="BK29|start"));
+  assert.equal(restart.text,opening);
+  assert.deepEqual(JSON.parse(JSON.stringify(restart.options.reply_markup)),body.reply_markup);
+  await press(buttons[0]);
+  assert.equal(voices.length,2);
+  assert.deepEqual(voices[0],voices[1]);
+  const voice=voices[0];
+  assert.equal(voice.id,chat.id);
+  assert.equal(voice.file,"demo-voice");
+  assert.equal(voice.opts.caption,intro);
+  assert.equal(voice.opts.protect_content,true);
+  assert.deepEqual(voice.opts.reply_markup.inline_keyboard.flat().map(b=>b.text),Object.values(books).map(b=>b[0]));
+  assert.equal(replies.length,3);
+  assert.equal(db.prepare("SELECT count(*) n FROM bot_config WHERE key GLOB 'book_test_232:due:*'").get().n,0);
+});
+
+test("a missing recording offers a manual retry without silently skipping the voice",async t=>{
+  const {click,replies}=await flowContext(t);
+  const result=await click("ready");
+  assert.equal(replies.length,1);
+  assert.match(result.text,/ویس/);
+  assert.equal(result.options.reply_markup.inline_keyboard[0][0].callback_data,"BK29|retry");
 });
