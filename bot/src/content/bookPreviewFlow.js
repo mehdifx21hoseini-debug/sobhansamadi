@@ -49,7 +49,7 @@ export function previewActions(id) {
   ];
 }
 
-const responses = [
+export const responses = [
   ["great","😍 شروع کردم، خیلی خوب بود"],
   ["reading","📖 هنوز دارم مطالعه می‌کنم"],
   ["later","⏳ هنوز فرصت نکردم"],
@@ -57,7 +57,7 @@ const responses = [
 ];
 const otherBooks = [button("📚 انتخاب کتاب دیگه","list")];
 const again = id => [button("📖 برگشت به کتاب",id)];
-function survey(id) {
+export function survey(id) {
   return {
     text:`سلام دوست عزیزم 🌹
 
@@ -109,7 +109,7 @@ export async function sendBookReminders(env,now=Date.now()) {
   }
 }
 
-const question = id => `📖 یک نکته از «${books[id][1]}»
+export const question = id => `📖 یک نکته از «${books[id][1]}»
 
 اگر بخواید فقط یک نکته از این کتاب رو در معاملاتتون اجرا کنید، اون نکته چیه؟
 
@@ -135,14 +135,18 @@ export async function handlePreviewAction(ctx,id,action) {
   }
   if (!responses.some(([code])=>code===action)) return;
   await recordPreview(env,id,action);
-  if (action==="other") return ctx.reply("ممنونم که صادقانه گفتید. 🌹 این بار از بین چهار چالش، موردی رو انتخاب کنید که بیشتر درگیرش هستید.",
-    options([[button("انتخاب دوباره بر اساس چالش","again")],otherBooks]));
-  if (action==="later") return ctx.reply("اشکالی نداره، گاهی شروع کردن سخت‌ترین بخش کاره. چند دقیقه اول «"+books[id][1]+"» رو امروز گوش بدید و ببینید به دلتون می‌شینه یا نه.",
-    options([[button("🎧 دریافت نسخه صوتی کامل",id+"|audio","success")],again(id)]));
+  const text=feedbackText(id,action);
+  if (action==="other") return ctx.reply(text,options([[button("انتخاب دوباره بر اساس چالش","again")],otherBooks]));
+  if (action==="later") return ctx.reply(text,options([[button("🎧 دریافت نسخه صوتی کامل",id+"|audio","success")],again(id)]));
+  return ctx.reply(text,options([[button("✍️ نوشتن یک نکته",id+"|note","primary")],again(id)]));
+}
+
+export function feedbackText(id,action) {
+  if (action==="other") return "ممنونم که صادقانه گفتید. 🌹 این بار از بین چهار چالش، موردی رو انتخاب کنید که بیشتر درگیرش هستید.";
+  if (action==="later") return "اشکالی نداره، گاهی شروع کردن سخت‌ترین بخش کاره. چند دقیقه اول «"+books[id][1]+"» رو امروز گوش بدید و ببینید به دلتون می‌شینه یا نه.";
   const text=action==="great" ? "چقدر خوشحالم که شروع کردید! ❤️" :
     "چه خوب که دارید ادامه می‌دید. هر جا نکته‌ای به کارتون اومد، همون‌جا یادداشتش کنید. 🌱";
-  return ctx.reply(text+"\n\nدوست دارم بدونم کدوم نکته رو می‌خواید در معاملاتتون اجرا کنید.",
-    options([[button("✍️ نوشتن یک نکته",id+"|note","primary")],again(id)]));
+  return text+"\n\nدوست دارم بدونم کدوم نکته رو می‌خواید در معاملاتتون اجرا کنید.";
 }
 
 // Only a direct reply to our exact prompt is feedback. Do not capture the
