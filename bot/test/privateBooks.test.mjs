@@ -304,3 +304,45 @@ test("first fresh private recording only during upload window, never a support r
   assert.equal(await collectRecording({...tester,message:{...message,message_id:460}},next,{},now+90),"skipped");
   assert.equal(sent,1);
 });
+
+test("private recording replays require a verified owner and one receipt per request",async t=>{
+  const {tester}=await flowContext(t);
+  const env=tester.env;
+  const prepare=env.DB.prepare.bind(env.DB);
+  env.DB.prepare=sql=>sql.includes("FROM content_library") ? DB.prepare(sql) : prepare(sql);
+  const id="a".repeat(32);
+  const row={file:"demo-voice",type:"voice",owner:manager.id,state:"sent"};
+  const save=patch=>writeConfig(env,"private_book_recording_238",JSON.stringify({...row,...patch}));
+  let current="wrong";
+  const sends=[];
+  t.mock.method(globalThis,"fetch",async (url,opts)=>{
+    const body=JSON.parse(opts.body);
+    if (url.endsWith("/getChat")) return Response.json({ok:true,result:{...chat,username:current}});
+    if (url.endsWith("/getChatMember")) return Response.json({ok:true,result:{status:"member"}});
+    sends.push({url,body});
+    return Response.json({ok:true,result:{message_id:302,chat}});
+  });
+  await writeConfig(env,"private_book_preview_237","sent");
+  assert.equal((await bookPreview(env,true,"")).state,"invalid");
+  assert.equal((await bookPreview(env,true,id)).state,"unverified");
+  current=manager.username;
+  assert.equal((await bookPreview(env,true,id)).state,"unavailable");
+  await save({owner:"999"});
+  assert.equal((await bookPreview(env,true,id)).state,"unavailable");
+  await save({state:"pending"});
+  assert.equal((await bookPreview(env,true,id)).state,"unavailable");
+  await save({});
+  assert.equal((await bookPreview(env,false,id)).state,"new");
+  assert.equal(sends.length,0);
+  await Promise.all([bookPreview(env,true,id),bookPreview(env,true,id)]);
+  assert.equal((await bookPreview(env,true,id)).state,"sent");
+  assert.equal((await bookPreview(env,false,id)).state,"sent");
+  assert.equal(sends.length,1);
+  const [{url,body}]=sends;
+  assert.ok(url.endsWith("/sendVoice"));
+  assert.equal(body.chat_id,manager.id);
+  assert.equal(body.voice,row.file);
+  assert.equal(body.caption,intro);
+  assert.ok(body.protect_content);
+  assert.equal(body.reply_markup.inline_keyboard.length,4);
+});

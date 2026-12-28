@@ -1,4 +1,4 @@
-import { collectRecording, recordingStatus, replayRecording } from "./bookRecording.js";
+import { collectRecording, recordingStatus, replayRecording, privateReplayMedia } from "./bookRecording.js";
 import { intro, previousIntro, books } from "./bookCampaignCopy.js";
 import {
   button, options, previewRecipient, matchesTelegram, recordPreview, previewActions,
@@ -136,7 +136,9 @@ export async function handleBookPreview(ctx, data) {
   return ctx.reply("فایل ارسال نشد. لطفاً دوباره امتحان کنید.", options([[button("تلاش دوباره", id+"|"+action)], [back]]));
 }
 
-export async function bookPreview(env, send) {
+export async function bookPreview(env, send, replayId = null) {
+  if (replayId !== null && !/^[a-f0-9]{32}$/.test(replayId)) return {state:"invalid"};
+  const receiptKey = replayId ? "private_book_replay:"+replayId : KEY;
   const rows = (await env.DB.prepare("SELECT content_id, file_type FROM content_library WHERE active=1 AND COALESCE(hidden,0)=0 AND file_id <> '' AND content_id LIKE 'BOOK_%'").all()).results;
   const available = new Map(rows.map(r=>[r.content_id,r.file_type]));
   const ids = Object.keys(books);
@@ -146,23 +148,25 @@ export async function bookPreview(env, send) {
     covers:covers.filter(s=>s.photo).length,
     pdf:ids.filter(id=>available.get("BOOK_"+id+"_PDF")==="document").length,
     audio:ids.flatMap(id=>BOOK_AUDIO_PARTS[id]).filter(([,key])=>audioTypes.includes(available.get(key))).length,
-    state:await readConfig(env,KEY) || "new"
+    state:await readConfig(env,receiptKey) || "new"
   };
   if (!send || status.state !== "new" || status.pdf !== 4 || status.audio !== 24 || !env.BOT_TOKEN) return status;
   const recipient = await previewRecipient(env);
   if (!recipient || !await matchesTelegram(env,recipient)) return {...status,state:"unverified"};
-  const lock = await env.DB.prepare("INSERT OR IGNORE INTO bot_config(key,value,updated_at) VALUES (?, 'pending', ?)").bind(KEY,new Date().toISOString()).run();
+  const media = replayId ? await privateReplayMedia(env,recipient) : {method:"sendMessage",payload:{text:intro}};
+  if (!media) return {...status,state:"unavailable"};
+  const lock = await env.DB.prepare("INSERT OR IGNORE INTO bot_config(key,value,updated_at) VALUES (?, 'pending', ?)").bind(receiptKey,new Date().toISOString()).run();
   if (lock.meta.changes !== 1) return {...status,state:"locked"};
   let state = "uncertain";
   try {
-    const response = await memberFetch(env, "https://api.telegram.org/bot"+env.BOT_TOKEN+"/sendMessage", {
+    const response = await memberFetch(env, "https://api.telegram.org/bot"+env.BOT_TOKEN+"/"+media.method, {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({chat_id:recipient, text:intro, parse_mode:"HTML", ...options(choices(false))})
+      body:JSON.stringify({chat_id:recipient, ...media.payload, parse_mode:"HTML", ...options(choices(false))})
     });
     const {ok,result} = await response.json();
     if (ok && result?.message_id && String(result.chat.id) === recipient && result.chat.type === "private") state = "sent";
     else if (ok === false) state = "rejected";
   } catch { /* Avoid duplicate delivery after an uncertain network response. */ }
-  await writeConfig(env,KEY,state);
+  await writeConfig(env,receiptKey,state);
   return {...status,state};
 }
