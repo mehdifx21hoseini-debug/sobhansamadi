@@ -1,5 +1,8 @@
 import { teamInbox } from "./team/inbox.js";
 import { sendBookReminders } from "./content/bookPreviewFlow.js";
+import { launchBooks } from "./content/bookCampaignStore.js";
+import { sendCampaignReminders } from "./content/bookCampaign.js";
+import { sendCampaignReport } from "./content/bookCampaignReport.js";
 import { bookPreview } from "./content/bookPreview.js";
 import {qualitySchedule,qualityCounts,sendQualityReport,previewQuality} from './support/quality.js';
 import {MANAGER_REPORT_CRON,sendManagerReports,managerReportStatus,setManagerReportNames} from './support/managerReport.js';
@@ -165,7 +168,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-240-private-book-opening";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-241-books-2027";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -1190,6 +1193,15 @@ async function handleAdmin(request, url, env) {
     const {status,total,sent,skipped,blocked,failed,uncertain,messages_sent} = job;
     return json({ok:true,build:BUILD,started,status,total,sent,skipped,blocked,failed,uncertain,messages_sent});
   }
+  if (url.pathname === "/admin/books-2027") {
+    if (!env.ADMIN_KEY || request.headers.get("x-admin-key") !== env.ADMIN_KEY) return json({ok:false},403);
+    if (request.method==="GET") return json(await launchBooks(env,false));
+    if (request.method!=="POST") return json({ok:false},405);
+    const action=url.searchParams.get("action");
+    if(action==="launch") return json(await launchBooks(env,true));
+    if(action==="report") return json({sent:await sendCampaignReport(env)});
+    return json({ok:false},400);
+  }
   if (url.pathname === "/admin/book-preview") {
     if (!env.ADMIN_KEY || request.headers.get("x-admin-key") !== env.ADMIN_KEY) return json({ok:false},403);
     if (!["GET","POST"].includes(request.method)) return json({ok:false},405);
@@ -2155,6 +2167,7 @@ export default {
       url.pathname === "/admin/dow-notice-20261216" ||
       url.pathname === "/admin/goals-notice-20261223" ||
       url.pathname === "/admin/ssprox-release-start" ||
+      url.pathname === "/admin/books-2027" ||
       url.pathname === "/admin/book-preview" ||
       url.pathname === "/admin/ssprox-release-preview" ||
       url.pathname === "/admin/usage" ||
@@ -2347,6 +2360,8 @@ export default {
 
     // Separate execution keeps private support notices out of the news send budget.
     if (cron===FOLLOWUP_CRON) {
+      ctx.waitUntil(sendCampaignReminders(env,event.scheduledTime||Date.now())
+        .catch(()=>console.error("Reading follow-up failed")));
       ctx.waitUntil(sendBookReminders(env,event.scheduledTime||Date.now())
         .catch(()=>console.error("Private reading reminder failed")));
       ctx.waitUntil(sendQuestionReport(env).catch(()=>console.error('Question report delivery failed')));

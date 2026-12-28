@@ -1,3 +1,5 @@
+import { campaignClick, campaignNote } from "./content/bookCampaign.js";
+import { privateCampaignReport } from "./content/bookCampaignReport.js";
 import { bookNote } from "./content/bookPreviewFlow.js";
 import { bookRecording, handleBookPreview } from "./content/bookPreview.js";
 import { offerPhoto, photoCallback, photoText } from "./support/tradingPhoto.js";
@@ -229,6 +231,7 @@ export function createBot(token, env, botInfo, build = "?") {
   });
 
   bot.use(bookRecording);
+  bot.use(campaignNote);
   bot.use(bookNote);
   bot.use(businessStudentMiddleware());
   bot.use(archiveGroupMiddleware());
@@ -257,6 +260,9 @@ export function createBot(token, env, botInfo, build = "?") {
   });
 
   bot.use(membershipGate());
+  bot.callbackQuery(/^PB27[|]/,campaignClick);
+  bot.callbackQuery(/^P27R[|]/,privateCampaignReport);
+  bot.command("podcast_stats",privateCampaignReport);
   bot.use(supportShortcut);
   bot.use(supportConversationMiddleware());
   bot.use(photoText);
