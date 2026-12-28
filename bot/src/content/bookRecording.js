@@ -19,9 +19,18 @@ export async function recordingStatus(env) {
   return row?.state || (Date.now()>=start && Date.now()<end ? "waiting" : "reply_required");
 }
 
+const sendMethods = {voice:"sendVoice",audio:"sendAudio",document:"sendDocument"};
+
+// An admin replay may only use the already delivered recording of the verified recipient.
+export async function privateReplayMedia(env,recipient) {
+  const row=await recording(env);
+  if (row?.state!=="sent" || row.owner!==recipient || !row.file || !Object.hasOwn(sendMethods,row.type)) return null;
+  return {method:sendMethods[row.type], payload:{[row.type]:row.file,caption:intro}};
+}
+
 async function sendRecording(ctx,row,markup) {
   const opts = {caption:intro,parse_mode:"HTML",protect_content:true,reply_markup:markup};
-  const method = {voice:"sendVoice",audio:"sendAudio",document:"sendDocument"}[row.type];
+  const method = sendMethods[row.type];
   return ctx.api[method](ctx.chat.id,row.file,opts);
 }
 
