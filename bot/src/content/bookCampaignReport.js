@@ -1,3 +1,5 @@
+import { returnReport } from "./bookReturnReport.js";
+import { returnId } from "./bookReturnPolicy.js";
 import { getBroadcast, remaining } from "../broadcast/store.js";
 import { books } from "./bookCampaignCopy.js";
 import { previewRecipient, matchesTelegram } from "./bookPreviewFlow.js";
@@ -71,7 +73,10 @@ async function report(env,job,key) {
       lines.push(actions[action]+"  "+(r?.people||0)+" / "+(r?.taps||0));
     }
   }else{
-    for(const r of views) lines.push(label(r.action)+" از "+(places[r.origin]||r.origin)+"  "+r.people+" / "+r.taps);
+    for(const r of views) {
+      const source=r.origin.replace(/^second/,"");
+      lines.push(label(r.action)+" از "+(places[source]||source)+(source===r.origin?"":" (مرحله دوم)")+"  "+r.people+" / "+r.taps);
+    }
     lines.push("دکمه‌های بدون کلیک نمایش داده نمی‌شن.");
   }
   lines.push("","یادآوری فعال "+(d.waiting||0)+" · ارسال‌شده "+(d.sent||0),
@@ -81,6 +86,7 @@ async function report(env,job,key) {
     "برای جزئیات دکمه‌ها، یک کتاب رو انتخاب کنید.");
   return {text:fa(lines.join("\n")),protect_content:true,reply_markup:{inline_keyboard:[
     [reportButton("00","📊 گزارش کل"),reportButton(key,"🔄 به‌روزرسانی")],
+    [reportButton("second","📊 گزارش مرحله دوم")],
     ...bookIds.map(id=>[reportButton(id,books[id][1])])
   ]}};
 }
@@ -91,12 +97,14 @@ export async function privateCampaignReport(ctx){
   if(ctx.chat?.type!=="private" || ctx.chat.id!==ctx.from?.id || ctx.message?.business_connection_id ||
     (query && (query.message?.chat?.id!==ctx.chat.id || query.message.business_connection_id))) return;
   const key=query ? query.data.slice(5) : "00";
-  if(!["00",...bookIds].includes(key)) return;
+  if(!["00","second",...bookIds].includes(key)) return;
   const peer=String(ctx.chat.id);
   if(peer!==await previewRecipient(ctx.env)) return;
   const job=await getBroadcast(ctx.env,campaignId);
   if(!job || job.owner_id!==peer) return;
-  const {text,...opts}=await report(ctx.env,job,key);
+  const {text,...opts}=key==="second"
+    ? await returnReport(ctx.env,await getBroadcast(ctx.env,returnId))
+    : await report(ctx.env,job,key);
   return ctx.reply(text,opts);
 }
 

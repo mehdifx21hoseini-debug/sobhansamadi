@@ -1,5 +1,6 @@
 import { teamInbox } from "./team/inbox.js";
 import { sendBookReminders } from "./content/bookPreviewFlow.js";
+import { runBookReturn, returnStatus } from "./content/bookReturn.js";
 import { launchBooks } from "./content/bookCampaignStore.js";
 import { sendCampaignReminders } from "./content/bookCampaign.js";
 import { sendCampaignReport } from "./content/bookCampaignReport.js";
@@ -168,7 +169,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-241-books-2027";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-242-books-return";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -1195,6 +1196,7 @@ async function handleAdmin(request, url, env) {
   }
   if (url.pathname === "/admin/books-2027") {
     if (!env.ADMIN_KEY || request.headers.get("x-admin-key") !== env.ADMIN_KEY) return json({ok:false},403);
+    if (request.method==="GET" && url.searchParams.get("action")==="return-status") return json(await returnStatus(env));
     if (request.method==="GET") return json(await launchBooks(env,false));
     if (request.method!=="POST") return json({ok:false},405);
     const action=url.searchParams.get("action");
@@ -2354,6 +2356,8 @@ export default {
     // The existing ten-minute tick covers 11:30 UTC. The separate support
     // tick is a fallback and shares the same per-day claim, away from news.
     if(cron==='*/10 * * * *'||cron===FOLLOWUP_CRON){
+      ctx.waitUntil(runBookReturn(env,event.scheduledTime||Date.now())
+        .catch(()=>console.error("Second book invitation check failed")));
       ctx.waitUntil(sendQualityReport(env,event.scheduledTime||Date.now())
         .catch(()=>console.error('Support quality report failed')));
     }

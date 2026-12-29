@@ -17,8 +17,15 @@ const controls=(id,origin)=>[
   origin==="audio"?pdf(id,origin):audio(id,origin),
   [button("🔔 دو روز دیگه یادآوری کن",id,"remind",origin)],list(id,origin)
 ];
-const say=(ctx,text,rows)=>ctx.reply(bold(text),options(rows));
-const caption=(text,rows)=>({caption:bold(text),...options(rows)});
+// Carry attribution on the actual buttons. Returning to the first message
+// must not move its clicks into the follow-up just because the peer is the same.
+function keyboard(ctx,rows){
+  if(!rows || !ctx.bookTap?.origin.startsWith("second")) return options(rows);
+  return options(rows.map(row=>row.map(b=>({...b,
+    callback_data:b.callback_data.replace(/\|([a-z]+)$/,"|second$1")}))));
+}
+const say=(ctx,text,rows)=>ctx.reply(bold(text),keyboard(ctx,rows));
+const caption=(ctx,text,rows)=>({caption:bold(text),...keyboard(ctx,rows)});
 const methods={audio:"sendAudio",voice:"sendVoice",document:"sendDocument"};
 const self=ctx=>ctx.chat?.type==="private" && ctx.from?.id===ctx.chat.id && !ctx.from.is_bot;
 const result=(state,msg,peer)=>receipt(msg,peer)?[state,msg.message_id]:["uncertain"];
@@ -27,7 +34,7 @@ async function sendIntro(ctx,peer) {
   const file=await campaignRecording(ctx.env);
   if(file) {
     try {
-      const msg=await ctx.api[methods[file.type]](ctx.chat.id,file.id,caption(intro,choices("voice")));
+      const msg=await ctx.api[methods[file.type]](ctx.chat.id,file.id,caption(ctx,intro,choices("voice")));
       return result("voice",msg,peer);
     } catch(err) {
       // A rejected voice should not prevent access to the four books.
@@ -62,14 +69,14 @@ async function deliverAudio(ctx,id,peer,start) {
         if(!Array.isArray(album) || album.length!==tracks.length || !album.every(m=>receipt(m,peer)) ||
            new Set(album.map(m=>m.message_id)).size!==tracks.length) throw Error("Incomplete album");
         await ctx.reply(bold("🎧 "+title+"\nدوست دارید دو روز دیگه ازتون بپرسم چطور پیش رفت؟"),
-          {...options(rows),disable_notification:true}).catch(()=>{});
+          {...keyboard(ctx,rows),disable_notification:true}).catch(()=>{});
         return ["audio",album.at(-1).message_id];
       }
     }
     // A partial retry resumes only at the first part not confirmed by Telegram.
     for(const track of tracks) {
       const msg=await ctx.api[methods[track.type]](ctx.chat.id,track.media,{
-        caption:track.caption,...options(next===parts.length-1?rows:undefined),disable_notification:next>start
+        caption:track.caption,...keyboard(ctx,next===parts.length-1?rows:undefined),disable_notification:next>start
       });
       if(!receipt(msg,peer)) throw Error("Unconfirmed track");
       if(++next===parts.length) return ["audio",msg.message_id];
@@ -86,7 +93,7 @@ async function deliverAudio(ctx,id,peer,start) {
 
 async function respond(ctx,peer,id,action) {
   const env=ctx.env;
-  if(["ready","continue","retry","again"].includes(action)) return sendIntro(ctx,peer);
+  if(["ready","suggest","continue","retry","again"].includes(action)) return sendIntro(ctx,peer);
   if(action==="unsure") return result("encouraged",await say(ctx,encouragement,
     [[button("دوست دارم پیشنهادت رو بدونم","00","continue","unsure","success")]]),peer);
   if(action==="list") return result("list",await say(ctx,"کدوم کتاب رو دوست دارید بخونید یا بشنوید؟",choices("list")),peer);
@@ -95,7 +102,7 @@ async function respond(ctx,peer,id,action) {
     const rows=[audio(id,"card"),pdf(id,"card"),list(id,"card")];
     const {photo}=await resolveSection(env,"BOOK_"+id);
     if(photo) {
-      try { return result("card",await ctx.replyWithPhoto(photo,caption(body,rows)),peer); }
+      try { return result("card",await ctx.replyWithPhoto(photo,caption(ctx,body,rows)),peer); }
       catch { /* Text and buttons can still be used if a cover is unavailable. */ }
     }
     return result("card",await say(ctx,body,rows),peer);
@@ -103,7 +110,7 @@ async function respond(ctx,peer,id,action) {
   if(action==="pdf"){
     const doc=await getContent(env,"BOOK_"+id+"_PDF");
     if(doc?.file_type==="document" && doc.file_id){
-      const msg=await ctx.api.sendDocument(ctx.chat.id,doc.file_id,caption(title,controls(id,"pdf")));
+      const msg=await ctx.api.sendDocument(ctx.chat.id,doc.file_id,caption(ctx,title,controls(id,"pdf")));
       return result("pdf",msg,peer);
     }
     throw Error("Missing PDF");
@@ -135,18 +142,32 @@ async function respond(ctx,peer,id,action) {
 
 // Only callbacks on the bot's own keyboard in the recipient's personal chat.
 // A forged callback must not create a reminder, resume a later track, or affect counts.
-export async function campaignClick(ctx) {
+export async function recordCampaignClick(ctx,next) {
   const q=ctx.callbackQuery, msg=q.message;
-  await ctx.answerCallbackQuery().catch(()=>{});
   if(!self(ctx) || !q.id || msg?.chat?.id!==ctx.chat.id || msg.chat.type!=="private" || msg.business_connection_id ||
      msg.from?.id!==ctx.me.id || !msg.reply_markup?.inline_keyboard?.flat().some(b=>b.callback_data===q.data)) return;
   const match=/^PB27\|(00|0[1-4])\|([a-z]+[0-9]?)\|([a-z]+)$/.exec(q.data);
   if(!match) return;
   const [,id,action,origin]=match;
-  if(id==="00" ? !["ready","unsure","continue","retry"].includes(action) :
+  if(id==="00" ? !(["ready","unsure","continue","retry"].includes(action) ||
+       (action==="suggest" && origin==="second")) :
     !/^(open|list|audio|pdf|resume[0-9]|remind|cancel|note|great|reading|later|other|again)$/.test(action)) return;
   const peer=String(ctx.from.id), token="tap:"+q.id;
-  if(!await claim(ctx.env,token,peer,id,action,origin)) return;
+  // Record even if membership lookup fails or the media cannot be delivered.
+  if(!await claim(ctx.env,token,peer,id,action,origin)) return ctx.answerCallbackQuery().catch(()=>{});
+  ctx.bookTap={peer,token,id,action,origin};
+  try { return await next(); }
+  finally {
+    if(!ctx.bookTap.handled) await finish(ctx.env,token,"gated");
+  }
+}
+
+// Respond only after the normal channel membership gate has passed.
+export async function campaignClick(ctx) {
+  if(!ctx.bookTap) return;
+  const {peer,token,id,action}=ctx.bookTap;
+  ctx.bookTap.handled=true;
+  await ctx.answerCallbackQuery().catch(()=>{});
   let outcome;
   try { outcome=await respond(ctx,peer,id,action); }
   catch {

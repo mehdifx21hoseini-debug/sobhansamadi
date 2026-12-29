@@ -5,8 +5,9 @@ import { bookPreview } from "./bookPreview.js";
 import { readConfig } from "./channel.js";
 import { opening, books, intro } from "./bookCampaignCopy.js";
 import { dispatchWorkflow } from "../ops/dispatch.js";
+import { campaignId } from "./bookReturnPolicy.js";
 
-export const campaignId = "20261228b027";
+export { campaignId };
 const recordingKey = "public_books_2027_intro";
 export const bookIds = Object.keys(books);
 export const plain = text => text.replace(/<\/?b>/g,"");

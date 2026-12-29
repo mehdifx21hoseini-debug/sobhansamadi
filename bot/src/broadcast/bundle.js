@@ -1,3 +1,4 @@
+import { returnId,checkReturnRecipient } from "../content/bookReturnPolicy.js";
 import { mediaRestriction,voiceGuide } from '../voices/restrictions.js';
 import { inspectChat,destinationUnavailable } from './recipient.js';
 import { memberFetch } from '../channelMembership.js';
@@ -12,14 +13,14 @@ export const messageCount=job=>messagesFor(job).length;
 export function groupable(messages) {
   return messages.length>1 && messages.every((m,i)=>m.kind==='forward' && m.source_chat===messages[0].source_chat && (!i || m.source_message>messages[i-1].source_message));
 }
-export async function sendEntry(env,message,chatId,beforeDelivery=null) {
+export async function sendEntry(env,message,chatId,beforeDelivery=null,finalCheck=null) {
   const text=message.kind==='text';
-  return send(env,text?'sendMessage':'forwardMessage',text?{...message.payload,chat_id:chatId}:{chat_id:chatId,from_chat_id:message.source_chat,message_id:message.source_message},beforeDelivery);
+  return send(env,text?'sendMessage':'forwardMessage',text?{...message.payload,chat_id:chatId}:{chat_id:chatId,from_chat_id:message.source_chat,message_id:message.source_message},beforeDelivery,finalCheck);
 }
-async function send(env,method,payload,beforeDelivery=null) {
+async function send(env,method,payload,beforeDelivery=null,finalCheck=null) {
   const response=await memberFetch(env,`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,{
     method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),body:JSON.stringify(payload),
-  },beforeDelivery);
+  },beforeDelivery,finalCheck);
   return response.json();
 }
 export function initParts(row,job) {
@@ -54,7 +55,8 @@ export async function attemptRecipient(env,job,row,{isRunning,pace,intervalMs,ma
       else {
         body=request.group
           ?await send(env,'forwardMessages',{chat_id:row.chat_id,from_chat_id:messages[0].source_chat,message_ids:messages.map(m=>m.source_message)},beforeDelivery?()=>beforeDelivery(messages.length):null)
-          :await sendEntry(env,messages[request.indices[0]],row.chat_id,beforeDelivery?()=>beforeDelivery(1):null);
+          :await sendEntry(env,messages[request.indices[0]],row.chat_id,beforeDelivery?()=>beforeDelivery(1):null,
+            job.id===returnId?()=>checkReturnRecipient(env,job,row):null);
       }
     } catch {
       for(const index of request.indices)row.parts[index].status='uncertain';
@@ -73,6 +75,11 @@ export async function attemptRecipient(env,job,row,{isRunning,pace,intervalMs,ma
         try { body=await notify(); }
         catch { blockPending('failed');return finish(); }
       }
+    }
+    if(job.id===returnId && body.excluded) {
+      row.excluded=body.excluded;
+      blockPending('skipped');
+      return finish();
     }
     if(body.broadcast_deferred)return finish({stop:true,deferredAfter:body.retry_after||30});
     if(body.broadcast_stopped)return finish({stop:true});
