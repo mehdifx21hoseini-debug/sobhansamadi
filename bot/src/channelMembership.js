@@ -57,7 +57,7 @@ export async function requireChannelMembership(env, userId) {
 
 // All direct Bot API deliveries, including multipart certificates and admin previews.
 // Membership prompts are deliberately sent only by sendMembershipPrompt below.
-export async function memberFetch(env, url, init = {}, beforeDelivery = null) {
+export async function memberFetch(env, url, init = {}, beforeDelivery = null, finalCheck = null) {
   const method = new URL(String(url)).pathname.split("/").pop();
   if (deliversContent(method)) {
     let payload;
@@ -85,6 +85,10 @@ export async function memberFetch(env, url, init = {}, beforeDelivery = null) {
           return new Response(JSON.stringify({ok:false,error_code:unavailable?503:403,recipient_unavailable:fresh.reason==='invalid_user',membership_required:!unavailable,membership_unavailable:unavailable,parameters:{retry_after:fresh.retryAfter||0}}),{status:unavailable?503:403,headers:{'Content-Type':'application/json'}});
         }
       }
+    }
+    if(finalCheck) {
+      const decision=await finalCheck();
+      if(decision?.ok===false) return Response.json(decision,{status:409});
     }
   }
   return fetch(url, init);

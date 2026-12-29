@@ -1,3 +1,5 @@
+import { notifyReturnOwner } from "../content/bookReturnReport.js";
+import { returnId } from "../content/bookReturnPolicy.js";
 import { drainParallel } from './parallel.js';
 import { errorSummary } from './recipient.js';
 import { messagesFor, messageCount, groupable, initParts, summarize, attemptRecipient } from './bundle.js';
@@ -143,12 +145,13 @@ export async function changeBroadcast(env,id,owner,action) {
 }
 export const remaining = j => Math.max(0,j.total-j.sent-j.skipped-j.blocked-j.failed-j.uncertain);
 export function report(j) {
+  const skipLabel=j.id===returnId?"کنارگذاشته‌شده در بررسی نهایی":"بدون عضویت کانال";
   const labels={ draft:'منتظر تأیید',running:'در حال ارسال',paused:'متوقف',completed:'پایان‌یافته',cancelled:'لغوشده' };
   if(j.status==='draft') return `وضعیت: منتظر تأیید نهایی\nتعداد پیام‌های مجموعه: ${messageCount(j)}\nهنوز هیچ ارسال همگانی‌ای شروع نشده است.`;
   const wait=Math.ceil((j.cooldown_until-Date.now())/1000);
   const n=messageCount(j), processed=Math.max(0,j.total-remaining(j)-(j.estimate_base||0)), elapsed=(Date.now()-(j.started_at||Date.now()))/1000;
   const estimate=j.status==='running' && elapsed>=60 && processed>=20 ? `\nبرآورد فعلی باقی‌مانده: حدود ${Math.ceil(remaining(j)*elapsed/processed/60)} دقیقه` : '';
-  return (n>1?`تعداد پیام‌های مجموعه: ${n}\nپیام‌های ارسال‌شده: ${j.messages_sent||0}\nپیام‌های با پاسخ نامشخص: ${j.messages_uncertain||0}\n`: '')+`وضعیت: ${labels[j.status] || j.status}\nکل گیرندگان: ${j.total}\nارسال موفق: ${j.sent}\nبدون عضویت کانال: ${j.skipped}\nبلاک یا چت غیرفعال: ${j.blocked}\nناموفق: ${j.failed}\nنیازمند بررسی (پاسخ نامشخص): ${j.uncertain}\nباقی‌مانده: ${remaining(j)}`
+  return (n>1?`تعداد پیام‌های مجموعه: ${n}\nپیام‌های ارسال‌شده: ${j.messages_sent||0}\nپیام‌های با پاسخ نامشخص: ${j.messages_uncertain||0}\n`: '')+`وضعیت: ${labels[j.status] || j.status}\nکل گیرندگان: ${j.total}\nارسال موفق: ${j.sent}\n${skipLabel}: ${j.skipped}\nبلاک یا چت غیرفعال: ${j.blocked}\nناموفق: ${j.failed}\nنیازمند بررسی (پاسخ نامشخص): ${j.uncertain}\nباقی‌مانده: ${remaining(j)}`
     +estimate+(j.reason?'\n'+j.reason:'')+(wait>0?`\nمکث موقت تلگرام/ارتباط: حدود ${wait} ثانیه`:'');
 }
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
@@ -193,6 +196,7 @@ async function cooldown(env,j,seconds) {
     ON CONFLICT(key) DO UPDATE SET value=CAST(MAX(CAST(bot_config.value AS INTEGER),CAST(excluded.value AS INTEGER)) AS TEXT),updated_at=excluded.updated_at`).bind(String(until),new Date().toISOString()).run();
 }
 async function notify(env,j) {
+  if(j.id===returnId) return notifyReturnOwner(env,j);
   if(j.notified || !['completed','paused'].includes(j.status)) return;
   try {
     const r=await memberFetch(env,`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`,{

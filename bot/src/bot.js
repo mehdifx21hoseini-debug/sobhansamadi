@@ -1,4 +1,4 @@
-import { campaignClick, campaignNote } from "./content/bookCampaign.js";
+import { recordCampaignClick, campaignClick, campaignNote } from "./content/bookCampaign.js";
 import { privateCampaignReport } from "./content/bookCampaignReport.js";
 import { bookNote } from "./content/bookPreviewFlow.js";
 import { bookRecording, handleBookPreview } from "./content/bookPreview.js";
@@ -230,6 +230,7 @@ export function createBot(token, env, botInfo, build = "?") {
     }
   });
 
+  bot.callbackQuery(/^PB27[|]/,recordCampaignClick);
   bot.use(bookRecording);
   bot.use(campaignNote);
   bot.use(bookNote);

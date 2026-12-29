@@ -11,6 +11,8 @@ import { books,opening,intro,encouragement } from '../src/content/bookCampaignCo
 import { drainBroadcast,getBroadcast } from '../src/broadcast/store.js';
 import { createBot } from '../src/bot.js';
 import { OWNER_IDS } from '../src/owner.js';
+import { returnId, returnAt, returnEnd, returnInvitation } from '../src/content/bookReturnPolicy.js';
+import { runBookReturn, returnStatus } from '../src/content/bookReturn.js';
 import worker from '../src/worker.js';
 
 const manager=Number(OWNER_IDS[1]), info={id:303030,first_name:'Academy',username:'Test_bot',is_bot:true};
@@ -34,7 +36,7 @@ async function setup(t){
   const bot=createBot(env.BOT_TOKEN,env,info);
   t.mock.method(globalThis,"fetch",async (url,opts)=>{
     const method=String(url).split('/').at(-1),body=JSON.parse(opts.body);
-    if(method==='getChatMember')return json({ok:true,result:{status:body.user_id==='102'?'left':'member'}});
+    if(method==='getChatMember')return config.member?.(body) || json({ok:true,result:{status:body.user_id==='102'?'left':'member'}});
     if(method==='getChat')return json({ok:true,result:{...chat(body.chat_id),username:config.name||"sbhnsmdd"}});
     if(method==='answerCallbackQuery')return json({ok:true,result:true});
     if(!method.startsWith("send"))return json({ok:true,result:true});
@@ -254,4 +256,172 @@ test("concurrent distinct users keep voice and book counts separate across dupli
   assert.equal(totals.summary.participants,32);
   assert.equal(totals.summary.recipients,32);
   for(const id of Object.keys(books)) assert.equal(totals.books[id].recipients,8);
+});
+
+async function sourceDelivery(t) {
+  const lab=await setup(t),{env,db,sends}=lab;
+  // Three receipts, one nonmember, a blocked chat, then a new account after launch.
+  db.exec("INSERT INTO user_state(telegram_user_id) VALUES('104')");
+  await launchBooks(env,true);
+  await drainBroadcast(env,{concurrency:3,paceMs:0});
+  await drainBroadcast(env,{concurrency:3,paceMs:0});
+  assert.equal((await getBroadcast(env,campaignId)).sent,3);
+  db.exec("INSERT INTO user_state(telegram_user_id) VALUES('105')");
+  sends.length=0;
+  return lab;
+}
+const queuePeers=db=>db.prepare("SELECT payload FROM telegram_broadcast_chunks WHERE broadcast_id=?").all(returnId)
+  .flatMap(({payload})=>JSON.parse(payload).map(r=>r.chat_id));
+function click(db,peer,result="pending"){
+  db.prepare("INSERT INTO podcast27_events(token,peer,book,action,origin,at,result) VALUES(?,?,'00','unsure','start',?,?)")
+    .run("sample"+peer,String(peer),Date.now(),result);
+}
+
+test("only the due tick snapshots sent recipients once, last check drops new clicks, audible send and private attribution",async t=>{
+  const {env,db,sends,tap}=await sourceDelivery(t);
+  await tap(100,invitation(),"unsure");
+  sends.length=0;
+  const req=()=>worker.fetch(new Request("https://example.test/admin/books-2027?action=return-status",
+    {headers:{"x-admin-key":env.ADMIN_KEY}}),env,{});
+  t.mock.method(Date,'now',()=>returnAt-1);
+  assert.deepEqual(await (await req()).json(),{scheduled:"2026-12-31T08:10:00.000Z",audible:true,state:"scheduled"});
+  await runBookReturn(env);
+  assert.equal(await getBroadcast(env,returnId),null);
+  Date.now.mock.mockImplementation(()=>returnAt);
+  await Promise.all([runBookReturn(env),runBookReturn(env)]);
+  assert.deepEqual(queuePeers(db),["101","104"]);
+  assert.equal(sends.length,0);
+  click(db,101);
+  await drainBroadcast(env,{concurrency:3,paceMs:0});
+  const job=await getBroadcast(env,returnId);
+  assert.deepEqual([job.status,job.total,job.sent,job.skipped],['completed',2,1,1]);
+  assert.deepEqual(sends.map(m=>m.chat.id),[104,manager]);
+  const [msg,report]=sends;
+  assert.equal(msg.disable_notification,false);
+  assert.equal(msg.text,returnInvitation().text);
+  assert.match(msg.text,/تا حالا شده بدونی/);
+  assert.equal(msg.reply_markup.inline_keyboard.flat().length,1);
+  assert.match(report.text,/حذف از صف به دلیل کلیک جدید ۱/);
+  await runBookReturn(env);
+  assert.equal(sends.length,2);
+  const voice=await tap(104,msg,'suggest');
+  assert.equal(voice.voice,"approved");
+  const card=await tap(104,voice,"PB27|01|open|secondvoice");
+  const file=await tap(104,card,'pdf');
+  const list=await tap(104,file,'list');
+  const card2=await tap(104,list,'PB27|02|open|secondlist');
+  await tap(104,card2,'audio');
+  // Same peer uses the other invitation too. Only the actual path is credited.
+  const old=await tap(104,invitation(),'ready');
+  await tap(104,await tap(104,old,'PB27|03|open|voice'),'pdf');
+  assert.equal(await tap(104,{...report,chat:chat(104)},"P27R|second"),null);
+  const fresh=await tap(manager,report,"P27R|second");
+  assert.match(fresh.text,/دکمه پیام دوم ۱ نفر · ۱ کلیک/);
+  assert.match(fresh.text,/ویس ۱/);
+  assert.match(fresh.text,/دریافت حداقل یک کتاب ۱/);
+  for(const k of ['01','02','03','04'])assert.ok(fresh.text.includes(books[k][1]+" · دریافت "+(['01','02'].includes(k)?'۱':'۰')));
+  assert.equal((await bookFigures(env)).books["03"].pdf,1);
+});
+
+test("no recipients on a failed or late first click, a blocked user, or a gated callback",async t=>{
+  const {env,db,sends,config,tap}=await sourceDelivery(t);
+  t.mock.method(Date,"now",()=>returnAt);
+  config.member=b=>b.user_id==='100'?json({ok:true,result:{status:"left"}}):null;
+  await tap(100,invitation(),"ready");
+  assert.equal(db.prepare("SELECT result FROM podcast27_events WHERE peer='100'").get().result,"gated");
+  click(db,101,"failed");
+  db.exec("UPDATE user_state SET blocked_at='late' WHERE telegram_user_id='104'");
+  sends.length=0;
+  await runBookReturn(env);
+  assert.equal((await getBroadcast(env,returnId)).status,"completed");
+  assert.deepEqual(queuePeers(db),[]);
+  assert.deepEqual(sends.map(m=>m.chat.id),[manager]);
+});
+
+test("click while waiting for the final membership recheck vetoes the network request",async t=>{
+  const {env,db,sends,config}=await sourceDelivery(t);
+  const time=Date.now.bind(Date),offset=returnAt-time();
+  t.mock.method(Date,"now",()=>time()+offset);
+  click(db,100,"failed");click(db,101);
+  await runBookReturn(env);
+  let checks=0;
+  config.member=b=>{
+    if(b.user_id==="104" && ++checks===2) click(db,104);
+    return null;
+  };
+  await writeConfig(env,"telegram_delivery_next_at",String(Date.now()+350));
+  await drainBroadcast(env,{paceMs:0});
+  assert.equal(checks,2);
+  assert.deepEqual(sends.map(m=>m.chat.id),[manager]);
+  assert.equal((await getBroadcast(env,returnId)).skipped,1);
+});
+
+test("after a Telegram cooldown the next attempt checks for clicks again",async t=>{
+  const {env,db,sends,config}=await sourceDelivery(t);
+  let now=returnAt;
+  t.mock.method(Date,"now",()=>now);
+  click(db,100);click(db,101);
+  await runBookReturn(env);
+  config.override=()=>json({ok:false,error_code:429,parameters:{retry_after:20}});
+  await drainBroadcast(env,{paceMs:0});
+  assert.equal((await getBroadcast(env,returnId)).status,"running");
+  now+=30000;
+  click(db,104);
+  config.override=null;
+  await drainBroadcast(env,{paceMs:0});
+  assert.deepEqual(sends.map(m=>m.chat.id),[manager]);
+  assert.equal((await getBroadcast(env,returnId)).skipped,1);
+});
+
+test("missing source receipts, expired ticks or a busy queue never fall back to the global audience",async t=>{
+  const {env,db,sends}=await sourceDelivery(t);
+  click(db,100);
+  await runBookReturn(env,returnEnd);
+  assert.equal(await getBroadcast(env,returnId),null);
+  db.exec("INSERT INTO telegram_broadcasts(id,owner_id,source_chat,source_message,created_at,status) VALUES('other','7','',0,0,'running')");
+  await runBookReturn(env,returnAt);
+  assert.equal(await getBroadcast(env,returnId),null);
+  db.exec("UPDATE telegram_broadcasts SET status='completed' WHERE id='other'; UPDATE telegram_broadcast_chunks SET payload='[]'");
+  assert.equal((await returnStatus(env,returnAt)).state,'incomplete_source');
+  await runBookReturn(env,returnAt);
+  assert.equal(await getBroadcast(env,returnId),null);
+  assert.equal(sends.length,0);
+});
+
+test("inconclusive final lookup cannot send and the recheck also applies to paused probes",async t=>{
+  const {env,db,sends}=await sourceDelivery(t);
+  t.mock.method(Date,"now",()=>returnAt);
+  click(db,100);click(db,101);
+  await runBookReturn(env);
+  const prepare=env.DB.prepare;
+  let blocked=0;
+  env.DB.prepare=sql=>{
+    if(sql.includes(") clicked,")){blocked++;throw Error("database unavailable");}
+    return prepare(sql);
+  };
+  await drainBroadcast(env,{paceMs:0});
+  assert.equal(blocked,1);
+  assert.equal(sends.length,0);
+  assert.equal((await getBroadcast(env,returnId)).sent,0);
+  env.DB.prepare=prepare;
+  db.prepare("UPDATE telegram_broadcasts SET status='paused',reason='probe' WHERE id=?").run(returnId);
+  click(db,104);
+  await drainBroadcast(env,{probePaused:true,paceMs:0});
+  assert.equal(sends.length,0);
+  assert.equal((await getBroadcast(env,returnId)).skipped,1);
+});
+
+test("original receipt and account state are rechecked even after a valid snapshot",async t=>{
+  const {env,db,sends}=await sourceDelivery(t);
+  t.mock.method(Date,'now',()=>returnAt);
+  click(db,100);
+  await runBookReturn(env);
+  assert.deepEqual(queuePeers(db),['101','104']);
+  db.exec("UPDATE user_state SET blocked_at='blocked' WHERE telegram_user_id='104'");
+  const rows=JSON.parse(db.prepare("SELECT payload FROM telegram_broadcast_chunks WHERE broadcast_id=?").get(campaignId).payload);
+  rows.find(r=>r.chat_id==='101').message_id=null;
+  db.prepare("UPDATE telegram_broadcast_chunks SET payload=? WHERE broadcast_id=?").run(JSON.stringify(rows),campaignId);
+  await drainBroadcast(env,{concurrency:3,paceMs:0});
+  assert.deepEqual(sends.map(m=>m.chat.id),[manager]);
+  assert.equal((await getBroadcast(env,returnId)).skipped,2);
 });
