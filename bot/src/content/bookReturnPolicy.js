@@ -1,22 +1,25 @@
 // One approved follow-up to the 2027 campaign. All dates are absolute.
 export const campaignId = "20261228b027";
+// Keep the original unique key when moving the send forward. No second queue tomorrow.
 export const returnId = "20261231b027";
-export const returnAt = Date.parse("2026-12-31T11:40:00+03:30");
-export const returnEnd = Date.parse("2027-01-01T00:00:00+03:30");
+export const returnAt = Date.parse("2026-12-30T17:49:00+03:30");
+export const returnEnd = Date.parse("2026-12-31T00:00:00+03:30");
 
 export function returnInvitation() {
   return {
-    text: `<b>تا حالا شده بدونی دقیقاً باید چیکار کنی، اما موقع معامله نتونی همون کار رو انجام بدی؟
+    text: `<b>تا حالا شده دقیقاً بدونی باید چیکار کنی، اما درست لحظه معامله، برخلاف تصمیم خودت عمل کنی؟
 
-گاهی چیزی که جلوی پیشرفت ما رو می‌گیره، کمبود دانش نیست؛ ترس، طمع یا ناتوانی در اجرای چیزهاییه که بلدیم.
+گاهی ترس، طمع یا یک تصمیم احساسی، نتیجه ساعت‌ها تحلیل و تمرینمون رو تغییر می‌ده.
 
-دوست دارم قبل از شروع سال ۲۰۲۷، چند دقیقه‌ای برای خودت و رشدت وقت بذاری.
+بعد از نزدیک به ۹ سال معامله‌گری، به این باور رسیدم که یکی از مهم‌ترین مهارت‌های یک معامله‌گر، مدیریت خودشه.
 
-یه پیشنهاد برات دارم که شاید بتونه بهت کمک کنه. ❤️
+دوست دارم قبل از شروع سال ۲۰۲۷، چند دقیقه برای خودت وقت بذاری.
+
+متناسب با چالشی که این روزها داری، می‌خوام یک کتاب ارزشمند بهت پیشنهاد کنم. ❤️
 
 سبحان صمدی</b>`,
     parse_mode:"HTML",protect_content:true,disable_notification:false,
-    reply_markup:{inline_keyboard:[[{text:"دوست دارم پیشنهادت رو بدونم",style:"success",
+    reply_markup:{inline_keyboard:[[{text:"ببینم کدوم کتاب برای من مناسبه؟",style:"success",
       callback_data:"PB27|00|suggest|second"}]]}
   };
 }

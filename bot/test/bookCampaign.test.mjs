@@ -267,6 +267,9 @@ async function sourceDelivery(t) {
   await drainBroadcast(env,{concurrency:3,paceMs:0});
   assert.equal((await getBroadcast(env,campaignId)).sent,3);
   db.exec("INSERT INTO user_state(telegram_user_id) VALUES('105')");
+  // These tests move Date.now to the approved start, which can be in the
+  // past. Do not carry a pacing slot from real wall time into the fake clock.
+  await writeConfig(env,"telegram_delivery_next_at","0");
   sends.length=0;
   return lab;
 }
@@ -284,7 +287,7 @@ test("only the due tick snapshots sent recipients once, last check drops new cli
   const req=()=>worker.fetch(new Request("https://example.test/admin/books-2027?action=return-status",
     {headers:{"x-admin-key":env.ADMIN_KEY}}),env,{});
   t.mock.method(Date,'now',()=>returnAt-1);
-  assert.deepEqual(await (await req()).json(),{scheduled:"2026-12-31T08:10:00.000Z",audible:true,state:"scheduled"});
+  assert.deepEqual(await (await req()).json(),{scheduled:"2026-12-30T14:19:00.000Z",audible:true,state:"scheduled"});
   await runBookReturn(env);
   assert.equal(await getBroadcast(env,returnId),null);
   Date.now.mock.mockImplementation(()=>returnAt);
@@ -299,7 +302,8 @@ test("only the due tick snapshots sent recipients once, last check drops new cli
   const [msg,report]=sends;
   assert.equal(msg.disable_notification,false);
   assert.equal(msg.text,returnInvitation().text);
-  assert.match(msg.text,/تا حالا شده بدونی/);
+  assert.match(msg.text,/تا حالا شده دقیقاً بدونی باید چیکار کنی/);
+  assert.equal(msg.reply_markup.inline_keyboard[0][0].text,"ببینم کدوم کتاب برای من مناسبه؟");
   assert.equal(msg.reply_markup.inline_keyboard.flat().length,1);
   assert.match(report.text,/حذف از صف به دلیل کلیک جدید ۱/);
   await runBookReturn(env);
@@ -377,6 +381,9 @@ test("missing source receipts, expired ticks or a busy queue never fall back to 
   const {env,db,sends}=await sourceDelivery(t);
   click(db,100);
   await runBookReturn(env,returnEnd);
+  const previousSchedule=Date.parse("2026-12-31T11:40:00+03:30");
+  assert.equal((await returnStatus(env,previousSchedule)).state,"expired");
+  await runBookReturn(env,previousSchedule);
   assert.equal(await getBroadcast(env,returnId),null);
   db.exec("INSERT INTO telegram_broadcasts(id,owner_id,source_chat,source_message,created_at,status) VALUES('other','7','',0,0,'running')");
   await runBookReturn(env,returnAt);
