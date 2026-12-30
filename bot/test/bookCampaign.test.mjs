@@ -11,7 +11,7 @@ import { books,opening,intro,encouragement } from '../src/content/bookCampaignCo
 import { drainBroadcast,getBroadcast } from '../src/broadcast/store.js';
 import { createBot } from '../src/bot.js';
 import { OWNER_IDS } from '../src/owner.js';
-import { returnId, returnAt, returnEnd, returnInvitation } from '../src/content/bookReturnPolicy.js';
+import { returnId, returnAt, returnEnd, returnInvitation, originalReturnInvitation } from '../src/content/bookReturnPolicy.js';
 import { runBookReturn, returnStatus } from '../src/content/bookReturn.js';
 import { bookPreview } from '../src/content/bookPreview.js';
 import worker from '../src/worker.js';
@@ -304,7 +304,8 @@ test("only the due tick snapshots sent recipients once, last check drops new cli
   assert.equal(msg.disable_notification,false);
   assert.equal(msg.text,returnInvitation().text);
   assert.match(msg.text,/تا حالا شده دقیقاً بدونی باید چیکار کنی/);
-  assert.equal(msg.reply_markup.inline_keyboard[0][0].text,"ببینم کدوم کتاب برای من مناسبه؟");
+  assert.equal(msg.reply_markup.inline_keyboard[0][0].text,"📚 ببینم کدوم کتاب برای من مناسبه؟");
+  assert.equal(msg.reply_markup.inline_keyboard[0][0].style,"primary");
   assert.equal(msg.reply_markup.inline_keyboard.flat().length,1);
   assert.match(report.text,/حذف از صف به دلیل کلیک جدید ۱/);
   await runBookReturn(env);
@@ -326,6 +327,27 @@ test("only the due tick snapshots sent recipients once, last check drops new cli
   assert.match(fresh.text,/دریافت حداقل یک کتاب ۱/);
   for(const k of ['01','02','03','04'])assert.ok(fresh.text.includes(books[k][1]+" · دریافت "+(['01','02'].includes(k)?'۱':'۰')));
   assert.equal((await bookFigures(env)).books["03"].pdf,1);
+});
+
+test("active original queue keeps its receipts and click veto, new deliveries use the new design", async t=>{
+  const {env,db,sends,tap}=await sourceDelivery(t);
+  t.mock.method(Date,"now",()=>returnAt);
+  click(db,manager);
+  await runBookReturn(env);
+  const old=originalReturnInvitation();
+  db.prepare("UPDATE telegram_broadcasts SET payload=? WHERE id=?").run(JSON.stringify(old),returnId);
+  click(db,100);
+  await drainBroadcast(env,{concurrency:3,paceMs:0});
+  const job=await getBroadcast(env,returnId);
+  assert.deepEqual([job.sent,job.skipped,job.payload],[2,1,JSON.stringify(old)]);
+  const rows=JSON.parse(db.prepare("SELECT payload FROM telegram_broadcast_chunks WHERE broadcast_id=?").get(returnId).payload);
+  assert.equal(rows.filter(r=>r.status==="sent" && r.returnDesign===245).length,2);
+  assert.equal(rows.find(r=>r.status==="skipped").returnDesign,undefined);
+  const msg=sends.find(s=>s.chat.id===101);
+  assert.equal(msg.text.replace(/(?:🎯|📌|👇) /gu,""),old.text);
+  assert.match(msg.text,/🎯.*📌.*👇/su);
+  assert.equal(msg.reply_markup.inline_keyboard[0][0].style,"primary");
+  assert.equal((await tap(101,msg,"suggest")).voice,"approved");
 });
 
 test("no recipients on a failed or late first click, a blocked user, or a gated callback",async t=>{
