@@ -40,6 +40,7 @@ async function setup(t){
     if(method==='getChatMember')return config.member?.(body) || json({ok:true,result:{status:body.user_id==='102'?'left':'member'}});
     if(method==='getChat')return json({ok:true,result:{...chat(body.chat_id),username:config.name||"sbhnsmdd"}});
     if(method==='answerCallbackQuery')return json({ok:true,result:true});
+    if(method==="editMessageText" && config.edit) return config.edit(body);
     if(!method.startsWith("send"))return json({ok:true,result:true});
     const altered=config.override?.(method,body);
     if(altered)return altered;
@@ -489,4 +490,98 @@ test("private copy cannot duplicate a queued invitation", async t=>{
   db.prepare("UPDATE telegram_broadcast_chunks SET payload=? WHERE broadcast_id=?").run(JSON.stringify([{chat_id:String(manager),status:'pending'}]),returnId);
   assert.equal((await bookPreview(env,true,null,"return")).state,"excluded");
   assert.equal(sends.length,0);
+});
+
+async function priorDesign(t){
+  const lab=await sourceDelivery(t),{env,db,config,sends}=lab;
+  t.mock.method(Date,"now",()=>returnAt+10000);
+  click(db,manager);
+  await runBookReturn(env);
+  const raw=JSON.stringify(originalReturnInvitation());
+  db.prepare("UPDATE telegram_broadcasts SET payload=? WHERE id=?").run(raw,returnId);
+  await drainBroadcast(env,{concurrency:3,paceMs:0});
+  const rows=JSON.parse(db.prepare("SELECT payload FROM telegram_broadcast_chunks WHERE broadcast_id=?").get(returnId).payload);
+  for(const r of rows.slice(0,2))delete r.returnDesign;
+  const save=()=>db.prepare("UPDATE telegram_broadcast_chunks SET payload=? WHERE broadcast_id=?").run(JSON.stringify(rows),returnId);
+  save();
+  sends.length=0;
+  const edits=[];
+  config.edit=b=>{
+    edits.push(b);
+    return json({ok:true,result:{...b,text:b.text.slice(3,-4),chat:chat(b.chat_id)}});
+  };
+  const call=async(method="POST",auth=true,part="0",probe=false)=>{
+    const request=new Request("https://example.test/admin/books-2027?action=restyle-return&shard="+part+(probe?"&probe=1":""),{method,headers:auth?{"x-admin-key":env.ADMIN_KEY}:{}});
+    const response=await worker.fetch(request,env,{});
+    return response.ok?response.json():response.status;
+  };
+  return {...lab,edits,rows,call,save};
+}
+
+test("one-off restyle edits only the exact legacy message IDs and preserves button analytics and accounting",async t=>{
+  const {db,env,edits,rows,call,sends}=await priorDesign(t);
+  assert.equal(await call("POST",false),401);
+  await call("GET");
+  assert.deepEqual(await call("POST",true,"8"),{state:"stop"});
+  assert.deepEqual(await call("POST",true,"1"),{state:"done"});
+  assert.equal(edits.length,0);
+  const before=await getBroadcast(env,returnId);
+  assert.deepEqual(await call("POST",true,"0",true),{state:"updated",blue:true});
+  assert.equal(edits.length,1);
+  await Promise.all([call(),call()]);
+  assert.deepEqual(await call(),{state:"done"});
+  assert.deepEqual(edits.map(x=>[x.chat_id,x.message_id]),rows.slice(0,2).map(r=>[r.chat_id,r.message_id]));
+  for(const msg of edits)assert.deepEqual(msg.reply_markup,returnInvitation().reply_markup);
+  assert.deepEqual(await getBroadcast(env,returnId),before);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM podcast27_events WHERE origin GLOB 'second*'").get().n,0);
+  assert.equal(sends.length,0);
+});
+
+test("restyle skips missing receipts, deleted messages, active chunks and expired campaigns, never substitutes a send",async t=>{
+  const {db,rows,save,call,sends,config}=await priorDesign(t);
+  rows[1].status="uncertain";
+  save();
+  db.prepare("UPDATE telegram_broadcast_chunks SET done=0 WHERE broadcast_id=?").run(returnId);
+  assert.deepEqual(await call(),{state:"done"});
+  db.prepare("UPDATE telegram_broadcast_chunks SET done=1 WHERE broadcast_id=?").run(returnId);
+  const touched=[];
+  config.edit=body=>{touched.push(body.chat_id);return json({ok:false,error_code:400,description:"Bad Request: message to edit not found"});};
+  assert.deepEqual(await call(),{state:"more"});
+  assert.deepEqual(await call(),{state:"done"});
+  assert.deepEqual(touched,[rows[0].chat_id]);
+  rows[0].message_id++;
+  save();
+  assert.deepEqual(await call(),{state:"stop"});
+  Date.now.mock.mockImplementation(()=>returnEnd);
+  assert.deepEqual(await call(),{state:"stop"});
+  assert.equal(touched.length,1);
+  assert.equal(sends.length,0);
+});
+
+test("Telegram cooldown defers the same edit, and not-modified closes it without new sends",async t=>{
+  const {config,call,sends}=await priorDesign(t);
+  config.edit=()=>json({ok:false,error_code:429,parameters:{retry_after:15}});
+  assert.deepEqual(await call("POST",true,"0",true),{state:"wait",retry:15});
+  Date.now.mock.mockImplementation(()=>returnAt+60000);
+  config.edit=()=>json({ok:false,error_code:400,description:"Bad Request: message is not modified"});
+  assert.deepEqual(await call(),{state:"more"});
+  assert.deepEqual(await call(),{state:"done"});
+  assert.equal(sends.length,0);
+});
+
+test("verified owner can restyle the old preview on tap without a duplicate or public click", async t=>{
+  const {config,db,tap}=await sourceDelivery(t);
+  const edits=[];
+  config.edit=b=>{edits.push(b);return json({ok:true,result:true});};
+  const old=originalReturnInvitation();
+  old.reply_markup.inline_keyboard[0][0].callback_data="BK29|ready";
+  const message={...old,text:old.text.slice(3,-4),message_id:719};
+  await tap(100,message,"BK29|ready");
+  assert.equal(edits.length,0);
+  assert.equal((await tap(manager,message,"BK29|ready")).voice,"approved");
+  assert.equal(edits.length,1);
+  assert.equal(edits[0].message_id,719);
+  assert.equal(edits[0].reply_markup.inline_keyboard[0][0].callback_data,"BK29|ready");
+  assert.equal(edits[0].text,returnInvitation().text);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM podcast27_events").get().n,0);
 });
