@@ -10,7 +10,7 @@ export async function returnReport(env,job) {
   const refresh={text:"🔄 گزارش مرحله دوم",callback_data:"P27R|second"};
   const options={protect_content:true,reply_markup:{inline_keyboard:[[refresh]]}};
   const title="📊 پروژه پادکست ۲۰۲۷ | مرحله دوم";
-  if(!job) return {...options,text:title+"\nشروع برنامه‌ریزی‌شده ۳۱ دسامبر، ساعت ۱۱:۴۰ تهران\nفهرست در زمان اجرا آماده می‌شود."};
+  if(!job) return {...options,text:title+"\nنوبت ارسال ۳۰ دسامبر به وقت تهران\nفهرست در زمان اجرا آماده می‌شود."};
   const base=await env.DB.prepare("SELECT sent FROM telegram_broadcasts WHERE id=?").bind(campaignId).first();
   const exclusions=await env.DB.prepare(`SELECT COUNT(*) n FROM telegram_broadcast_chunks c,json_each(c.payload) r
     WHERE c.broadcast_id=? AND json_extract(r.value,'$.excluded')='clicked'`).bind(returnId).first();
