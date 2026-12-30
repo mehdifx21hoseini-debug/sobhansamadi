@@ -13,6 +13,7 @@ import { createBot } from '../src/bot.js';
 import { OWNER_IDS } from '../src/owner.js';
 import { returnId, returnAt, returnEnd, returnInvitation } from '../src/content/bookReturnPolicy.js';
 import { runBookReturn, returnStatus } from '../src/content/bookReturn.js';
+import { bookPreview } from '../src/content/bookPreview.js';
 import worker from '../src/worker.js';
 
 const manager=Number(OWNER_IDS[1]), info={id:303030,first_name:'Academy',username:'Test_bot',is_bot:true};
@@ -431,4 +432,39 @@ test("original receipt and account state are rechecked even after a valid snapsh
   await drainBroadcast(env,{concurrency:3,paceMs:0});
   assert.deepEqual(sends.map(m=>m.chat.id),[manager]);
   assert.equal((await getBroadcast(env,returnId)).skipped,2);
+});
+
+test("one audible, private copy only for the verified owner outside the public audience", async t=>{
+  const {env,db,sends,tap,config}=await sourceDelivery(t);
+  t.mock.method(Date,'now',()=>returnAt);
+  const copy=()=>bookPreview(env,true,null,"return");
+  assert.equal((await copy()).state,"excluded");
+  click(db,manager);
+  await runBookReturn(env);
+  config.name="unverified";
+  assert.equal((await copy()).state,"unverified");
+  config.name=null;
+  assert.equal((await bookPreview(env,true,"a".repeat(32),"return")).state,"invalid");
+  await Promise.all([copy(),copy()]);
+  assert.equal((await copy()).state,"sent");
+  assert.equal(sends.length,1);
+  const [m]=sends;
+  assert.equal(m.chat.id,manager);
+  assert.equal(m.text,returnInvitation().text);
+  assert.equal(m.disable_notification,false);
+  const btn=m.reply_markup.inline_keyboard[0][0];
+  assert.equal(btn.text,returnInvitation().reply_markup.inline_keyboard[0][0].text);
+  assert.equal(btn.callback_data,"BK29|ready");
+  assert.equal((await tap(manager,m,"BK29|ready")).voice,"approved");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM podcast27_events WHERE origin GLOB 'second*'").get().n,0);
+});
+
+test("private copy cannot duplicate a queued invitation", async t=>{
+  const {env,db,sends}=await sourceDelivery(t);
+  t.mock.method(Date,'now',()=>returnAt);
+  click(db,100);
+  await runBookReturn(env);
+  db.prepare("UPDATE telegram_broadcast_chunks SET payload=? WHERE broadcast_id=?").run(JSON.stringify([{chat_id:String(manager),status:'pending'}]),returnId);
+  assert.equal((await bookPreview(env,true,null,"return")).state,"excluded");
+  assert.equal(sends.length,0);
 });
