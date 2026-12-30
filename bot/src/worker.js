@@ -1,6 +1,7 @@
 import { teamInbox } from "./team/inbox.js";
 import { sendBookReminders } from "./content/bookPreviewFlow.js";
 import { runBookReturn, returnStatus } from "./content/bookReturn.js";
+import { restyleReturn } from "./content/bookReturnEdit.js";
 import { launchBooks } from "./content/bookCampaignStore.js";
 import { sendCampaignReminders } from "./content/bookCampaign.js";
 import { sendCampaignReport } from "./content/bookCampaignReport.js";
@@ -169,7 +170,7 @@ let commandsRegistered = false;
 // نشانه‌ی دیپلوی. هر بار که باید بدانیم کدام نسخه روی پروداکشن نشسته،
 // این رشته عوض می‌شود - «کد را پوش کردم» با «کد بالا آمد» یکی نیست، و
 // تنها راهِ تشخیص، رشته‌ای است که خودِ ورکر برمی‌گرداند.
-const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-245-book-design";
+const BUILD = "econ+outbox+miniapp+faq+public+kb-52-sprite+crm-d2-246-book-edit";
 
 // تلگرام پست‌های کانال را فقط وقتی می‌فرستد که allowed_updates وبهوک
 // آن‌ها را شامل شود.
@@ -1200,6 +1201,7 @@ async function handleAdmin(request, url, env) {
     if (request.method==="GET") return json(await launchBooks(env,false));
     if (request.method!=="POST") return json({ok:false},405);
     const action=url.searchParams.get("action");
+    if(action==="restyle-return") return json(await restyleReturn(env,url.searchParams.get("shard"),url.searchParams.get("probe")==="1"));
     if(action==="launch") return json(await launchBooks(env,true));
     if(action==="report") return json({sent:await sendCampaignReport(env)});
     return json({ok:false},400);

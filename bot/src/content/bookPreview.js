@@ -1,4 +1,4 @@
-import { returnId, returnInvitation } from "./bookReturnPolicy.js";
+import { returnId, returnInvitation, originalReturnInvitation } from "./bookReturnPolicy.js";
 import { collectRecording, recordingStatus, replayRecording, privateReplayMedia } from "./bookRecording.js";
 import { opening, encouragement, intro, previousIntro, books } from "./bookCampaignCopy.js";
 import {
@@ -98,6 +98,15 @@ export async function handleBookPreview(ctx, data) {
     return ctx.reply(encouragement,options([[button("دوست دارم پیشنهادت رو بدونم","continue","success")]]));
   }
   if (data === "BK29|ready" || data === "BK29|continue" || data === "BK29|retry") {
+    // The original preview stored only a sent flag. Telegram supplies its
+    // exact message ID on the owner's tap. Never infer it from another chat.
+    if(data==="BK29|ready" && msg.from?.id===ctx.me?.id && msg.message_id>0 &&
+       msg.text===originalReturnInvitation().text.slice(3,-4) &&
+       msg.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data===data) {
+      const {text,parse_mode,reply_markup}=returnInvitation();
+      reply_markup.inline_keyboard[0][0].callback_data=data;
+      await ctx.editMessageText(text,{parse_mode,reply_markup}).catch(()=>{});
+    }
     await recordPreview(ctx.env,"opening",data.slice(5));
     try {
       if (await replayRecording(ctx,options(choices(false)).reply_markup)) return;
