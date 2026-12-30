@@ -1,4 +1,4 @@
-import { returnId,checkReturnRecipient } from "../content/bookReturnPolicy.js";
+import { returnId,checkReturnRecipient,knownInvitation,returnInvitation } from "../content/bookReturnPolicy.js";
 import { mediaRestriction,voiceGuide } from '../voices/restrictions.js';
 import { inspectChat,destinationUnavailable } from './recipient.js';
 import { memberFetch } from '../channelMembership.js';
@@ -35,6 +35,9 @@ export function summarize(row) {
 // Outcomes persist per user, avoiding one pair of D1 writes per message.
 export async function attemptRecipient(env,job,row,{isRunning,pace,intervalMs,maxRequests=Infinity,beforeDelivery=null}) {
   const messages=messagesFor(job);
+  // Render the current presentation without resetting an in-flight queue.
+  const styled=knownInvitation(job);
+  if(styled) messages[0].payload=returnInvitation();
   const finish=(extra={})=>{summarize(row);return extra;};
   const blockPending=status=>{for(const part of row.parts)if(part.status==='pending')part.status=status;};
   const grouped=groupable(messages)&&row.parts.every(p=>p.status==='pending');
@@ -106,6 +109,7 @@ export async function attemptRecipient(env,job,row,{isRunning,pace,intervalMs,ma
     for(let n=0;n<request.indices.length;n++) {
       const id=ids[n]?.message_id;
       row.parts[request.indices[n]]={status:body.ok&&id?'sent':'uncertain',message_id:id||null};
+      if(styled && body.ok && id) row.returnDesign=245;
     }
     // forwardMessages may skip unavailable sources. Keep uncertainty; never resend the set.
     if(request.group && ids.length!==request.indices.length) row.ambiguous_positions=true;

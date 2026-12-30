@@ -5,7 +5,9 @@ export const returnId = "20261231b027";
 export const returnAt = Date.parse("2026-12-30T17:49:00+03:30");
 export const returnEnd = Date.parse("2026-12-31T00:00:00+03:30");
 
-export function returnInvitation() {
+// Exact, immutable payload of the already running queue. Do not replace
+// it in storage while earlier Worker instances are still draining shards.
+export function originalReturnInvitation() {
   return {
     text: `<b>تا حالا شده دقیقاً بدونی باید چیکار کنی، اما درست لحظه معامله، برخلاف تصمیم خودت عمل کنی؟
 
@@ -24,12 +26,28 @@ export function returnInvitation() {
   };
 }
 
+export function returnInvitation() {
+  const invitation=originalReturnInvitation();
+  invitation.text=invitation.text
+    .replace("<b>تا حالا","<b>🎯 تا حالا")
+    .replace("\nبعد از نزدیک","\n📌 بعد از نزدیک")
+    .replace("\nمتناسب با چالشی","\n👇 متناسب با چالشی");
+  const button=invitation.reply_markup.inline_keyboard[0][0];
+  button.text="📚 "+button.text;
+  button.style="primary";
+  return invitation;
+}
+
+export function knownInvitation(job) {
+  return job.id===returnId && job.kind==="text" &&
+    (job.payload===JSON.stringify(originalReturnInvitation()) || job.payload===JSON.stringify(returnInvitation()));
+}
+
 // Run after the last asynchronous membership/rate-limit wait, on every attempt,
 // including a retry after a Telegram 429 and a manual paused-queue probe.
 export async function checkReturnRecipient(env,job,row) {
   try {
-    if(Date.now()<returnAt || Date.now()>=returnEnd || job.kind!=="text" ||
-       job.payload!==JSON.stringify(returnInvitation()) || !Number.isInteger(row.source_chunk))
+    if(Date.now()<returnAt || Date.now()>=returnEnd || !knownInvitation(job) || !Number.isInteger(row.source_chunk))
       return {ok:false,excluded:"closed"};
     const peer=String(row.chat_id);
     const check=await env.DB.prepare(`SELECT
