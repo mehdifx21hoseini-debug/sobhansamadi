@@ -1,3 +1,4 @@
+import { returnId, returnInvitation } from "./bookReturnPolicy.js";
 import { collectRecording, recordingStatus, replayRecording, privateReplayMedia } from "./bookRecording.js";
 import { opening, encouragement, intro, previousIntro, books } from "./bookCampaignCopy.js";
 import {
@@ -158,15 +159,16 @@ export async function handleBookPreview(ctx, data) {
 
 export async function bookPreview(env, send, replayId = null, stage = null) {
   if (replayId !== null && !/^[a-f0-9]{32}$/.test(replayId)) return {state:"invalid"};
-  if (stage !== null && (stage !== "start" || !replayId)) return {state:"invalid"};
+  const ownerCopy = stage === "return" && replayId === null;
+  if (!ownerCopy && stage !== null && (stage !== "start" || !replayId)) return {state:"invalid"};
   const fromStart = stage === "start";
-  const receiptKey = fromStart ? "private_book_start:"+replayId : replayId ? "private_book_replay:"+replayId : KEY;
+  const receiptKey = ownerCopy ? "private_book_return:"+returnId : fromStart ? "private_book_start:"+replayId : replayId ? "private_book_replay:"+replayId : KEY;
   const rows = (await env.DB.prepare("SELECT content_id, file_type FROM content_library WHERE active=1 AND COALESCE(hidden,0)=0 AND file_id <> '' AND content_id LIKE 'BOOK_%'").all()).results;
   const available = new Map(rows.map(r=>[r.content_id,r.file_type]));
   const ids = Object.keys(books);
   const covers = await Promise.all(ids.map(id=>resolveSection(env, "BOOK_"+id)));
   const status = {
-    ...(fromStart ? {stage} : {}),
+    ...(fromStart || ownerCopy ? {stage} : {}),
     recording:await recordingStatus(env),
     covers:covers.filter(s=>s.photo).length,
     pdf:ids.filter(id=>available.get("BOOK_"+id+"_PDF")==="document").length,
@@ -176,12 +178,23 @@ export async function bookPreview(env, send, replayId = null, stage = null) {
   if (!send || status.state !== "new" || status.pdf !== 4 || status.audio !== 24 || !env.BOT_TOKEN) return status;
   const recipient = await previewRecipient(env);
   if (!recipient || !await matchesTelegram(env,recipient)) return {...status,state:"unverified"};
-  const media = replayId ? await privateReplayMedia(env,recipient) : {method:"sendMessage",payload:{text:intro}};
+  if (ownerCopy) {
+    // One private copy only if the verified owner was left out of the actual queue.
+    const permitted = await env.DB.prepare(`SELECT 1 FROM telegram_broadcasts j
+      WHERE j.id=? AND j.owner_id=? AND j.status IN ('running','completed')
+        AND NOT EXISTS(SELECT 1 FROM telegram_broadcast_chunks c, json_each(c.payload) r
+          WHERE c.broadcast_id=j.id AND CAST(json_extract(r.value,'$.chat_id') AS TEXT)=j.owner_id)`)
+      .bind(returnId,recipient).first();
+    if (!permitted) return {...status,state:"excluded"};
+  }
+  const media = replayId || ownerCopy ? await privateReplayMedia(env,recipient) : {method:"sendMessage",payload:{text:intro}};
   if (!media || (fromStart && status.covers !== 4)) return {...status,state:"unavailable"};
   // The initial send contains only the invitation. Both choices are handled in the private chat.
-  const method = fromStart ? "sendMessage" : media.method;
-  const payload = fromStart ? {text:opening,...openingOptions()} :
+  const method = fromStart || ownerCopy ? "sendMessage" : media.method;
+  const payload = ownerCopy ? returnInvitation() : fromStart ? {text:opening,...openingOptions()} :
     {...media.payload, parse_mode:"HTML", ...options(choices(false))};
+  // Same label and recording, with private preview callbacks kept out of public metrics.
+  if (ownerCopy) payload.reply_markup.inline_keyboard[0][0].callback_data = "BK29|ready";
   const lock = await env.DB.prepare("INSERT OR IGNORE INTO bot_config(key,value,updated_at) VALUES (?, 'pending', ?)").bind(receiptKey,new Date().toISOString()).run();
   if (lock.meta.changes !== 1) return {...status,state:"locked"};
   let state = "uncertain";
